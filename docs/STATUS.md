@@ -3,13 +3,20 @@
 Updated: 2026-10-09
 
 ## Implemented and tested
-- `packages/core/argus_core/hashchain.py`: append-only hash chain (audit/custody primitive).
-- `packages/core/argus_core/streamhash.py`: streaming SHA-256/SHA-1/MD5, chunked, resumable-friendly.
-- Tests: `tests/unit/test_integrity_core.py`, 11 tests, run with
-  `python3 -I -m unittest discover -s tests/unit -p "test_*.py"`: 11 passed (2026-10-09).
-- Known limitation proven by test: tail truncation of a chain is not detectable by the chain alone;
-  the platform must keep an external anchor (latest seq/hash). Not yet implemented.
-- These are primitives only. They are not yet wired to a database, API or upload flow.
+Branch `feature/evidence-ingest-integrity` (not merged to master). Spec: docs/spec/EVIDENCE_INGEST.md.
+- Hash chain and streaming hash primitives (unit tests, 11).
+- Evidence ingest + integrity vertical slice (stdlib only, SQLite DEV-ONLY persistence):
+  cases, streaming ingest with SHA-256/SHA-1/MD5, read-only storage, declared-hash check, size quota,
+  custody chain, audit chain, integrity checks with sticky quarantine, fail-closed `open_for_analysis`,
+  external anchor log against tail truncation, CLI (`python -m argus_core.cli`).
+- Tests (all run with `scripts/run_tests.sh`): unit 11, integration 23, security 9, e2e 2 = 45 passed (2026-10-09).
+  Mutation check: breaking the hash comparison made 3 integration tests fail, so they do detect it.
+- Bug found and fixed by tests: opening a FIFO as evidence source blocked forever; now rejected (O_NONBLOCK + regular-file check).
+
+## Not implemented yet (do not assume)
+Authentication/RBAC, PostgreSQL backend, resumable upload sessions, derived-evidence creation, web API/UI,
+job queue, sandbox, plugin SDK/test kit, Capability Registry generator, all 21 forensic modules, reporting.
+All 21 modules: NOT STARTED.
 
 ## Written, not yet executed
 - Repository skeleton, ADRs, threat model, license matrix, data model, plugin contract and
@@ -22,6 +29,9 @@ Updated: 2026-10-09
   cannot be exercised here.
 - PostgreSQL 16 server binaries are present locally (initdb, pg_ctl, postgres), so a real
   database can be started for tests once Python dependencies are available.
+
+- Available in this environment: Python 3.13 stdlib, sqlite3, pydantic, jsonschema, PostgreSQL 16 server binaries.
+  Not available: fastapi, sqlalchemy, alembic, psycopg, pytest. Docker daemon not running.
 
 ## Module release gates (21)
 All modules: NOT STARTED. None may be marked Supported or Partial until a test proves it.

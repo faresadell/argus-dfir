@@ -1,0 +1,76 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from support import CORE, force_remove, tamper_byte, write_synthetic  # noqa: E402
+
+
+class CliEndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="argus-e2e-"))
+        self.data = self.tmp / "data"
+        self.env = {**os.environ, "PYTHONPATH": str(CORE), "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def tearDown(self):
+        force_remove(self.tmp)
+
+    def run_cli(self, *args):
+        # -P: do not add cwd to sys.path; PYTHONPATH (which -I would ignore) supplies the package.
+        p = subprocess.run([sys.executable, "-P", "-m", "argus_core.cli", "--data-dir", str(self.data), *args],
+                           capture_output=True, text=True, env={**self.env}, cwd=str(self.tmp))
+        return p.returncode, p.stdout, p.stderr
+
+    def test_full_workflow(self):
+        src = self.tmp / "synthetic-e2e.bin"
+        digest = write_synthetic(src, 2_000_000)
+
+        rc, out, err = self.run_cli("case-create", "--name", "E2E synthetic", "--actor", "examiner1")
+        self.assertEqual(rc, 0, err)
+        case_id = json.loads(out)["id"]
+
+        rc, out, err = self.run_cli("ingest", "--case", case_id, "--file", str(src), "--actor", "examiner1",
+                                    "--source-description", "synthetic e2e", "--declared-sha256", digest)
+        self.assertEqual(rc, 0, err)
+        rec = json.loads(out)
+        self.assertEqual(rec["sha256"], digest)
+
+        rc, out, err = self.run_cli("verify", "--evidence", rec["id"], "--actor", "examiner2")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["result"], "match")
+
+        rc, out, _ = self.run_cli("custody", "--evidence", rec["id"])
+        self.assertEqual([e["action"] for e in json.loads(out)], ["uploaded", "verified"])
+
+        rc, out, err = self.run_cli("verify-chain", "--evidence", rec["id"])
+        self.assertEqual(rc, 0, err)
+
+        tamper_byte(self.data / "store" / rec["storage_relpath"], 5000)
+        rc, out, _ = self.run_cli("verify", "--evidence", rec["id"], "--actor", "examiner2")
+        self.assertEqual(rc, 2)
+        self.assertEqual(json.loads(out)["state_after"], "quarantined")
+
+        rc, _, _ = self.run_cli("verify-chain", "--evidence", rec["id"])
+        self.assertEqual(rc, 0)  # records of the failure are themselves intact
+
+    def test_rejections_use_nonzero_exit_codes(self):
+        src = self.tmp / "synthetic-e2e.bin"
+        write_synthetic(src, 1000)
+        rc, out, _ = self.run_cli("case-create", "--name", "c", "--actor", "a")
+        case_id = json.loads(out)["id"]
+        rc, _, err = self.run_cli("ingest", "--case", case_id, "--file", str(src), "--actor", "a",
+                                  "--declared-sha256", "0" * 64)
+        self.assertEqual(rc, 2)
+        self.assertIn("declared_sha256_mismatch", err)
+        rc, _, _ = self.run_cli("ingest", "--case", "nope", "--file", str(src), "--actor", "a")
+        self.assertEqual(rc, 3)
+        rc, _, _ = self.run_cli("ingest", "--case", case_id, "--file", str(src), "--actor", "")
+        self.assertEqual(rc, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
