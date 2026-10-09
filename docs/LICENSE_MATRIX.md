@@ -1,0 +1,31 @@
+# License Matrix
+
+IMPORTANT: Licenses below are from general knowledge and were NOT verified against official
+sources in this session (no network access to project sites). Every row is OPEN until its
+license text and distribution terms are checked and recorded here with the date and reviewer.
+Nothing marked OPEN may be bundled in a distributed build.
+
+Verdict values: ALLOWED, ALLOWED-WITH-CONDITIONS, OPEN, REJECTED.
+
+| Tool | Use | Believed license | Verdict | Notes |
+|---|---|---|---|---|
+| Volatility 3 | Memory analysis | Volatility Software License (non-OSI) | OPEN | Read the current official terms and redistribution rules before choosing integration and packaging |
+| Plaso, dfVFS | Timeline, parsers, evidence access | Apache 2.0 | OPEN | Confirm each dependency of the Plaso stack |
+| Sleuth Kit, libewf | Disk, filesystems, E01 | Mixed (IPL/CPL/GPL parts, LGPL) | OPEN | Per-component review |
+| libyal libraries | EVTX, registry, prefetch, ESE, PFF | LGPL | OPEN | Linking and distribution obligations |
+| EZ Tools | MFT, USN, LNK, jumplists, SRUM | MIT per tool | OPEN | Verify each tool; .NET runtime on Linux needs a compatibility test |
+| TShark/Wireshark | PCAP | GPL-2.0 | OPEN | Distribution obligations apply even as a separate process |
+| Zeek | PCAP | BSD | OPEN | |
+| Suricata | PCAP/IDS | GPL-2.0 | OPEN | Optional |
+| YARA, pefile, LIEF, capa, FLOSS, oletools | Static analysis | BSD, MIT, Apache variants | OPEN | |
+| ExifTool | Metadata | Artistic/GPL | OPEN | |
+| Hayabusa, Chainsaw | Sigma on EVTX | GPL-3.0 | OPEN | Alternative: pySigma plus own evaluator |
+| Velociraptor, Dissect | Collection, analysis | AGPL | OPEN | Evaluate actual obligations; import-only of their output is the fallback |
+| MemProcFS | Memory | AGPL | OPEN | Volatility is primary |
+| KAPE | Triage collection | Not redistributable | REJECTED as bundled | Accept its output as import only; alternative UAC for Unix |
+| ALEAPP, iLEAPP, mac_apt | Mobile, macOS | MIT | OPEN | |
+| bulk_extractor, scalpel, photorec | Carving | Mixed | OPEN | |
+| OpenSearch | Search | Apache 2.0 | OPEN | |
+| MinIO | Object store | AGPL | OPEN | Alternatives: any S3 service with object lock |
+| Redis | Queue | Source-available since 7.4 | OPEN | Alternatives: Valkey, RabbitMQ |
+| WeasyPrint | PDF | BSD | OPEN | Arabic shaping must be tested |
