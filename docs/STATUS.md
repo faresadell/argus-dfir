@@ -3,7 +3,13 @@
 Updated: 2026-10-09
 
 ## Implemented and tested
-Nothing yet.
+- `packages/core/argus_core/hashchain.py`: append-only hash chain (audit/custody primitive).
+- `packages/core/argus_core/streamhash.py`: streaming SHA-256/SHA-1/MD5, chunked, resumable-friendly.
+- Tests: `tests/unit/test_integrity_core.py`, 11 tests, run with
+  `python3 -I -m unittest discover -s tests/unit -p "test_*.py"`: 11 passed (2026-10-09).
+- Known limitation proven by test: tail truncation of a chain is not detectable by the chain alone;
+  the platform must keep an external anchor (latest seq/hash). Not yet implemented.
+- These are primitives only. They are not yet wired to a database, API or upload flow.
 
 ## Written, not yet executed
 - Repository skeleton, ADRs, threat model, license matrix, data model, plugin contract and
