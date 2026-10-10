@@ -54,3 +54,9 @@ complete until the UI and generated PDFs are tested with real Arabic content.
 ## 0009 Capability Registry
 Supported/Partial/Unsupported status for every format, artifact and plugin is generated from
 CI test results and is the only source for UI support pages and report limitations text.
+
+## 0010 Authorization before authentication (Phase 2)
+Service operations require a `Principal` issued by an `Authenticator`; audit identity is derived from it and no caller-supplied
+actor exists. RBAC is a static deny-by-default role-to-permission map (admin and examiner with separated duties). Credential
+verification is deliberately not hand-written: no maintained password-hashing library is available in the build environment,
+so only the interfaces, the policy and a development-only identity source (refused in production) were built. See docs/spec/AUTH_RBAC.md.

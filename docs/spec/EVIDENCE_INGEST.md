@@ -4,8 +4,8 @@ Code: `packages/core/argus_core/` (`service.py`, `store.py`, `repository.py`, `a
 Tests: `tests/integration`, `tests/security`, `tests/e2e` (run `scripts/run_tests.sh`).
 
 ## Flow
-1. `create_case(name, actor)` writes the case and an audit entry.
-2. `ingest(case, source, actor, ...)`
+1. `create_case(principal, name)` writes the case and an audit entry.
+2. `ingest(principal, case, source, ...)`
    - opens the source read-only, `O_NOFOLLOW | O_NONBLOCK`, accepts regular files only;
    - streams in chunks into `store/incoming/*.part`, computing SHA-256/SHA-1/MD5 on the fly and enforcing a
      size ceiling (default 64 GiB, fail-closed, overridable per call);
@@ -14,10 +14,10 @@ Tests: `tests/integration`, `tests/security`, `tests/e2e` (run `scripts/run_test
    - re-reads the stored copy and compares hashes before registering (catches storage faults);
    - in one DB transaction inserts the evidence row, a custody event `uploaded` and an audit entry;
    - on any failure after commit, the stored object is removed (it was never registered).
-3. `verify(evidence_id, actor, context)` re-hashes the stored file, records an `integrity_checks` row and a custody
+3. `verify(principal, evidence_id, context)` re-hashes the stored file, records an `integrity_checks` row and a custody
    event (`verified` or `integrity_failure`). `mismatch` or `missing` quarantines the item (sticky: the DB trigger
    forbids returning to `available`).
-4. `open_for_analysis(evidence_id, actor, purpose)` is the fail-closed gate analyzers must use: it verifies first and
+4. `open_for_analysis(principal, evidence_id, purpose)` is the fail-closed gate analyzers must use: it verifies first and
    raises unless the result is `match` and the state is `available`. Granted and denied attempts are audited.
 5. `verify_custody_chain` / `verify_audit_chain` recompute every hash and compare against external anchors.
 
@@ -38,8 +38,8 @@ Tests: `tests/integration`, `tests/security`, `tests/e2e` (run `scripts/run_test
   the anchor file can forge history. Deployment must place `anchors/` outside the application's write reach.
 - A crash between DB commit and anchor write leaves the newest entry unanchored (reported as a note, not a failure);
   a chain with a single unanchored entry is reported as failed (fail-closed).
-- No authentication or RBAC yet: `actor` is a caller-supplied string, validated but not authenticated. Do not expose
-  this service on a network until the auth slice exists.
+- Authentication is NOT implemented (Phase 2 added the principal and RBAC layer only; see docs/spec/AUTH_RBAC.md). Service methods take a `Principal`,
+  not an `actor` string. Do not expose this service on a network until real authentication exists.
 - Uploads are single-pass streams; resumable multi-part upload sessions are not implemented.
 - No sandboxing, no job queue, no analyzers, no reports, no web API/UI. Nothing here parses evidence content.
 - Tests use synthetic data only (`tests/support.py`, marked `ARGUS-SYNTHETIC-TEST-DATA`).

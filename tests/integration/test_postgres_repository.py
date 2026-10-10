@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402,F401
 from support_pg import get_cluster, skip_or_fail  # noqa: E402
+from argus_core.auth import UnconfiguredAuthenticator  # noqa: E402
 from test_repository_contract import RepositoryContract  # noqa: E402
 
 from argus_core.config import Config  # noqa: E402
@@ -133,7 +134,7 @@ class PostgresControlFlowWithFake(unittest.TestCase):
             cfg = Config.from_env({"ARGUS_DATA_DIR": tempfile.gettempdir() + "/argus-nodriver",
                                    "ARGUS_DB_BACKEND": "postgres", "ARGUS_DATABASE_URL": "postgresql://u@h/db"})
             with self.assertRaises(ConfigError):
-                EvidenceService.from_config(cfg)
+                EvidenceService.from_config(cfg, UnconfiguredAuthenticator())
 
 
 class SchemaGate(unittest.TestCase):

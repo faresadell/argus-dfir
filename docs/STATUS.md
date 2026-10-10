@@ -14,11 +14,14 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
     **Verified on a real PostgreSQL 16.15 server** (21 tests via psql) plus PREPARE of every statement the repository emits.
   - `PostgresRepository` Python class: written, **NOT exercised with a real driver** (psycopg not installable here).
     Its 12 contract tests are reported as SKIPPED (or fail under ARGUS_REQUIRE_POSTGRES=1).
+- Phase 2 (authorization layer only): `Principal`, deny-by-default RBAC (admin/examiner), audit actor derived from the principal, denials audited,
+  revocable principals, dev-only identity source refused in production, CLI `--as` replaces `--actor`. **Authentication itself is NOT implemented**
+  (no password/session/token code; no maintained library available). No network surface. See docs/spec/AUTH_RBAC.md.
 - Phase 1 is NOT marked production-ready: see "Manual steps" in docs/spec/POSTGRES.md.
 - Tests: run `scripts/run_tests.sh`; results are recorded in the latest commit/report, skipped tests are listed by the runner.
 
 ## Not implemented yet (do not assume)
-Phase 2 authentication/RBAC (actor is still caller-supplied), Phase 3 independent anchors (anchor log is a local file,
+Real authentication, case-level membership, user/role management (Phase 2 delivered only the principal + RBAC layer), Phase 3 independent anchors (anchor log is a local file,
 not an independent boundary), Phase 4 sandboxed analyzers, resumable upload sessions, derived-evidence creation,
 web API/UI, job queue, plugin SDK/test kit, Capability Registry generator, reporting.
 All 21 forensic modules: NOT STARTED.

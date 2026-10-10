@@ -17,7 +17,7 @@ Evidence content is treated as hostile at all times.
 | T4 | Path traversal and symlinks in archives | Safe extraction inside sandbox only | hostile tests |
 | T5 | Evidence tampering after upload | Hash at ingest, re-verify, read-only storage, custody chain | integrity tests |
 | T6 | Audit or custody tampering | Hash chain, INSERT-only DB privileges, verification routine | tamper tests |
-| T7 | Cross-case data access | Case membership checks on every query, RBAC | authorization tests |
+| T7 | Cross-case data access | Case membership checks on every query, RBAC. RBAC exists (Phase 2); case membership does NOT yet | authorization tests (membership not yet written) |
 | T8 | Credential theft or brute force | Argon2id hashing, lockout/rate limits, short-lived tokens | auth tests |
 | T9 | Fabricated results injected into the DB | Ingest requires real job id, tool, raw output hash; schema validation | plugin test kit |
 | T10 | Data exfiltration by analyzer | No network in sandbox; external lookups disabled by default | network tests |
@@ -28,7 +28,8 @@ Evidence content is treated as hostile at all times.
 | T15 | Table owner / superuser disables triggers and rewrites rows | NOT prevented by the database (asserted by test). Detection via hash chain + external anchors; independent anchor backend is Phase 3 | known-limitation test |
 | T16 | Schema drift (migration edited or skipped) | sha256-pinned migrations; app refuses to start on any mismatch | MigrationRunnerTests, SchemaGate |
 | T17 | Weak production configuration (SQLite, no TLS, secrets in repo) | Config fails closed in production; *_FILE secrets; no credentials in source (tested) | config tests |
-| T18 | Unauthenticated actor identity | NOT mitigated yet: `actor` is caller-supplied (Phase 2) | n/a |
+| T18 | Unauthenticated / caller-chosen actor identity | PARTIAL. Audit actor is now derived from an authenticated `Principal`; operations require a current principal and a role permission (deny-by-default, denials audited). Real authentication is NOT implemented; only a dev authenticator (refused in production) can issue principals. Principal seal does not stop in-process code | tests/security/test_authorization.py, tests/unit/test_auth.py |
+| T19 | Privilege misuse between roles (admin touching evidence, examiner attesting audit) | Separation of duties in role policy; every operation x role tested | allow/deny matrix |
 
 ## Out of scope / residual risk
 Collection before ingestion (hence ARGUS Acquire); legal admissibility, which depends on

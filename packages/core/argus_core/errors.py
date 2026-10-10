@@ -27,3 +27,11 @@ class ConfigError(ArgusError):
 
 class SchemaError(ArgusError):
     """The database schema is not the one this build was written for (run migrations; never auto-DDL)."""
+
+
+class AuthenticationError(ArgusError):
+    """No valid authenticated principal (missing, forged, revoked, or no authentication backend configured)."""
+
+
+class AuthorizationError(ArgusError):
+    """The authenticated principal lacks the permission required for the operation."""

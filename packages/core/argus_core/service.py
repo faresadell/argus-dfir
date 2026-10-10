@@ -1,6 +1,8 @@
 """Evidence ingestion and integrity service (no web framework dependency)."""
 from __future__ import annotations
 
+import functools
+import inspect
 import os
 import re
 import uuid
@@ -9,8 +11,10 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .anchors import AnchorLog
+from .auth import Authenticator, Permission, Principal
 from .config import Config
-from .errors import (EvidenceIntegrityError, NotFoundError, QuotaExceededError, ValidationError)
+from .errors import (AuthenticationError, AuthorizationError, EvidenceIntegrityError, NotFoundError,
+                     QuotaExceededError, ValidationError)
 from .hashchain import verify_chain
 from .models import Case, ChainReport, CustodyEvent, EvidenceRecord, IntegrityResult
 from .repository import SqliteRepository
@@ -27,10 +31,22 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
-def _actor(actor: Any) -> str:
-    if not isinstance(actor, str) or not actor.strip() or len(actor) > 256 or _CTRL.search(actor):
-        raise ValidationError("actor must be a non-empty printable string (max 256 chars)")
-    return actor.strip()
+def requires(permission: Permission, target_kind: Optional[str] = None, target_arg: Optional[str] = None):
+    """Deny-by-default gate. The wrapped method's first argument after self MUST be the Principal.
+    Authentication state and permission are checked before the body runs; denials by an authenticated
+    principal are written to the audit chain."""
+    def deco(fn):
+        sig = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def wrapper(self, principal, *args, **kwargs):
+            bound = sig.bind(self, principal, *args, **kwargs)
+            target = bound.arguments.get(target_arg) if target_arg else None
+            self._authorize(principal, permission, target_kind, target)
+            return fn(self, principal, *args, **kwargs)
+        wrapper.__required_permission__ = permission
+        return wrapper
+    return deco
 
 
 def sanitize_filename(name: str) -> str:
@@ -41,21 +57,23 @@ def sanitize_filename(name: str) -> str:
 
 
 class EvidenceService:
-    def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog, *,
-                 clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
+    def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
+                 authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES) -> None:
-        self.repo, self.store, self.anchors = repo, store, anchors
+        if not isinstance(authenticator, Authenticator):
+            raise AuthenticationError("an Authenticator is required (there is no anonymous mode)")
+        self.repo, self.store, self.anchors, self.authenticator = repo, store, anchors, authenticator
         self.clock, self.chunk_size, self.max_bytes = clock, chunk_size, max_bytes
 
     @classmethod
-    def open(cls, data_dir: str | os.PathLike, **kw) -> "EvidenceService":
+    def open(cls, data_dir: str | os.PathLike, authenticator: Authenticator, **kw) -> "EvidenceService":
         d = Path(data_dir)
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         return cls(SqliteRepository(d / "argus-dev.sqlite3"), EvidenceStore(d / "store"),
-                   AnchorLog(d / "anchors"), **kw)
+                   AnchorLog(d / "anchors"), authenticator, **kw)
 
     @classmethod
-    def from_config(cls, cfg: Config, **kw) -> "EvidenceService":
+    def from_config(cls, cfg: Config, authenticator: Authenticator, **kw) -> "EvidenceService":
         d = cfg.data_dir
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         if cfg.backend == "sqlite":
@@ -64,15 +82,28 @@ class EvidenceService:
             from .repository_pg import PostgresRepository  # lazy: needs psycopg
             repo = PostgresRepository(cfg.database_url)
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
-        return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), **kw)
+        return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), authenticator, **kw)
+
+    def _authorize(self, principal, permission: Permission, target_kind: Optional[str] = None,
+                   target: Optional[str] = None) -> None:
+        if not isinstance(principal, Principal):
+            raise AuthenticationError("an authenticated principal is required")
+        if not self.authenticator.is_current(principal):
+            raise AuthenticationError("principal is not current (revoked, disabled or not issued by this authenticator)")
+        if not principal.can(permission):
+            self._anchor(self.repo.append_audit(
+                self.clock(), principal.actor_id, "authz_denied", target_kind or "service", (_CTRL.sub("?", str(target))[:128] if target else "-"),
+                {"permission": permission.value, "roles": sorted(r.value for r in principal.roles)}))
+            raise AuthorizationError(f"permission denied: {permission.value}")
 
     def _anchor(self, appended: Appended) -> None:
         for chain, seq, h in appended:
             self.anchors.append(chain, seq, h)
 
     # ---- cases -------------------------------------------------------------
-    def create_case(self, name: str, actor: str, description: str = "") -> Case:
-        actor = _actor(actor)
+    @requires(Permission.CASE_CREATE, "case")
+    def create_case(self, principal: Principal, name: str, description: str = "") -> Case:
+        actor = principal.actor_id
         if not isinstance(name, str) or not name.strip():
             raise ValidationError("case name required")
         case = Case(str(uuid.uuid4()), name.strip(), description, actor, self.clock())
@@ -80,11 +111,12 @@ class EvidenceService:
         return case
 
     # ---- ingest --------------------------------------------------------------
-    def ingest(self, case_id: str, source, actor: str, *, original_filename: Optional[str] = None,
+    @requires(Permission.EVIDENCE_INGEST, "case", "case_id")
+    def ingest(self, principal: Principal, case_id: str, source, *, original_filename: Optional[str] = None,
                source_description: str = "", acquisition: Optional[dict] = None,
                declared_sha256: Optional[str] = None, declared_size: Optional[int] = None,
                max_bytes: Optional[int] = None) -> EvidenceRecord:
-        actor = _actor(actor)
+        actor = principal.actor_id
         self.repo.get_case(case_id)  # NotFoundError if unknown
         if original_filename is None:
             original_filename = os.path.basename(os.fspath(source)) if not hasattr(source, "read") else "unnamed"
@@ -128,8 +160,9 @@ class EvidenceService:
         return rec
 
     # ---- integrity -------------------------------------------------------------
-    def verify(self, evidence_id: str, actor: str, context: str = "manual") -> IntegrityResult:
-        actor = _actor(actor)
+    @requires(Permission.EVIDENCE_VERIFY, "evidence", "evidence_id")
+    def verify(self, principal: Principal, evidence_id: str, context: str = "manual") -> IntegrityResult:
+        actor = principal.actor_id
         if context not in CONTEXTS:
             raise ValidationError(f"context must be one of {CONTEXTS}")
         rec = self.repo.get_evidence(evidence_id)
@@ -156,10 +189,11 @@ class EvidenceService:
         state = self.repo.get_evidence(evidence_id).state
         return IntegrityResult(evidence_id, result, rec.sha256, computed, context, at, state, detail)
 
-    def open_for_analysis(self, evidence_id: str, actor: str, purpose: str) -> Path:
+    @requires(Permission.EVIDENCE_OPEN, "evidence", "evidence_id")
+    def open_for_analysis(self, principal: Principal, evidence_id: str, purpose: str) -> Path:
         """Fail-closed gate: returns the read-only evidence path only after a fresh passing verification."""
-        actor = _actor(actor)
-        res = self.verify(evidence_id, actor, "pre_job")
+        actor = principal.actor_id
+        res = self.verify(principal, evidence_id, "pre_job")
         if res.result != "match" or res.state_after != "available":
             self._anchor(self.repo.append_audit(self.clock(), actor, "analysis_access_denied", "evidence",
                                                 evidence_id, {"purpose": purpose, "result": res.result,
@@ -171,7 +205,8 @@ class EvidenceService:
         return self.store.path_for(self.repo.get_evidence(evidence_id).storage_relpath)
 
     # ---- custody / chains --------------------------------------------------------
-    def custody_log(self, evidence_id: str) -> list[CustodyEvent]:
+    @requires(Permission.CUSTODY_READ, "evidence", "evidence_id")
+    def custody_log(self, principal: Principal, evidence_id: str) -> list[CustodyEvent]:
         self.repo.get_evidence(evidence_id)
         return self.repo.custody_events(evidence_id)
 
@@ -198,9 +233,11 @@ class EvidenceService:
             notes.append("tail entries newer than the last anchor (e.g. crash between commit and anchor write)")
         return ChainReport(chain, True, r.checked, len(anchors), notes=notes)
 
-    def verify_custody_chain(self, evidence_id: str) -> ChainReport:
+    @requires(Permission.CUSTODY_VERIFY, "evidence", "evidence_id")
+    def verify_custody_chain(self, principal: Principal, evidence_id: str) -> ChainReport:
         self.repo.get_evidence(evidence_id)
         return self._report(f"custody-{evidence_id}", self.repo.custody_chain(evidence_id))
 
-    def verify_audit_chain(self) -> ChainReport:
+    @requires(Permission.AUDIT_VERIFY, "audit")
+    def verify_audit_chain(self, principal: Principal) -> ChainReport:
         return self._report("audit", self.repo.audit_chain())

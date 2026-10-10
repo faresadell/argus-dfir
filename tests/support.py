@@ -18,6 +18,7 @@ CORE = ROOT / "packages" / "core"
 if str(CORE) not in sys.path:
     sys.path.insert(0, str(CORE))
 
+from argus_core.devauth import DevIdentityAuthenticator  # noqa: E402
 from argus_core.service import EvidenceService  # noqa: E402
 
 SYNTHETIC_MARK = b"ARGUS-SYNTHETIC-TEST-DATA\n"
@@ -59,6 +60,19 @@ def tamper_byte(path: Path, offset: int = 0) -> None:
         f.write(bytes([b[0] ^ 0xFF]))
 
 
+DEV_USERS = [
+    {"username": "examiner1", "subject_id": "u-ex1", "roles": ["examiner"]},
+    {"username": "examiner2", "subject_id": "u-ex2", "roles": ["examiner"]},
+    {"username": "admin1", "subject_id": "u-ad1", "roles": ["admin"]},
+    {"username": "norole", "subject_id": "u-nr", "roles": []},
+]
+
+
+def dev_auth() -> DevIdentityAuthenticator:
+    """Test-only identity source (asserts identity; see argus_core/devauth.py)."""
+    return DevIdentityAuthenticator([dict(u) for u in DEV_USERS])
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.n = 0
@@ -74,8 +88,12 @@ class ServiceTestCase(unittest.TestCase):
         self.data = self.tmp / "data"
         self.src = self.tmp / "src"
         self.src.mkdir()
-        self.svc = EvidenceService.open(self.data, clock=FakeClock(), chunk_size=64 * 1024)
-        self.case = self.svc.create_case("Synthetic case", "tester")
+        self.auth = dev_auth()
+        self.svc = EvidenceService.open(self.data, self.auth, clock=FakeClock(), chunk_size=64 * 1024)
+        self.examiner = self.auth.authenticate({"username": "examiner1"})
+        self.examiner2 = self.auth.authenticate({"username": "examiner2"})
+        self.admin = self.auth.authenticate({"username": "admin1"})
+        self.case = self.svc.create_case(self.examiner, "Synthetic case")
 
     def tearDown(self) -> None:
         force_remove(self.tmp)
@@ -86,7 +104,7 @@ class ServiceTestCase(unittest.TestCase):
 
     def ingest(self, name="synthetic-sample.bin", size=300_000, **kw):
         p, digest = self.make_source(name, size)
-        return self.svc.ingest(self.case.id, p, "examiner1", **kw), p, digest
+        return self.svc.ingest(self.examiner, self.case.id, p, **kw), p, digest
 
     def stored_path(self, rec) -> Path:
         return self.svc.store.path_for(rec.storage_relpath)

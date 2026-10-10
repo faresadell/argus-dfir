@@ -13,7 +13,7 @@ class DatabaseTamperTests(ServiceTestCase):
 
     def test_triggers_block_update_and_delete_of_append_only_tables(self):
         rec, _, _ = self.ingest()
-        self.svc.verify(rec.id, "examiner2")  # ensures integrity_checks has a row so its triggers can fire
+        self.svc.verify(self.examiner2, rec.id)  # ensures integrity_checks has a row so its triggers can fire
         c = self.db()
         for sql in ("UPDATE custody_events SET actor='x'", "DELETE FROM custody_events",
                     "UPDATE audit_log SET actor='x'", "DELETE FROM audit_log",
@@ -53,12 +53,12 @@ class DatabaseTamperTests(ServiceTestCase):
 
     def test_edit_with_triggers_removed_is_caught_by_chain_verification(self):
         rec, _, _ = self.ingest()
-        self.svc.verify(rec.id, "examiner2")
+        self.svc.verify(self.examiner2, rec.id)
         c = self.db()
         self._drop_triggers(c)
         c.execute("UPDATE custody_events SET actor='forged' WHERE seq=1")
         c.close()
-        rep = self.svc.verify_custody_chain(rec.id)
+        rep = self.svc.verify_custody_chain(self.examiner, rec.id)
         self.assertFalse(rep.ok)
         self.assertEqual(rep.broken_at_seq, 1)
 
@@ -66,7 +66,7 @@ class DatabaseTamperTests(ServiceTestCase):
         from argus_core.hashchain import compute_entry_hash
         from argus_core.repository import custody_payload
         rec, _, _ = self.ingest()
-        self.svc.verify(rec.id, "examiner2")
+        self.svc.verify(self.examiner2, rec.id)
         ev = self.svc.repo.custody_events(rec.id)
         c = self.db()
         self._drop_triggers(c)
@@ -78,19 +78,19 @@ class DatabaseTamperTests(ServiceTestCase):
         c.execute("UPDATE custody_events SET actor='attacker', details_json=?, entry_hash=? WHERE seq=2",
                   (json.dumps(forged_details, sort_keys=True, separators=(",", ":"), ensure_ascii=False), h))
         c.close()
-        rep = self.svc.verify_custody_chain(rec.id)
+        rep = self.svc.verify_custody_chain(self.examiner, rec.id)
         self.assertFalse(rep.ok)
         self.assertIn("anchored hash differs", rep.reason)
 
     def test_tail_truncation_is_detected_via_external_anchor(self):
         rec, _, _ = self.ingest()
-        self.svc.verify(rec.id, "examiner2")
-        self.svc.verify(rec.id, "examiner2")
+        self.svc.verify(self.examiner2, rec.id)
+        self.svc.verify(self.examiner2, rec.id)
         c = self.db()
         self._drop_triggers(c)
         c.execute("DELETE FROM custody_events WHERE seq>=3")
         c.close()
-        rep = self.svc.verify_custody_chain(rec.id)
+        rep = self.svc.verify_custody_chain(self.examiner, rec.id)
         self.assertFalse(rep.ok)
         self.assertIn("anchored entry missing", rep.reason)
 
@@ -98,13 +98,13 @@ class DatabaseTamperTests(ServiceTestCase):
         rec, _, _ = self.ingest()
         for f in self.svc.anchors.dir.glob("*.anchor"):
             f.unlink()
-        self.assertFalse(self.svc.verify_custody_chain(rec.id).ok)
-        self.assertFalse(self.svc.verify_audit_chain().ok)
+        self.assertFalse(self.svc.verify_custody_chain(self.examiner, rec.id).ok)
+        self.assertFalse(self.svc.verify_audit_chain(self.admin).ok)
 
     def test_corrupt_anchor_log_fails_closed(self):
         rec, _, _ = self.ingest()
         (self.svc.anchors.dir / f"custody-{rec.id}.anchor").write_text("garbage\n")
-        rep = self.svc.verify_custody_chain(rec.id)
+        rep = self.svc.verify_custody_chain(self.examiner, rec.id)
         self.assertFalse(rep.ok)
         self.assertIn("anchor log corrupt", rep.reason)
 
