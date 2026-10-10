@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .anchors import AnchorLog
+from .config import Config
 from .errors import (EvidenceIntegrityError, NotFoundError, QuotaExceededError, ValidationError)
 from .hashchain import verify_chain
 from .models import Case, ChainReport, CustodyEvent, EvidenceRecord, IntegrityResult
@@ -52,6 +53,18 @@ class EvidenceService:
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         return cls(SqliteRepository(d / "argus-dev.sqlite3"), EvidenceStore(d / "store"),
                    AnchorLog(d / "anchors"), **kw)
+
+    @classmethod
+    def from_config(cls, cfg: Config, **kw) -> "EvidenceService":
+        d = cfg.data_dir
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if cfg.backend == "sqlite":
+            repo: EvidenceRepository = SqliteRepository(d / "argus-dev.sqlite3")
+        else:
+            from .repository_pg import PostgresRepository  # lazy: needs psycopg
+            repo = PostgresRepository(cfg.database_url)
+        kw.setdefault("max_bytes", cfg.max_upload_bytes)
+        return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), **kw)
 
     def _anchor(self, appended: Appended) -> None:
         for chain, seq, h in appended:

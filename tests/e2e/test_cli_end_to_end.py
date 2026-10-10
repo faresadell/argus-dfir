@@ -57,6 +57,29 @@ class CliEndToEnd(unittest.TestCase):
         rc, _, _ = self.run_cli("verify-chain", "--evidence", rec["id"])
         self.assertEqual(rc, 0)  # records of the failure are themselves intact
 
+    def run_cli_env(self, extra_env, *args):
+        env = {k: v for k, v in self.env.items() if not k.startswith("ARGUS_")}
+        env.update(extra_env)
+        p = subprocess.run([sys.executable, "-P", "-m", "argus_core.cli", *args],
+                           capture_output=True, text=True, env=env, cwd=str(self.tmp))
+        return p.returncode, p.stdout, p.stderr
+
+    def test_environment_configured_mode(self):
+        env = {"ARGUS_DATA_DIR": str(self.data), "ARGUS_DB_BACKEND": "sqlite"}
+        rc, out, err = self.run_cli_env(env, "case-create", "--name", "env case", "--actor", "examiner1")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue((self.data / "argus-dev.sqlite3").exists())
+
+    def test_unsafe_or_missing_configuration_fails_closed(self):
+        rc, _, err = self.run_cli_env({}, "case-create", "--name", "x", "--actor", "a")
+        self.assertEqual(rc, 2)
+        self.assertIn("ARGUS_DATA_DIR", err)
+        rc, _, err = self.run_cli_env({"ARGUS_ENV": "production", "ARGUS_DATA_DIR": str(self.data),
+                                       "ARGUS_DB_BACKEND": "sqlite"}, "case-create", "--name", "x", "--actor", "a")
+        self.assertEqual(rc, 2)
+        self.assertIn("development-only", err)
+        self.assertFalse(self.data.exists())  # refused before touching storage
+
     def test_rejections_use_nonzero_exit_codes(self):
         src = self.tmp / "synthetic-e2e.bin"
         write_synthetic(src, 1000)

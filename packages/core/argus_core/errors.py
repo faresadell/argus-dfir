@@ -19,3 +19,11 @@ class QuotaExceededError(ArgusError):
 
 class EvidenceIntegrityError(ArgusError):
     """Evidence bytes do not match the recorded hash, or are missing/unreadable."""
+
+
+class ConfigError(ArgusError):
+    """Missing or unsafe configuration. Raised instead of falling back to a default that weakens security."""
+
+
+class SchemaError(ArgusError):
+    """The database schema is not the one this build was written for (run migrations; never auto-DDL)."""

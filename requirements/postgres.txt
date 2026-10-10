@@ -1,0 +1,3 @@
+# Required only for the PostgreSQL backend (ARGUS_DB_BACKEND=postgres).
+# NOT INSTALLABLE in the build environment used so far (PyPI blocked); the pin below is unverified.
+psycopg[binary]>=3.2,<4

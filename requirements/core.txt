@@ -1,0 +1,1 @@
+# Core library and CLI: Python 3.11+ standard library only (developed on 3.13).
