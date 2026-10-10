@@ -1,27 +1,16 @@
-"""Persistence layer.
+"""SQLite repository: DEVELOPMENT AND TESTS ONLY.
 
-DEVELOPMENT-ONLY BACKEND: SQLite (stdlib). The intended production store is PostgreSQL
-(ADR 0002, docs/spec/DATA_MODEL.md). It is not used here because no PostgreSQL driver can be
-installed in the current build environment (PyPI blocked). Keep all SQL inside this module so a
-PostgresRepository with the same public methods can replace it. Integrity rules (append-only
-tables, immutable evidence columns, lineage all-or-nothing) are enforced by database triggers/
-constraints, not only by application code.
-
-Every write method returns the chain entries it appended as (chain_name, seq, entry_hash) so the
-caller can record external anchors after the transaction committed.
+The production backend is PostgreSQL (ADR 0002, docs/spec/POSTGRES.md). SQLite is kept so the
+test suite runs anywhere with no services. Integrity rules (append-only tables, immutable evidence
+columns, sticky quarantine, lineage all-or-nothing) are enforced by triggers/constraints below,
+mirroring packages/core/migrations/postgres/0001_initial.sql.
 """
 from __future__ import annotations
 
-import json
 import sqlite3
-from contextlib import contextmanager
-from typing import Any, Iterator, Optional
 
-from .errors import NotFoundError
-from .hashchain import GENESIS, ChainEntry, compute_entry_hash
-from .models import Case, CustodyEvent, EvidenceRecord
-
-Appended = list[tuple[str, int, str]]
+from .repository_api import Appended  # noqa: F401  (re-exported for existing importers)
+from .repository_sql import SqlRepositoryBase, audit_payload, custody_payload  # noqa: F401
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases(
@@ -89,44 +78,7 @@ CREATE TRIGGER IF NOT EXISTS evidence_immutable BEFORE UPDATE ON evidence_items
 """
 
 
-def _dumps(obj: Any) -> str:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-
-
-def custody_payload(evidence_id: str, action: str, actor: str, at: str, details: dict) -> dict:
-    return {"evidence_id": evidence_id, "action": action, "actor": actor, "at": at, "details": details}
-
-
-def audit_payload(at: str, actor: str, action: str, object_type: str, object_id: str, details: dict) -> dict:
-    return {"at": at, "actor": actor, "action": action, "object_type": object_type,
-            "object_id": object_id, "details": details}
-
-
-class _Tx:
-    def __init__(self, conn: sqlite3.Connection) -> None:
-        self.conn = conn
-        self.appended: Appended = []
-
-    def custody(self, evidence_id: str, action: str, actor: str, at: str, details: dict) -> None:
-        row = self.conn.execute(
-            "SELECT seq, entry_hash FROM custody_events WHERE evidence_id=? ORDER BY seq DESC LIMIT 1",
-            (evidence_id,)).fetchone()
-        seq, prev = (1, GENESIS) if row is None else (row[0] + 1, row[1])
-        h = compute_entry_hash(seq, prev, custody_payload(evidence_id, action, actor, at, details))
-        self.conn.execute("INSERT INTO custody_events VALUES (?,?,?,?,?,?,?,?)",
-                          (evidence_id, seq, at, actor, action, _dumps(details), prev, h))
-        self.appended.append((f"custody-{evidence_id}", seq, h))
-
-    def audit(self, at: str, actor: str, action: str, object_type: str, object_id: str, details: dict) -> None:
-        row = self.conn.execute("SELECT seq, entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1").fetchone()
-        seq, prev = (1, GENESIS) if row is None else (row[0] + 1, row[1])
-        h = compute_entry_hash(seq, prev, audit_payload(at, actor, action, object_type, object_id, details))
-        self.conn.execute("INSERT INTO audit_log VALUES (?,?,?,?,?,?,?,?,?)",
-                          (seq, at, actor, action, object_type, object_id, _dumps(details), prev, h))
-        self.appended.append(("audit", seq, h))
-
-
-class SqliteRepository:
+class SqliteRepository(SqlRepositoryBase):
     def __init__(self, db_path) -> None:
         self.db_path = str(db_path)
         c = self._connect()
@@ -141,124 +93,5 @@ class SqliteRepository:
         c.execute("PRAGMA foreign_keys=ON")
         return c
 
-    @contextmanager
-    def _tx(self) -> Iterator[_Tx]:
-        conn = self._connect()
-        tx = _Tx(conn)
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            yield tx
-            conn.execute("COMMIT")
-        except BaseException:
-            try:
-                conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
-            raise
-        finally:
-            conn.close()
-
-    # ---- writes ----------------------------------------------------------
-    def create_case(self, case: Case) -> Appended:
-        with self._tx() as tx:
-            tx.conn.execute("INSERT INTO cases VALUES (?,?,?,?,?)",
-                            (case.id, case.name, case.description, case.created_by, case.created_at))
-            tx.audit(case.created_at, case.created_by, "case_created", "case", case.id, {"name": case.name})
-        return tx.appended
-
-    def register_evidence(self, rec: EvidenceRecord) -> Appended:
-        with self._tx() as tx:
-            tx.conn.execute(
-                "INSERT INTO evidence_items(id,case_id,original_filename,storage_relpath,size_bytes,sha256,sha1,md5,"
-                "source_description,acquisition_json,uploaded_by,uploaded_at,state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (rec.id, rec.case_id, rec.original_filename, rec.storage_relpath, rec.size_bytes, rec.sha256,
-                 rec.sha1, rec.md5, rec.source_description, _dumps(rec.acquisition), rec.uploaded_by,
-                 rec.uploaded_at, rec.state))
-            details = {"sha256": rec.sha256, "size_bytes": rec.size_bytes, "original_filename": rec.original_filename,
-                       "source_description": rec.source_description, "acquisition": rec.acquisition}
-            tx.custody(rec.id, "uploaded", rec.uploaded_by, rec.uploaded_at, details)
-            tx.audit(rec.uploaded_at, rec.uploaded_by, "evidence_ingested", "evidence", rec.id,
-                     {"case_id": rec.case_id, "sha256": rec.sha256})
-        return tx.appended
-
-    def record_verification(self, *, evidence_id: str, expected: str, computed: Optional[str], result: str,
-                            context: str, actor: str, at: str, detail: str, quarantine: bool) -> Appended:
-        with self._tx() as tx:
-            tx.conn.execute(
-                "INSERT INTO integrity_checks(evidence_id,algo,expected,computed,result,context,actor,at,detail)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
-                (evidence_id, "sha256", expected, computed, result, context, actor, at, detail))
-            d = {"result": result, "context": context, "expected_sha256": expected, "computed_sha256": computed}
-            tx.custody(evidence_id, "verified" if result == "match" else "integrity_failure", actor, at,
-                       {**d, "detail": detail})
-            if quarantine:
-                cur = tx.conn.execute("UPDATE evidence_items SET state='quarantined' WHERE id=? AND state='available'",
-                                      (evidence_id,))
-                if cur.rowcount:
-                    tx.custody(evidence_id, "quarantined", actor, at, {"reason": result})
-            tx.audit(at, actor, "evidence_verified", "evidence", evidence_id, d)
-        return tx.appended
-
-    def append_audit(self, at: str, actor: str, action: str, object_type: str, object_id: str,
-                     details: dict) -> Appended:
-        with self._tx() as tx:
-            tx.audit(at, actor, action, object_type, object_id, details)
-        return tx.appended
-
-    # ---- reads -------------------------------------------------------------
-    def get_case(self, case_id: str) -> Case:
-        c = self._connect()
-        try:
-            r = c.execute("SELECT id,name,description,created_by,created_at FROM cases WHERE id=?",
-                          (case_id,)).fetchone()
-        finally:
-            c.close()
-        if r is None:
-            raise NotFoundError(f"case not found: {case_id}")
-        return Case(*r)
-
-    def get_evidence(self, evidence_id: str) -> EvidenceRecord:
-        c = self._connect()
-        try:
-            r = c.execute("SELECT id,case_id,original_filename,storage_relpath,size_bytes,sha256,sha1,md5,"
-                          "source_description,acquisition_json,uploaded_by,uploaded_at,state "
-                          "FROM evidence_items WHERE id=?", (evidence_id,)).fetchone()
-        finally:
-            c.close()
-        if r is None:
-            raise NotFoundError(f"evidence not found: {evidence_id}")
-        return EvidenceRecord(*r[:9], json.loads(r[9]), *r[10:])
-
-    def custody_events(self, evidence_id: str) -> list[CustodyEvent]:
-        c = self._connect()
-        try:
-            rows = c.execute("SELECT evidence_id,seq,at,actor,action,details_json,prev_hash,entry_hash "
-                             "FROM custody_events WHERE evidence_id=? ORDER BY seq", (evidence_id,)).fetchall()
-        finally:
-            c.close()
-        return [CustodyEvent(r[0], r[1], r[2], r[3], r[4], json.loads(r[5]), r[6], r[7]) for r in rows]
-
-    def custody_chain(self, evidence_id: str) -> list[ChainEntry]:
-        return [ChainEntry(e.seq, e.prev_hash,
-                           custody_payload(e.evidence_id, e.action, e.actor, e.at, e.details), e.entry_hash)
-                for e in self.custody_events(evidence_id)]
-
-    def audit_chain(self) -> list[ChainEntry]:
-        c = self._connect()
-        try:
-            rows = c.execute("SELECT seq,at,actor,action,object_type,object_id,details_json,prev_hash,entry_hash "
-                             "FROM audit_log ORDER BY seq").fetchall()
-        finally:
-            c.close()
-        return [ChainEntry(r[0], r[7], audit_payload(r[1], r[2], r[3], r[4], r[5], json.loads(r[6])), r[8])
-                for r in rows]
-
-    def integrity_checks(self, evidence_id: str) -> list[dict]:
-        c = self._connect()
-        try:
-            rows = c.execute("SELECT result,context,expected,computed,actor,at,detail FROM integrity_checks "
-                             "WHERE evidence_id=? ORDER BY id", (evidence_id,)).fetchall()
-        finally:
-            c.close()
-        keys = ("result", "context", "expected", "computed", "actor", "at", "detail")
-        return [dict(zip(keys, r)) for r in rows]
+    def _begin_sql(self) -> str:
+        return "BEGIN IMMEDIATE"  # takes the write lock up front: appends are serialized

@@ -12,7 +12,8 @@ from .anchors import AnchorLog
 from .errors import (EvidenceIntegrityError, NotFoundError, QuotaExceededError, ValidationError)
 from .hashchain import verify_chain
 from .models import Case, ChainReport, CustodyEvent, EvidenceRecord, IntegrityResult
-from .repository import Appended, SqliteRepository
+from .repository import SqliteRepository
+from .repository_api import Appended, EvidenceRepository
 from .store import EvidenceStore
 from .streamhash import CHUNK, hash_file
 
@@ -39,7 +40,7 @@ def sanitize_filename(name: str) -> str:
 
 
 class EvidenceService:
-    def __init__(self, repo: SqliteRepository, store: EvidenceStore, anchors: AnchorLog, *,
+    def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog, *,
                  clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES) -> None:
         self.repo, self.store, self.anchors = repo, store, anchors
