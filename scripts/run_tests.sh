@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
-# Runs every test directory with stdlib unittest (pytest is not installable in the current
-# environment; all tests remain pytest-compatible). Exits non-zero if any directory fails.
+# Runs every test directory with stdlib unittest (pytest is not installable in every environment;
+# all tests remain pytest-compatible). Exits non-zero if any directory fails.
+#
+# Skipped tests are never hidden: they are listed with their reason at the end.
+# Set ARGUS_REQUIRE_POSTGRES=1 (CI) to turn "PostgreSQL unavailable" skips into failures.
 set -u
 cd "$(dirname "$0")/.."
 rc=0
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
 for d in unit integration security e2e; do
   echo "=== tests/$d ==="
-  python3 -I -m unittest discover -s "tests/$d" -p "test_*.py" || rc=1
+  python3 -I -m unittest discover -s "tests/$d" -p "test_*.py" -v >"$log.$d" 2>&1 || rc=1
+  grep -E "^(Ran |OK|FAILED|FAIL:|ERROR:)" "$log.$d"
+  grep -E " \.\.\. skipped " "$log.$d" >>"$log" || true
+  [ $rc -ne 0 ] && grep -E "^(FAIL|ERROR):" "$log.$d" >/dev/null && sed -n '1,80p' "$log.$d" | tail -40
+  rm -f "$log.$d"
 done
+if [ -s "$log" ]; then
+  echo
+  echo "=== SKIPPED TESTS (not run, NOT passed) ==="
+  sed -E 's/^(test_[A-Za-z0-9_]+) \(([^)]*)\).* \.\.\. skipped /\2.\1: /' "$log" | sort | uniq -c | sort -rn | head -40
+fi
 exit $rc
