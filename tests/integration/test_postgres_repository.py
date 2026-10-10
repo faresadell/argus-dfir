@@ -1,0 +1,262 @@
+"""PostgresRepository tests.
+
+Part 1 (always runs, needs no driver): control-flow tests with a RECORDING FAKE connection. They check
+lock ordering, rollback and the schema gate. They do NOT prove the class works with psycopg or a server.
+
+Part 2 (needs psycopg AND a real server): the shared repository contract run against real PostgreSQL.
+Reported as skipped with a reason, or failing when ARGUS_REQUIRE_POSTGRES=1.
+"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import support  # noqa: E402,F401
+from support_pg import get_cluster, skip_or_fail  # noqa: E402
+from test_repository_contract import RepositoryContract  # noqa: E402
+
+from argus_core.config import Config  # noqa: E402
+from argus_core.errors import ConfigError, SchemaError  # noqa: E402
+from argus_core.repository_api import EvidenceRepository  # noqa: E402
+from argus_core.repository_pg import PostgresRepository, shipped_migrations  # noqa: E402
+from argus_core.service import EvidenceService  # noqa: E402
+
+try:
+    import psycopg  # noqa: F401
+    HAVE_PSYCOPG = True
+except ImportError:
+    HAVE_PSYCOPG = False
+
+
+class FakeCursor:
+    def __init__(self, rows=None, rowcount=0):
+        self._rows, self.rowcount = rows or [], rowcount
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+class FakeConn:
+    def __init__(self, log, responder=None, fail_on=None):
+        self.log, self.responder, self.fail_on, self.closed = log, responder, fail_on, False
+
+    def execute(self, sql, params=()):
+        self.log.append(sql.split("\n")[0][:70])
+        if self.fail_on and self.fail_on in sql:
+            raise RuntimeError("injected failure")
+        return self.responder(sql, params) if self.responder else FakeCursor()
+
+    def close(self):
+        self.closed = True
+        self.log.append("<close>")
+
+
+def repo_with(log, **kw):
+    conns = []
+
+    def connect():
+        c = FakeConn(log, **kw)
+        conns.append(c)
+        return c
+
+    r = PostgresRepository(connect=connect, verify_schema=False)
+    r._conns = conns
+    return r
+
+
+class PostgresControlFlowWithFake(unittest.TestCase):
+    def test_implements_interface_and_hides_dsn(self):
+        r = repo_with([])
+        self.assertIsInstance(r, EvidenceRepository)
+        self.assertEqual(repr(r), "PostgresRepository()")
+
+    def test_placeholder_translation(self):
+        r = repo_with([])
+        self.assertEqual(r._q("SELECT a FROM t WHERE x=? AND y=?"), "SELECT a FROM t WHERE x=%s AND y=%s")
+
+    def test_audit_append_locks_before_reading_last_entry_and_commits(self):
+        log = []
+        repo_with(log).append_audit("t", "a", "x", "case", "c", {})
+        order = [i for i, s in enumerate(log)]
+        begin = log.index("BEGIN")
+        lock = next(i for i, s in enumerate(log) if "pg_advisory_xact_lock" in s)
+        read = next(i for i, s in enumerate(log) if s.startswith("SELECT seq, entry_hash FROM audit_log"))
+        insert = next(i for i, s in enumerate(log) if s.startswith("INSERT INTO audit_log"))
+        commit = log.index("COMMIT")
+        self.assertTrue(begin < lock < read < insert < commit, log)
+        self.assertEqual(log[-1], "<close>")
+        self.assertNotIn("ROLLBACK", log)
+
+    def test_failure_inside_transaction_rolls_back_and_closes(self):
+        log = []
+        r = repo_with(log, fail_on="INSERT INTO audit_log")
+        with self.assertRaises(RuntimeError):
+            r.append_audit("t", "a", "x", "case", "c", {})
+        self.assertIn("ROLLBACK", log)
+        self.assertNotIn("COMMIT", log)
+        self.assertTrue(r._conns[0].closed)
+
+    def test_failed_commit_rolls_back_attempt_and_propagates(self):
+        log = []
+        r = repo_with(log, fail_on="COMMIT")
+        with self.assertRaises(RuntimeError):
+            r.append_audit("t", "a", "x", "case", "c", {})
+        self.assertIn("ROLLBACK", log)
+
+    def test_custody_append_uses_per_evidence_lock_key(self):
+        keys = []
+
+        def responder(sql, params):
+            if "pg_advisory_xact_lock" in sql:
+                keys.append(params[0])
+            return FakeCursor()
+
+        r = repo_with([], responder=responder)
+        from argus_core.models import EvidenceRecord
+        rec = EvidenceRecord("e1", "c1", "f", "evidence/e1/original", 1, "a" * 64, "b" * 40, "c" * 32, "s", {},
+                             "u", "t", "available")
+        r.register_evidence(rec)
+        self.assertEqual(keys, ["argus:custody:e1", "argus:audit"])
+
+    def test_without_driver_or_dsn_construction_fails_with_clear_error(self):
+        with self.assertRaises(ConfigError):
+            PostgresRepository()  # no DSN
+        if not HAVE_PSYCOPG:
+            with self.assertRaises(ConfigError) as cm:
+                PostgresRepository("postgresql://u@h/db")
+            self.assertIn("psycopg", str(cm.exception))
+            cfg = Config.from_env({"ARGUS_DATA_DIR": tempfile.gettempdir() + "/argus-nodriver",
+                                   "ARGUS_DB_BACKEND": "postgres", "ARGUS_DATABASE_URL": "postgresql://u@h/db"})
+            with self.assertRaises(ConfigError):
+                EvidenceService.from_config(cfg)
+
+
+class SchemaGate(unittest.TestCase):
+    EXPECTED = shipped_migrations()
+
+    def gate(self, rows=None, raises=False):
+        def responder(sql, params):
+            if raises:
+                raise RuntimeError('relation "schema_migrations" does not exist')
+            return FakeCursor(rows)
+        return lambda: PostgresRepository(connect=lambda: FakeConn([], responder=responder))
+
+    def test_matching_schema_is_accepted(self):
+        self.assertTrue(self.EXPECTED)
+        self.gate(list(self.EXPECTED.items()))()
+
+    def test_missing_table_unknown_extra_changed_or_absent_versions_are_refused(self):
+        v1 = next(iter(self.EXPECTED))
+        cases = {
+            "table missing": self.gate(raises=True),
+            "nothing applied": self.gate([]),
+            "checksum changed": self.gate([(v1, "0" * 64)]),
+            "db is newer than code": self.gate(list(self.EXPECTED.items()) + [(99, "f" * 64)]),
+        }
+        for label, make in cases.items():
+            with self.assertRaises(SchemaError, msg=label):
+                make()
+
+    def test_no_shipped_migrations_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SchemaError):
+                PostgresRepository(connect=lambda: FakeConn([]), migrations_dir=Path(d))
+
+
+class StatementsPrepareOnRealServer(unittest.TestCase):
+    """Needs a real server but NOT the driver: every SQL statement PostgresRepository emits is PREPAREd
+    on a migrated PostgreSQL database, so syntax, table/column names and parameter typing are checked by the
+    real planner (nothing is executed and no parameter values are involved)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pg = get_cluster()
+
+    @staticmethod
+    def capture():
+        from argus_core.models import Case, EvidenceRecord
+        sql = []
+
+        def responder(statement, params):
+            sql.append(statement)
+            return FakeCursor(rows=[], rowcount=1)
+
+        r = PostgresRepository(connect=lambda: FakeConn([], responder=responder), verify_schema=False)
+        case = Case("c1", "n", "d", "u", "t")
+        rec = EvidenceRecord("e1", "c1", "f", "evidence/e1/original", 1, "a" * 64, "b" * 40, "c" * 32, "s", {},
+                             "u", "t", "available")
+        for call in (lambda: r.create_case(case), lambda: r.register_evidence(rec),
+                     lambda: r.record_verification(evidence_id="e1", expected="x", computed=None, result="mismatch",
+                                                   context="manual", actor="a", at="t", detail="", quarantine=True),
+                     lambda: r.record_verification(evidence_id="e1", expected="x", computed="x", result="match",
+                                                   context="manual", actor="a", at="t", detail="", quarantine=False),
+                     lambda: r.append_audit("t", "a", "x", "case", "c1", {}),
+                     lambda: r.get_case("c1"), lambda: r.get_evidence("e1"), lambda: r.custody_events("e1"),
+                     lambda: r.custody_chain("e1"), lambda: r.audit_chain(), lambda: r.integrity_checks("e1")):
+            try:
+                call()
+            except Exception:  # noqa: BLE001 - NotFound on empty fake rows is expected; SQL was already captured
+                pass
+        return sql
+
+    def test_every_emitted_statement_prepares_against_the_real_schema(self):
+        statements = self.capture()
+        skip = ("BEGIN", "COMMIT", "ROLLBACK")
+        unique = sorted({s for s in statements if s not in skip})
+        self.assertGreater(len(unique), 12, "capture looks incomplete")
+        script = []
+        for i, st in enumerate(unique):
+            n = 0
+            out = []
+            for part in st.split("%s"):
+                out.append(part)
+                n += 1
+                out.append(f"${n}")
+            text = "".join(out[:-1])  # drop the trailing placeholder added after the last piece
+            script.append(f"PREPARE s{i} AS {text};")
+        db = self.pg.create_db()
+        self.addCleanup(self.pg.drop_db, db)
+        self.assertEqual(self.pg.migrate(db).returncode, 0)
+        r = self.pg.psql(db, "\n".join(script))
+        self.assertEqual(r.returncode, 0, f"{r.stderr}\n--- statements:\n" + "\n".join(unique))
+
+    def test_prepare_check_detects_a_wrong_column(self):
+        db = self.pg.create_db()
+        self.addCleanup(self.pg.drop_db, db)
+        self.assertEqual(self.pg.migrate(db).returncode, 0)
+        r = self.pg.psql(db, "PREPARE bad AS SELECT no_such_column FROM custody_events WHERE evidence_id=$1;")
+        self.assertNotEqual(r.returncode, 0)
+
+
+# ---------------------------------------------------------------------------------------------------
+# Part 2: real server + real driver
+# ---------------------------------------------------------------------------------------------------
+class PostgresContractTests(RepositoryContract, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not HAVE_PSYCOPG:
+            skip_or_fail("psycopg is not installed (pip install -r requirements/postgres.txt); "
+                         "PostgresRepository was NOT exercised")
+        cls.pg = get_cluster()
+
+    def make_repo(self):
+        db = self.pg.create_db()
+        self.addCleanup(self.pg.drop_db, db)
+        r = self.pg.migrate(db)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return PostgresRepository(self.pg.dsn(db))
+
+    def test_schema_gate_against_real_database(self):
+        db = self.pg.create_db()
+        self.addCleanup(self.pg.drop_db, db)
+        with self.assertRaises(SchemaError):
+            PostgresRepository(self.pg.dsn(db))  # not migrated yet
+
+
+if __name__ == "__main__":
+    unittest.main()

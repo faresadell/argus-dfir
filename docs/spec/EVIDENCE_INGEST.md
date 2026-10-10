@@ -31,8 +31,8 @@ Tests: `tests/integration`, `tests/security`, `tests/e2e` (run `scripts/run_test
 | user filenames never used as storage paths | `EvidenceStore.commit` uses UUID paths only (tested) |
 
 ## Known limitations (not hidden)
-- **Persistence is SQLite, development-only.** The intended store is PostgreSQL; no driver can be installed here.
-  Triggers in `repository.py` must be ported with the Postgres implementation (plus REVOKE UPDATE/DELETE for the app role).
+- **Persistence:** SQLite is development-only. A PostgreSQL schema, migrations and grants exist and are verified on a real server;
+  the `PostgresRepository` Python class is not yet exercised with a real driver. See docs/spec/POSTGRES.md.
 - File permissions do not stop root. Real protection is hash re-verification plus (production) object-lock storage.
 - Anchors protect only if stored on separate, write-once or remote media. Anyone who can rewrite both the database and
   the anchor file can forge history. Deployment must place `anchors/` outside the application's write reach.

@@ -1,0 +1,80 @@
+# PostgreSQL backend: setup, migrations, verification status
+
+## What is verified and what is not (read this first)
+
+| Component | Status | Evidence |
+|---|---|---|
+| `migrations/postgres/0001_initial.sql` (tables, checks, indexes, append-only and TRUNCATE protection, immutable evidence metadata, sticky quarantine, chain-linkage guards) | **Verified on real PostgreSQL 16.15** | `tests/integration/test_postgres_migrations.py`, 21 tests via psql. Mutation checks: weakening three protections made 5 tests fail |
+| `scripts/pg_migrate.sh` (ordered, transactional, sha256 drift detection, rollback on failure) | **Verified on real PostgreSQL 16.15** | same file, `MigrationRunnerTests` |
+| `deploy/postgres/grants.sql` (least-privilege app role) | **Verified on real PostgreSQL 16.15** | same file, `LeastPrivilegeTests` |
+| Every SQL statement `PostgresRepository` emits | **Verified to PREPARE on real PostgreSQL** (syntax, names, typing; not executed) | `StatementsPrepareOnRealServer`; a renamed column makes it fail |
+| `PostgresRepository` Python class run through psycopg | **NOT VERIFIED** | psycopg could not be installed (PyPI blocked). `PostgresContractTests` (12 tests) are skipped with an explicit reason, or fail when `ARGUS_REQUIRE_POSTGRES=1` |
+| Control flow (advisory-lock order, rollback, schema gate) | Unit-tested with a recording fake | proves intent only, not driver behaviour |
+| Docker Compose deployment | **Not provided / not tested** (no Docker daemon available) | |
+| `requirements/postgres.txt` pin (`psycopg[binary]>=3.2,<4`) | **Unverified** | never resolved against an index |
+
+Do not treat the PostgreSQL backend as production-ready until `PostgresContractTests` run and pass against a real server
+with the real driver, and the manual items at the end of this file are done.
+
+## Components
+- `argus_core/repository_api.py`: `EvidenceRepository` protocol the service depends on.
+- `argus_core/repository_sql.py`: backend-independent logic (chain hashing in Python, parameterized SQL, explicit transactions).
+- `argus_core/repository.py`: `SqliteRepository` (development and tests only).
+- `argus_core/repository_pg.py`: `PostgresRepository`.
+- `packages/core/migrations/postgres/NNNN_name.sql`: versioned migrations. Never edit an applied file; add the next number.
+
+## Setup
+1. Install PostgreSQL 14+ (tested on 16) and the driver: `pip install -r requirements/postgres.txt`.
+2. Create the database and two roles. Passwords come from your secret manager, never from this repository:
+   ```
+   CREATE ROLE argus_owner LOGIN PASSWORD '<secret>' NOSUPERUSER;      -- owns schema, runs migrations
+   CREATE DATABASE argus OWNER argus_owner;
+   CREATE ROLE argus_app   LOGIN PASSWORD '<secret>' NOSUPERUSER NOCREATEDB NOCREATEROLE;  -- the service
+   ```
+3. Migrate as the owner (libpq environment, no secrets on the command line):
+   ```
+   export PGHOST=db.internal.example PGPORT=5432 PGDATABASE=argus PGUSER=argus_owner PGSSLMODE=verify-full
+   # password via PGPASSFILE (~/.pgpass, mode 0600) or your secret mechanism
+   scripts/pg_migrate.sh
+   ```
+4. Grant the app role least privilege (as the owner or an admin):
+   `psql -X -v ON_ERROR_STOP=1 -v app_role=argus_app -f deploy/postgres/grants.sql`
+5. Configure the service (see `.env.example`):
+   ```
+   ARGUS_ENV=production
+   ARGUS_DB_BACKEND=postgres
+   ARGUS_DATA_DIR=/var/lib/argus
+   ARGUS_DATABASE_URL_FILE=/run/secrets/argus_database_url   # postgresql://argus_app@host:5432/argus?sslmode=verify-full
+   ```
+   In production the config loader refuses SQLite and refuses TCP URLs without `sslmode` in `require|verify-ca|verify-full`.
+
+## Migration procedure
+- Run `scripts/pg_migrate.sh` from exactly one process at a time (no cross-process lock yet).
+- Each file runs in its own transaction and is recorded in `schema_migrations` with its sha256.
+- Exit codes: 0 ok, 3 an applied file changed (stop and investigate, do not "fix" by editing the table), 4 no migrations found, other = SQL failure (rolled back).
+- The application never runs DDL. At start-up `PostgresRepository` compares `schema_migrations` with the migrations shipped in
+  that build (versions and checksums) and raises `SchemaError` on any difference, including a database that is *newer* than the code.
+- Deploy order: migrate first, then start the new application version. Rolling back the application against a newer schema is refused by design.
+- Releasing a quarantined item is deliberately impossible through SQL (trigger). It requires a reviewed, audited migration or a new evidence record.
+
+## Running the real-server tests
+- Local temporary cluster (default when PostgreSQL 16 server binaries exist; as root it drops to the `postgres` OS user):
+  `scripts/run_tests.sh`
+- External throwaway server: `ARGUS_TEST_PG_HOST=... PGUSER=... PGPASSWORD=... scripts/run_tests.sh` (creates/drops `argus_t_*` databases only)
+- CI: set `ARGUS_REQUIRE_POSTGRES=1` so a missing server or driver fails the build instead of skipping.
+
+## Security properties and limits
+- Parameterized queries only; values are never interpolated into SQL text. Table/column names are constants.
+- Append-only (`custody_events`, `audit_log`, `integrity_checks`) and no-delete (`evidence_items`) are enforced by triggers, including `TRUNCATE`.
+- `argus_app` has no UPDATE/DELETE/TRUNCATE on history, can update only `evidence_items.state`, owns nothing, and cannot DISABLE triggers (tested).
+- **A table owner or superuser can disable the triggers** (asserted in `test_known_limitation_owner_can_disable_triggers`). The database alone is not an
+  independent trust boundary; external anchors (Phase 3) are the detector for a privileged rewrite.
+- Timestamps and JSON are `text` by design so the hash chain commits to exact strings.
+- One connection per operation; no pooling, TLS or password handling beyond what libpq/psycopg provide.
+
+## Manual steps still required before relying on this backend
+1. Install psycopg and run `ARGUS_REQUIRE_POSTGRES=1 scripts/run_tests.sh` until `PostgresContractTests` pass.
+2. Create real roles/passwords with your secret manager; confirm `argus_app` is not the owner (`\dt+`) and the grants test passes against your database.
+3. Provide TLS on the server and use `sslmode=verify-full` with a trusted CA.
+4. Decide backup/PITR policy (not in this repository).
+5. Review licenses of PostgreSQL and psycopg (docs/LICENSE_MATRIX.md has not been updated for them; psycopg is LGPL-3.0 as far as known, unverified).

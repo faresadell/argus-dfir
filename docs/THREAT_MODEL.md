@@ -23,6 +23,12 @@ Evidence content is treated as hostile at all times.
 | T10 | Data exfiltration by analyzer | No network in sandbox; external lookups disabled by default | network tests |
 | T11 | Supply chain (tools, images, dependencies) | Pinned versions and hashes, SBOM, license and vuln scan | CI |
 | T12 | Unsupported claims in reports | Report text generated from Capability Registry and findings only | report tests |
+| T13 | SQL injection or malformed input reaching the database | Parameterized statements only; constants for identifiers; DB CHECK constraints on formats | statement PREPARE test, constraint tests |
+| T14 | Privileged or compromised app credentials rewrite history | App role has no UPDATE/DELETE/TRUNCATE on history, is not the table owner; append-only and sticky-quarantine triggers | LeastPrivilegeTests (real PG) |
+| T15 | Table owner / superuser disables triggers and rewrites rows | NOT prevented by the database (asserted by test). Detection via hash chain + external anchors; independent anchor backend is Phase 3 | known-limitation test |
+| T16 | Schema drift (migration edited or skipped) | sha256-pinned migrations; app refuses to start on any mismatch | MigrationRunnerTests, SchemaGate |
+| T17 | Weak production configuration (SQLite, no TLS, secrets in repo) | Config fails closed in production; *_FILE secrets; no credentials in source (tested) | config tests |
+| T18 | Unauthenticated actor identity | NOT mitigated yet: `actor` is caller-supplied (Phase 2) | n/a |
 
 ## Out of scope / residual risk
 Collection before ingestion (hence ARGUS Acquire); legal admissibility, which depends on

@@ -12,6 +12,11 @@ stored as entity/relation tables with recursive queries. Benchmarks at realistic
 counts must run before this is final; if they fail, revisit (record the result in a new ADR).
 Queue and object store products are chosen by license review (see LICENSE_MATRIX.md).
 
+Addendum (Phase 1): the service depends on an `EvidenceRepository` protocol. SQLite is retained for development and
+tests only; PostgreSQL is the production backend with versioned, checksum-pinned migrations and a fail-closed schema gate.
+Hash chains are computed in application code for every backend; PostgreSQL additionally enforces linkage, append-only
+and immutability with triggers. See docs/spec/POSTGRES.md for what is and is not verified.
+
 ## 0003 Sandbox
 Every analysis job runs in its own container: rootless, no network, read-only root
 filesystem, evidence mounted read-only, limited scratch space, seccomp profile, dropped
