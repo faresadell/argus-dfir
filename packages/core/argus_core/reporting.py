@@ -1,0 +1,253 @@
+"""Investigation reports built ONLY from recorded data.
+
+`build_content` reads what the repository holds (case, evidence + hashes, custody history and its chain
+verification, tool runs with versions, observations, findings with their review state) and adds explicit limitations.
+It does not run tools, infer, or summarise with a model. The JSON form is authoritative (stored, hashed); the PDF is
+rendered from that stored JSON and carries its sha256.
+
+Distinctions the report always makes:
+  * observation = what a tool reported (verbatim); finding = an analyst statement that cites observations;
+  * a finding is "verified" only if its author classified it as an observation, it cites observations, and a
+    DIFFERENT reviewer confirmed it; hypotheses stay hypotheses; unreviewed findings are labelled unreviewed.
+  * an evidence item with no completed analysis is reported as NOT ANALYZED; the absence of findings is never
+    presented as "clean".
+"""
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import re
+from typing import Any, Optional
+
+from .errors import ToolUnavailableError
+from .models import finding_status
+
+REPORT_FORMAT_VERSION = 1
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def canonical_json(obj: Any) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _evidence_analysis_status(runs: list) -> str:
+    if not runs:
+        return "not_analyzed"
+    if any(r["status"] == "completed" for r in runs):
+        return "analyzed"
+    return "analysis_incomplete"
+
+
+def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> dict:
+    repo = svc.repo
+    case = repo.get_case(case_id)
+    evidence_out, tools, limitations = [], {}, []
+    obs_index: dict[str, dict] = {}
+    for rec in repo.list_evidence(case_id):
+        runs_out = []
+        for run in repo.runs_for_evidence(rec.id):
+            obs = repo.observations_for_run(run.id)
+            for o in obs:
+                obs_index[o.id] = {"id": o.id, "run_id": o.run_id, "evidence_id": o.evidence_id, "kind": o.kind,
+                                   "key": o.key, "value": json.loads(o.value)}
+            tools[(run.tool, run.tool_version)] = {"tool": run.tool, "version": run.tool_version,
+                                                   "path": run.tool_path, "adapter_version": run.adapter_version}
+            d = dataclasses.asdict(run)
+            d["observations"] = [obs_index[o.id] for o in obs]
+            runs_out.append(d)
+            if run.status != "completed":
+                limitations.append(f"Run {run.id} ({run.tool} on {rec.original_filename}) ended with status "
+                                   f"'{run.status}'{': ' + run.error if run.error else ''}; its results are "
+                                   "incomplete or untrusted.")
+            if run.truncated:
+                limitations.append(f"Run {run.id}: output was truncated (observation or value size limits).")
+            if not run.limits.get("network_isolated", True):
+                limitations.append(f"Run {run.id}: executed WITHOUT network isolation.")
+        chain = svc._report(f"custody-{rec.id}", repo.custody_chain(rec.id))
+        status = _evidence_analysis_status(runs_out)
+        if status != "analyzed":
+            limitations.append(f"Evidence {rec.id} ({rec.original_filename}) has NO completed analysis: nothing can be "
+                               "concluded about its content.")
+        if rec.state == "quarantined":
+            limitations.append(f"Evidence {rec.id} is QUARANTINED (integrity failure); results derived from it are "
+                               "not reliable.")
+        evidence_out.append({
+            "id": rec.id, "original_filename": rec.original_filename, "size_bytes": rec.size_bytes,
+            "sha256": rec.sha256, "sha1": rec.sha1, "md5": rec.md5, "state": rec.state,
+            "uploaded_by": rec.uploaded_by, "uploaded_at": rec.uploaded_at,
+            "source_description": rec.source_description, "acquisition": rec.acquisition,
+            "analysis_status": status,
+            "integrity_checks": repo.integrity_checks(rec.id),
+            "custody_chain_verification": dataclasses.asdict(chain),
+            "custody_history": [dataclasses.asdict(e) for e in repo.custody_events(rec.id)],
+            "analysis_runs": runs_out})
+        if not chain.ok:
+            limitations.append(f"Custody chain of evidence {rec.id} FAILED verification: {chain.reason}")
+    if not evidence_out:
+        limitations.append("The case contains no evidence.")
+
+    findings_out = []
+    for f in repo.findings_for_case(case_id):
+        reviews = repo.reviews_for_finding(f.id)
+        findings_out.append({
+            "id": f.id, "title": f.title, "description": f.description, "classification": f.classification,
+            "status": finding_status(f, reviews), "author": f.author, "created_at": f.created_at,
+            "observations": [obs_index.get(o) or {"id": o, "missing": True} for o in f.observation_ids],
+            "reviews": [dataclasses.asdict(r) for r in reviews]})
+    if not any(f["status"] == "verified" for f in findings_out):
+        limitations.append("No finding in this case is verified. Absence of findings does not mean the evidence is clean.")
+
+    limitations += [
+        "Only the tools listed under 'tools' were run; each reports only what it can parse. Planned tools "
+        "(Volatility 3, YARA, TShark, Sleuth Kit, Autopsy, Plaso, KAPE, FTK Imager) are NOT integrated and were not used.",
+        "Tool execution is resource-limited and network-isolated but is not a full sandbox (no seccomp/container).",
+        "Observations are tool output stored verbatim; the platform does not interpret or score them.",
+    ]
+    if type(svc.authenticator).__name__ == "DevIdentityAuthenticator":
+        limitations.append("Actors are recorded from a DEVELOPMENT identity source that asserts, but does not "
+                           "authenticate, identities.")
+    return {
+        "report_format_version": REPORT_FORMAT_VERSION,
+        "generated_at": generated_at, "generated_by": generated_by,
+        "case": dataclasses.asdict(case), "members": repo.case_members(case_id),
+        "evidence": evidence_out, "tools": sorted(tools.values(), key=lambda t: (t["tool"], t["version"])),
+        "findings": findings_out,
+        "summary": {"evidence_items": len(evidence_out),
+                    "evidence_analyzed": sum(e["analysis_status"] == "analyzed" for e in evidence_out),
+                    "findings": len(findings_out),
+                    "findings_verified": sum(f["status"] == "verified" for f in findings_out)},
+        "limitations": limitations}
+
+
+# ---- PDF -----------------------------------------------------------------------------------------------------
+def _font():
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    base = "/usr/share/fonts/truetype/dejavu/"
+    try:
+        pdfmetrics.registerFont(TTFont("ArgusSans", base + "DejaVuSans.ttf"))
+        pdfmetrics.registerFont(TTFont("ArgusSans-Bold", base + "DejaVuSans-Bold.ttf"))
+        pdfmetrics.registerFontFamily("ArgusSans", normal="ArgusSans", bold="ArgusSans-Bold")
+        return "ArgusSans"
+    except Exception:  # noqa: BLE001 - font missing: fall back to the built-in Latin-1 font
+        return "Helvetica"
+
+
+def render_pdf(content: dict, content_sha256: str, *, max_observations_per_run: int = 60) -> bytes:
+    """PDF rendered from the stored JSON content. Limits: Latin/Cyrillic/Greek glyphs only (no Arabic shaping or
+    right-to-left layout); observations beyond `max_observations_per_run` per run are listed in the JSON only."""
+    try:
+        import io
+        from xml.sax.saxutils import escape
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.lib.units import mm
+        from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    except ImportError as e:
+        raise ToolUnavailableError("PDF rendering needs reportlab (pip install -r requirements/reporting.txt)") from e
+
+    font = _font()
+    ss = getSampleStyleSheet()
+    body = ParagraphStyle("b", parent=ss["BodyText"], fontName=font, fontSize=9, leading=12)
+    small = ParagraphStyle("s", parent=body, fontSize=7.5, leading=9.5)
+    h1 = ParagraphStyle("h1", parent=ss["Heading1"], fontName=font, fontSize=18)
+    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontName=font, fontSize=13, spaceBefore=10)
+    h3 = ParagraphStyle("h3", parent=ss["Heading3"], fontName=font, fontSize=10.5, spaceBefore=6)
+
+    def t(x: Any) -> str:
+        return escape(_CTRL.sub("", str(x)))
+
+    def P(x, style=body) -> Paragraph:
+        return Paragraph(t(x), style)
+
+    def table(rows, widths=None):
+        tb = Table([[P(c, small) for c in r] for r in rows], colWidths=widths, repeatRows=1)
+        tb.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.3, colors.grey),
+                                ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        return tb
+
+    c = content
+    story = [P("ARGUS DFIR - Investigation report", h1),
+             P(f"Case: {c['case']['name']} ({c['case']['id']})"),
+             P(f"Generated {c['generated_at']} by {c['generated_by']}. Content sha256: {content_sha256}"),
+             P("This report contains only recorded data. Tool observations are reported verbatim; hypotheses are "
+               "labelled and are not findings of fact.", small),
+             P("Summary", h2),
+             table([["Evidence items", "Analyzed", "Findings", "Verified findings"],
+                    [c["summary"]["evidence_items"], c["summary"]["evidence_analyzed"], c["summary"]["findings"],
+                     c["summary"]["findings_verified"]]])]
+    story += [P("Case", h2), table([["Field", "Value"], ["Description", c["case"]["description"] or "-"],
+                                    ["Created by", c["case"]["created_by"]], ["Created at", c["case"]["created_at"]],
+                                    ["Members", ", ".join(c["members"])]], [40 * mm, 130 * mm])]
+    story.append(P("Tools and versions", h2))
+    story.append(table([["Tool", "Version", "Adapter", "Path"]] + [[x["tool"], x["version"], x["adapter_version"], x["path"]]
+                                                                    for x in c["tools"]]) if c["tools"]
+                 else P("No tool was run."))
+
+    story.append(P("Evidence", h2))
+    for e in c["evidence"]:
+        story += [P(f"{e['original_filename']}  [{e['analysis_status'].replace('_', ' ').upper()}]", h3),
+                  table([["Field", "Value"], ["Evidence id", e["id"]], ["Size (bytes)", e["size_bytes"]],
+                         ["SHA-256", e["sha256"]], ["SHA-1", e["sha1"]], ["MD5", e["md5"]], ["State", e["state"]],
+                         ["Uploaded", f"{e['uploaded_at']} by {e['uploaded_by']}"],
+                         ["Source", e["source_description"] or "-"],
+                         ["Custody chain", "VERIFIED" if e["custody_chain_verification"]["ok"] else
+                          "FAILED: " + str(e["custody_chain_verification"]["reason"])]], [32 * mm, 138 * mm])]
+        for r in e["analysis_runs"]:
+            story += [P(f"Analysis run {r['id']}: {r['tool']} {r['tool_version']} - {r['status']}", body),
+                      P(f"Started {r['started_at']}, finished {r['finished_at']}; exit code {r['exit_code']}; "
+                        f"file type {r['detected_type'].get('kind')}; sha256 before/after: "
+                        f"{r['evidence_sha256_before'][:16]}../{r['evidence_sha256_after'][:16]}.. "
+                        f"({'identical' if r['evidence_sha256_before'] == r['evidence_sha256_after'] else 'DIFFERENT'})",
+                        small)]
+            if r["error"]:
+                story.append(P(f"Error: {r['error']}", small))
+            obs = r["observations"][:max_observations_per_run]
+            if obs:
+                story.append(table([["Observation id", "Key", "Value (verbatim)"]] +
+                                   [[o["id"][:8], o["key"], json.dumps(o["value"], ensure_ascii=False)[:300]] for o in obs],
+                                   [22 * mm, 48 * mm, 100 * mm]))
+            if len(r["observations"]) > len(obs):
+                story.append(P(f"{len(r['observations']) - len(obs)} more observations are in the JSON report.", small))
+        story.append(P("Custody history", body))
+        story.append(table([["#", "At", "Actor", "Action"]] + [[ev["seq"], ev["at"], ev["actor"], ev["action"]]
+                                                                for ev in e["custody_history"]],
+                           [10 * mm, 60 * mm, 55 * mm, 45 * mm]))
+
+    groups = (("Verified observations (author-classified, cited, confirmed by a different reviewer)", "verified"),
+              ("Findings awaiting review", "unreviewed"), ("Rejected findings", "rejected"),
+              ("Hypotheses (NOT established facts)", "hypothesis"))
+    story.append(P("Findings", h2))
+    for title, status in groups:
+        items = [f for f in c["findings"] if f["status"] == status]
+        story.append(P(title, h3))
+        if not items:
+            story.append(P("None.", small))
+        for f in items:
+            story.append(P(f"{f['title']} - by {f['author']} at {f['created_at']}", body))
+            story.append(P(f["description"], small))
+            for o in f["observations"]:
+                story.append(P("cites observation " + (f"{o['id'][:8]} {o['key']} = {json.dumps(o['value'], ensure_ascii=False)[:200]}"
+                                                       if not o.get("missing") else f"{o['id']} (not found)"), small))
+            for rv in f["reviews"]:
+                story.append(P(f"review: {rv['decision']} by {rv['reviewer']} at {rv['at']} {rv['comment']}", small))
+    story.append(P("Limitations", h2))
+    for lim in c["limitations"]:
+        story.append(P("- " + lim, body))
+
+    def footer(canvas, doc):
+        canvas.setFont(font, 7)
+        canvas.drawString(15 * mm, 8 * mm, f"ARGUS DFIR report - content sha256 {content_sha256}")
+        canvas.drawRightString(195 * mm, 8 * mm, f"page {doc.page}")
+
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=15 * mm, bottomMargin=15 * mm,
+                      title=f"ARGUS DFIR report {c['case']['id']}", author="ARGUS DFIR",
+                      invariant=1).build(story, onFirstPage=footer, onLaterPages=footer)
+    return buf.getvalue()

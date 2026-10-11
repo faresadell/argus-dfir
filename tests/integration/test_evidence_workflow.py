@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import ServiceTestCase, tamper_byte, write_synthetic  # noqa: E402
 
-from argus_core.errors import (EvidenceIntegrityError, NotFoundError, QuotaExceededError,  # noqa: E402
+from argus_core.errors import (AuthorizationError, EvidenceIntegrityError, NotFoundError, QuotaExceededError,  # noqa: E402
                                ValidationError)
 from argus_core.service import EvidenceService, sanitize_filename  # noqa: E402
 
@@ -118,7 +118,7 @@ class IngestTests(ServiceTestCase):
 
     def test_unknown_case(self):
         p, _ = self.make_source()
-        with self.assertRaises(NotFoundError):
+        with self.assertRaises(AuthorizationError):  # unknown and not-a-member are indistinguishable by design
             self.svc.ingest(self.examiner, "00000000-0000-0000-0000-000000000000", p)
         self.assertEqual(list(self.svc.store.objects.iterdir()), [])
 
@@ -206,7 +206,7 @@ class CustodyAndVerifyTests(ServiceTestCase):
         rec, _, _ = self.ingest()
         with self.assertRaises(ValidationError):
             self.svc.verify(self.examiner2, rec.id, "whenever")
-        with self.assertRaises(NotFoundError):
+        with self.assertRaises(AuthorizationError):
             self.svc.verify(self.examiner2, "00000000-0000-0000-0000-000000000000")
 
     def test_state_survives_reopen(self):

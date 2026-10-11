@@ -11,7 +11,7 @@ from support import CORE, ServiceTestCase, dev_auth, force_remove  # noqa: E402
 
 from argus_core.auth import Permission, Principal, UnconfiguredAuthenticator
 from argus_core.config import Config
-from argus_core.errors import AuthenticationError, AuthorizationError
+from argus_core.errors import AuthenticationError, AuthorizationError, ToolUnavailableError, ValidationError
 from argus_core.service import EvidenceService
 
 # operation -> (required permission, callable(test, principal))
@@ -23,11 +23,34 @@ OPS = {
     "custody_log": (Permission.CUSTODY_READ, lambda t, p: t.svc.custody_log(p, t.rec.id)),
     "verify_custody_chain": (Permission.CUSTODY_VERIFY, lambda t, p: t.svc.verify_custody_chain(p, t.rec.id)),
     "verify_audit_chain": (Permission.AUDIT_VERIFY, lambda t, p: t.svc.verify_audit_chain(p)),
+    "list_cases": (Permission.CASE_READ, lambda t, p: t.svc.list_cases(p)),
+    "get_case": (Permission.CASE_READ, lambda t, p: t.svc.get_case(p, t.case.id)),
+    "list_evidence": (Permission.CASE_READ, lambda t, p: t.svc.list_evidence(p, t.case.id)),
+    "grant_case_access": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.grant_case_access(p, t.case.id, "u-new")),
+    "revoke_case_access": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.revoke_case_access(p, t.case.id, "u-new")),
+    "case_members": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.case_members(p, t.case.id)),
+    "run_analysis": (Permission.ANALYSIS_RUN, lambda t, p: t.svc.run_analysis(p, t.rec.id, "exiftool")),
+    "list_runs": (Permission.ANALYSIS_READ, lambda t, p: t.svc.list_runs(p, t.rec.id)),
+    "get_observations": (Permission.ANALYSIS_READ, lambda t, p: t.svc.get_observations(p, t.run.id)),
+    "create_finding": (Permission.FINDING_CREATE, lambda t, p: t.svc.create_finding(p, t.case.id, "t", "d", "hypothesis")),
+    "review_finding": (Permission.FINDING_REVIEW, lambda t, p: t.svc.review_finding(p, t.finding.id, "confirmed")),
+    "list_findings": (Permission.FINDING_READ, lambda t, p: t.svc.list_findings(p, t.case.id)),
+    "generate_report": (Permission.REPORT_GENERATE, lambda t, p: t.svc.generate_report(p, t.case.id)),
+    "get_report": (Permission.REPORT_READ, lambda t, p: t.svc.get_report(p, t.report.id)),
+    "list_reports": (Permission.REPORT_READ, lambda t, p: t.svc.list_reports(p, t.case.id)),
+    "render_report_pdf": (Permission.REPORT_READ, lambda t, p: t.svc.render_report_pdf(p, t.report.id)),
 }
+# run_analysis needs a real tool and a supported file; for it the "allowed" check is only that AUTHORIZATION passes
+# (the synthetic .bin evidence is rejected as an unsupported type, which proves the call got past the gate).
+SOFT_ALLOWED = {"run_analysis"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
-    "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain"},
-    "admin": {"verify", "custody_log", "verify_custody_chain", "verify_audit_chain"},
+    "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
+                 "list_cases", "get_case", "list_evidence", "grant_case_access", "revoke_case_access", "case_members",
+                 "run_analysis", "list_runs", "get_observations", "create_finding", "review_finding", "list_findings",
+                 "generate_report", "get_report", "list_reports", "render_report_pdf"},
+    "admin": {"verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
+              "revoke_case_access", "case_members"},
     "norole": set(),
 }
 
@@ -36,6 +59,18 @@ class AuthzBase(ServiceTestCase):
     def setUp(self):
         super().setUp()
         self.rec, self.src_file, _ = self.ingest()
+        # Fixtures for authorization tests only: a run + observation written straight to the repository (no tool is
+        # executed and nothing here is presented as an analysis result), a finding by examiner2 and a real report.
+        from argus_core.models import AnalysisRun, Observation
+        t = "2026-01-01T00:10:00.000001+00:00"
+        self.run = AnalysisRun("run-authz", self.case.id, self.rec.id, "exiftool", "0", "/x", "1", "completed",
+                               self.examiner.actor_id, t, t, self.rec.sha256, self.rec.sha256, [], 0, {}, {}, "", "",
+                               None, 1, False)
+        self.svc.repo.record_analysis(self.run, [Observation("obs-authz", "run-authz", self.case.id, self.rec.id,
+                                                             "metadata", "k", '"v"', t)])
+        self.finding = self.svc.create_finding(self.examiner2, self.case.id, "authz finding", "d", "observation",
+                                               ["obs-authz"])
+        self.report = self.svc.generate_report(self.examiner, self.case.id)
         self.norole = self.auth.authenticate({"username": "norole"})
         self.who = {"examiner": self.examiner, "admin": self.admin, "norole": self.norole}
 
@@ -51,7 +86,13 @@ class AllowAndDenyMatrix(AuthzBase):
             for op, (perm, call) in OPS.items():
                 with self.subTest(role=role, op=op):
                     if op in allowed:
-                        call(self, self.who[role])
+                        if op in SOFT_ALLOWED:
+                            try:
+                                call(self, self.who[role])
+                            except (ValidationError, ToolUnavailableError):
+                                pass
+                        else:
+                            call(self, self.who[role])
                     else:
                         before = len(self.audit())
                         with self.assertRaises(AuthorizationError):

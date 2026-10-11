@@ -29,6 +29,8 @@ class FileType:
 _EXT = {"jpeg": {".jpg", ".jpeg", ".jpe"}, "png": {".png"}, "gif": {".gif"}, "tiff": {".tif", ".tiff"},
         "webp": {".webp"}, "pdf": {".pdf"}, "zip": {".zip", ".docx", ".xlsx", ".pptx", ".jar", ".apk"},
         "gzip": {".gz", ".tgz"}, "elf": {".elf", ".so", ".bin", ".o"}, "pe": {".exe", ".dll", ".sys"}}
+KIND_EXT = {"jpeg": ".jpg", "png": ".png", "gif": ".gif", "tiff": ".tif", "webp": ".webp", "pdf": ".pdf",
+            "zip": ".zip", "gzip": ".gz", "elf": ".bin", "pe": ".bin", "unknown": ".bin"}
 _MIME = {"jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "tiff": "image/tiff", "webp": "image/webp",
          "pdf": "application/pdf", "zip": "application/zip", "gzip": "application/gzip",
          "elf": "application/x-executable", "pe": "application/vnd.microsoft.portable-executable",

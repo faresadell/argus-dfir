@@ -204,7 +204,8 @@ class SqlRepositoryBase:
                 raise NotFoundError(f"case not found: {case_id}")
             tx.execute("INSERT INTO case_access_events(case_id,subject,action,by_actor,at) VALUES (?,?,?,?,?)",
                        (case_id, subject, action, by_actor, at))
-            tx.audit(at, by_actor, f"case_access_{action}ed", "case", case_id, {"subject": subject})
+            tx.audit(at, by_actor, "case_access_granted" if action == "grant" else "case_access_revoked", "case", case_id,
+                     {"subject": subject})
         return tx.appended
 
     def has_case_access(self, case_id: str, subject: str) -> bool:

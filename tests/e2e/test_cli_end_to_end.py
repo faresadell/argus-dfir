@@ -42,6 +42,10 @@ class CliEndToEnd(unittest.TestCase):
         rec = json.loads(out)
         self.assertEqual(rec["sha256"], digest)
 
+        rc, _, _ = self.run_cli("verify", "--evidence", rec["id"], "--as", "examiner2")
+        self.assertEqual(rc, 5)  # not a member of the case yet
+        rc, _, err = self.run_cli("grant-access", "--case", case_id, "--subject", "u-ex2", "--as", "examiner1")
+        self.assertEqual(rc, 0, err)
         rc, out, err = self.run_cli("verify", "--evidence", rec["id"], "--as", "examiner2")
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)["result"], "match")
@@ -94,7 +98,7 @@ class CliEndToEnd(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("declared_sha256_mismatch", err)
         rc, _, _ = self.run_cli("ingest", "--case", "nope", "--file", str(src), "--as", "examiner1")
-        self.assertEqual(rc, 3)
+        self.assertEqual(rc, 5)  # unknown case == no access
         rc, _, _ = self.run_cli("ingest", "--case", case_id, "--file", str(src), "--as", "")
         self.assertEqual(rc, 4)
 

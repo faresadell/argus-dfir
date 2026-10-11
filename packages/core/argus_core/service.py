@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import inspect
 import os
 import re
+import shutil
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,10 +16,14 @@ from typing import Any, Callable, Optional
 from .anchors import AnchorLog
 from .auth import Authenticator, Permission, Principal
 from .config import Config
+from .analysis import AdapterRegistry, default_registry, identify, run_isolated
+from .analysis.filetype import KIND_EXT
 from .errors import (AuthenticationError, AuthorizationError, EvidenceIntegrityError, NotFoundError,
-                     QuotaExceededError, ValidationError)
+                     QuotaExceededError, ToolUnavailableError, ValidationError)
 from .hashchain import verify_chain
-from .models import Case, ChainReport, CustodyEvent, EvidenceRecord, IntegrityResult
+from .models import (AnalysisRun, Case, ChainReport, CustodyEvent, EvidenceRecord, Finding, FindingReview,
+                     IntegrityResult, Observation, ReportRecord, finding_status)
+from . import reporting
 from .repository import SqliteRepository
 from .repository_api import Appended, EvidenceRepository
 from .store import EvidenceStore
@@ -59,11 +66,14 @@ def sanitize_filename(name: str) -> str:
 class EvidenceService:
     def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
-                 max_bytes: int = DEFAULT_MAX_BYTES) -> None:
+                 max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
+                 work_dir: Optional[str] = None) -> None:
         if not isinstance(authenticator, Authenticator):
             raise AuthenticationError("an Authenticator is required (there is no anonymous mode)")
         self.repo, self.store, self.anchors, self.authenticator = repo, store, anchors, authenticator
         self.clock, self.chunk_size, self.max_bytes = clock, chunk_size, max_bytes
+        self.registry = registry or default_registry()
+        self.work_dir = work_dir
 
     @classmethod
     def open(cls, data_dir: str | os.PathLike, authenticator: Authenticator, **kw) -> "EvidenceService":
@@ -84,17 +94,49 @@ class EvidenceService:
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
         return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), authenticator, **kw)
 
+    _SCOPED = ("case", "evidence", "run", "finding", "report")
+
+    def _case_of(self, kind: str, target: str) -> str:
+        r = self.repo
+        if kind == "case":
+            return r.get_case(target).id
+        if kind == "evidence":
+            return r.get_evidence(target).case_id
+        if kind == "run":
+            return r.get_run(target).case_id
+        if kind == "finding":
+            return r.get_finding(target).case_id
+        if kind == "report":
+            return r.get_report(target).case_id
+        raise ValidationError(f"unknown target kind {kind!r}")
+
+    def _deny(self, principal, permission: Permission, target_kind, target, reason: str) -> None:
+        self._anchor(self.repo.append_audit(
+            self.clock(), principal.actor_id, "authz_denied", target_kind or "service",
+            (_CTRL.sub("?", str(target))[:128] if target else "-"),
+            {"permission": permission.value, "reason": reason, "roles": sorted(r.value for r in principal.roles)}))
+        raise AuthorizationError(f"permission denied: {permission.value}" if reason == "role"
+                                 else "access denied")
+
     def _authorize(self, principal, permission: Permission, target_kind: Optional[str] = None,
                    target: Optional[str] = None) -> None:
+        """Authentication, then role permission, then (for case-scoped objects) case membership. An unknown id
+        and a case the caller is not a member of are indistinguishable ('access denied') so ids cannot be probed.
+        Admins keep integrity/access-administration oversight on every case (auth.ADMIN_OVERSIGHT) but need
+        membership for everything else."""
         if not isinstance(principal, Principal):
             raise AuthenticationError("an authenticated principal is required")
         if not self.authenticator.is_current(principal):
             raise AuthenticationError("principal is not current (revoked, disabled or not issued by this authenticator)")
         if not principal.can(permission):
-            self._anchor(self.repo.append_audit(
-                self.clock(), principal.actor_id, "authz_denied", target_kind or "service", (_CTRL.sub("?", str(target))[:128] if target else "-"),
-                {"permission": permission.value, "roles": sorted(r.value for r in principal.roles)}))
-            raise AuthorizationError(f"permission denied: {permission.value}")
+            self._deny(principal, permission, target_kind, target, "role")
+        if target_kind in self._SCOPED and target is not None and not principal.has_oversight(permission):
+            try:
+                case_id = self._case_of(target_kind, target)
+            except NotFoundError:
+                self._deny(principal, permission, target_kind, target, "unknown_or_no_access")
+            if not self.repo.has_case_access(case_id, principal.actor_id):
+                self._deny(principal, permission, target_kind, target, "unknown_or_no_access")
 
     def _anchor(self, appended: Appended) -> None:
         for chain, seq, h in appended:
@@ -241,3 +283,194 @@ class EvidenceService:
     @requires(Permission.AUDIT_VERIFY, "audit")
     def verify_audit_chain(self, principal: Principal) -> ChainReport:
         return self._report("audit", self.repo.audit_chain())
+
+    # ---- case membership and reads ---------------------------------------------------------------------------
+    @requires(Permission.CASE_READ)
+    def list_cases(self, principal: Principal) -> list[Case]:
+        return self.repo.cases_for(principal.actor_id)
+
+    @requires(Permission.CASE_READ, "case", "case_id")
+    def get_case(self, principal: Principal, case_id: str) -> Case:
+        return self.repo.get_case(case_id)
+
+    @requires(Permission.CASE_READ, "case", "case_id")
+    def list_evidence(self, principal: Principal, case_id: str) -> list[EvidenceRecord]:
+        return self.repo.list_evidence(case_id)
+
+    def _change_access(self, principal: Principal, case_id: str, subject_id: str, action: str) -> None:
+        subject = f"user:{_ident_subject(subject_id)}"
+        case = self.repo.get_case(case_id)
+        if not principal.has_oversight(Permission.CASE_ACCESS_MANAGE) and case.created_by != principal.actor_id:
+            self._deny(principal, Permission.CASE_ACCESS_MANAGE, "case", case_id, "not_case_owner")
+        if action == "revoke" and subject == case.created_by:
+            raise ValidationError("the case creator's access cannot be revoked")
+        self._anchor(self.repo.record_case_access(case_id=case_id, subject=subject, action=action,
+                                                  by_actor=principal.actor_id, at=self.clock()))
+
+    @requires(Permission.CASE_ACCESS_MANAGE, "case", "case_id")
+    def grant_case_access(self, principal: Principal, case_id: str, subject_id: str) -> None:
+        """Only the case creator or an admin may change membership. The subject is not checked against the
+        identity provider (no user directory exists yet): grant only to ids you know."""
+        self._change_access(principal, case_id, subject_id, "grant")
+
+    @requires(Permission.CASE_ACCESS_MANAGE, "case", "case_id")
+    def revoke_case_access(self, principal: Principal, case_id: str, subject_id: str) -> None:
+        self._change_access(principal, case_id, subject_id, "revoke")
+
+    @requires(Permission.CASE_ACCESS_MANAGE, "case", "case_id")
+    def case_members(self, principal: Principal, case_id: str) -> list[str]:
+        return self.repo.case_members(case_id)
+
+    # ---- analysis ---------------------------------------------------------------------------------------------
+    def tool_status(self) -> list[dict]:
+        return self.registry.status()
+
+    def _reject_analysis(self, actor: str, evidence_id: str, tool: str, reason: str, **extra) -> None:
+        self._anchor(self.repo.append_audit(self.clock(), actor, "analysis_rejected", "evidence", evidence_id,
+                                            {"tool": tool, "reason": reason, **extra}))
+
+    @requires(Permission.ANALYSIS_RUN, "evidence", "evidence_id")
+    def run_analysis(self, principal: Principal, evidence_id: str, tool: str = "exiftool") -> AnalysisRun:
+        """Verify -> identify -> run the tool on a private COPY -> verify again -> record. The original evidence is
+        never handed to the tool. Results of a run whose post-check fails are discarded and the item is quarantined
+        by `verify`."""
+        actor = principal.actor_id
+        rec = self.repo.get_evidence(evidence_id)
+        try:
+            adapter = self.registry.get(tool)
+        except ValidationError as e:
+            self._reject_analysis(actor, evidence_id, str(tool)[:64], "tool_not_integrated")
+            raise
+        try:
+            info = adapter.probe()
+        except ToolUnavailableError as e:
+            self._reject_analysis(actor, evidence_id, tool, "tool_unavailable", detail=str(e)[:200])
+            raise
+        path = self.open_for_analysis(principal, evidence_id, f"analysis:{tool}")  # pre-job verification, fail-closed
+        ft = identify(path, rec.original_filename)
+        if not adapter.accepts(ft):
+            self._reject_analysis(actor, evidence_id, tool, "unsupported_file_type", detected=ft.kind)
+            raise ValidationError(f"{tool} does not accept files of detected type {ft.kind!r} "
+                                  f"(supported: {sorted(adapter.supported_kinds)})")
+        started = self.clock()
+        before = rec.sha256
+        with tempfile.TemporaryDirectory(prefix="argus-run-", dir=self.work_dir) as work:
+            os.chmod(work, 0o700)
+            inp = os.path.join(work, "input" + KIND_EXT[ft.kind])
+            with open(path, "rb") as src, open(inp, "xb") as dst:
+                shutil.copyfileobj(src, dst, self.chunk_size)
+            os.chmod(inp, 0o444)
+            argv = adapter.build_argv(info, inp)
+            result = run_isolated(argv, cwd=work, limits=adapter.limits)
+            shown_argv = [a.replace(work, "<private-copy-dir>") for a in result.argv
+                          if not a.endswith("unshare") and a not in ("--net", "--")]
+        post = self.verify(principal, evidence_id, "post_job")
+        finished = self.clock()
+        parsed = None
+        if post.result != "match":
+            status, error = "invalid_integrity", "evidence failed post-run verification; results discarded"
+        elif result.timed_out:
+            status, error = "timeout", f"killed after {adapter.limits.timeout_s}s"
+        elif result.output_limit:
+            status, error = "output_limit", "tool output exceeded the size limit"
+        elif result.signal is not None:
+            status, error = "killed", f"terminated by signal {result.signal}"
+        else:
+            parsed = adapter.parse(result)
+            status, error = ("failed", parsed.error) if parsed.failed else ("completed", "")
+        run_id = str(uuid.uuid4())
+        obs = [Observation(str(uuid.uuid4()), run_id, rec.case_id, evidence_id, o.kind, o.key, o.value_json, finished)
+               for o in (parsed.observations if parsed else [])]
+        err_text = _CTRL.sub("?", result.stderr[:2000].decode("utf-8", "replace"))
+        run = AnalysisRun(run_id, rec.case_id, evidence_id, tool, info.version, info.path, adapter.adapter_version,
+                          status, actor, started, finished, before, post.computed_sha256 or "0" * 64, shown_argv,
+                          result.exit_code, ft.as_dict(),
+                          {**adapter.limits.as_dict(), "network_isolated": result.network_isolated},
+                          err_text, error[:1000], hashlib.sha256(result.stdout).hexdigest(), len(obs),
+                          bool(parsed and parsed.truncated))
+        self._anchor(self.repo.record_analysis(run, obs))
+        if status == "invalid_integrity":
+            raise EvidenceIntegrityError(f"evidence {evidence_id} changed during analysis; run {run_id} recorded "
+                                         "as invalid_integrity and the item is quarantined")
+        return run
+
+    @requires(Permission.ANALYSIS_READ, "evidence", "evidence_id")
+    def list_runs(self, principal: Principal, evidence_id: str) -> list[AnalysisRun]:
+        return self.repo.runs_for_evidence(evidence_id)
+
+    @requires(Permission.ANALYSIS_READ, "run", "run_id")
+    def get_observations(self, principal: Principal, run_id: str) -> list[Observation]:
+        return self.repo.observations_for_run(run_id)
+
+    # ---- findings -------------------------------------------------------------------------------------------------
+    @requires(Permission.FINDING_CREATE, "case", "case_id")
+    def create_finding(self, principal: Principal, case_id: str, title: str, description: str, classification: str,
+                       observation_ids: Optional[list] = None) -> Finding:
+        """`classification` is the author's claim: 'observation' (must cite tool observations) or 'hypothesis'.
+        Nothing is verified until a different reviewer confirms it."""
+        if classification not in ("observation", "hypothesis"):
+            raise ValidationError("classification must be 'observation' or 'hypothesis'")
+        if not isinstance(title, str) or not title.strip() or len(title) > 200:
+            raise ValidationError("title required (max 200 chars)")
+        if not isinstance(description, str) or len(description) > 20000:
+            raise ValidationError("description must be text (max 20000 chars)")
+        ids = tuple(sorted(set(observation_ids or ())))
+        if classification == "observation" and not ids:
+            raise ValidationError("a finding classified as 'observation' must cite at least one tool observation")
+        f = Finding(str(uuid.uuid4()), case_id, title.strip(), description, classification, principal.actor_id,
+                    self.clock(), ids)
+        self._anchor(self.repo.create_finding(f))  # ValidationError if an observation is not in this case
+        return f
+
+    @requires(Permission.FINDING_REVIEW, "finding", "finding_id")
+    def review_finding(self, principal: Principal, finding_id: str, decision: str, comment: str = "") -> str:
+        if decision not in ("confirmed", "rejected"):
+            raise ValidationError("decision must be 'confirmed' or 'rejected'")
+        f = self.repo.get_finding(finding_id)
+        if f.author == principal.actor_id:
+            self._deny(principal, Permission.FINDING_REVIEW, "finding", finding_id, "author_cannot_review_own_finding")
+        self._anchor(self.repo.review_finding(FindingReview("", finding_id, principal.actor_id, decision,
+                                                            str(comment)[:2000], self.clock())))
+        return finding_status(f, self.repo.reviews_for_finding(finding_id))
+
+    @requires(Permission.FINDING_READ, "case", "case_id")
+    def list_findings(self, principal: Principal, case_id: str) -> list[dict]:
+        out = []
+        for f in self.repo.findings_for_case(case_id):
+            rv = self.repo.reviews_for_finding(f.id)
+            out.append({"finding": f, "status": finding_status(f, rv), "reviews": rv})
+        return out
+
+    # ---- reports ----------------------------------------------------------------------------------------------------
+    @requires(Permission.REPORT_GENERATE, "case", "case_id")
+    def generate_report(self, principal: Principal, case_id: str) -> ReportRecord:
+        at = self.clock()
+        content = reporting.build_content(self, case_id, principal.actor_id, at)
+        text = reporting.canonical_json(content)
+        rp = ReportRecord(str(uuid.uuid4()), case_id, principal.actor_id, at, text, reporting.sha256_text(text))
+        self._anchor(self.repo.record_report(rp))
+        return rp
+
+    @requires(Permission.REPORT_READ, "report", "report_id")
+    def get_report(self, principal: Principal, report_id: str) -> ReportRecord:
+        rp = self.repo.get_report(report_id)
+        if reporting.sha256_text(rp.content_json) != rp.content_sha256:
+            raise EvidenceIntegrityError(f"stored report {report_id} no longer matches its recorded sha256")
+        return rp
+
+    @requires(Permission.REPORT_READ, "case", "case_id")
+    def list_reports(self, principal: Principal, case_id: str) -> list[ReportRecord]:
+        return self.repo.reports_for_case(case_id)
+
+    @requires(Permission.REPORT_READ, "report", "report_id")
+    def render_report_pdf(self, principal: Principal, report_id: str) -> bytes:
+        rp = self.repo.get_report(report_id)
+        if reporting.sha256_text(rp.content_json) != rp.content_sha256:
+            raise EvidenceIntegrityError(f"stored report {report_id} no longer matches its recorded sha256")
+        import json as _json
+        return reporting.render_pdf(_json.loads(rp.content_json), rp.content_sha256)
+
+
+def _ident_subject(value) -> str:
+    from .auth import _ident
+    return _ident(value, "subject_id")

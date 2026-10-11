@@ -94,9 +94,26 @@ class ServiceTestCase(unittest.TestCase):
         self.examiner2 = self.auth.authenticate({"username": "examiner2"})
         self.admin = self.auth.authenticate({"username": "admin1"})
         self.case = self.svc.create_case(self.examiner, "Synthetic case")
+        # Case membership is enforced (Phase 3): examiner2 works on this case only because it is granted here.
+        self.svc.grant_case_access(self.examiner, self.case.id, "u-ex2")
 
     def tearDown(self) -> None:
         force_remove(self.tmp)
+
+    def add_phase3_fixtures(self):
+        """Rows for authorization/isolation tests only: a run + observation written straight to the repository (no tool
+        is executed; nothing here is presented as an analysis result), a finding by examiner2, a real report."""
+        from argus_core.models import AnalysisRun, Observation
+        self.rec, self.src_file, _ = self.ingest()
+        t = "2026-01-01T00:10:00.000001+00:00"
+        self.run = AnalysisRun("run-fixture", self.case.id, self.rec.id, "exiftool", "0", "/x", "1", "completed",
+                               self.examiner.actor_id, t, t, self.rec.sha256, self.rec.sha256, [], 0, {}, {}, "", "",
+                               None, 1, False)
+        self.svc.repo.record_analysis(self.run, [Observation("obs-fixture", "run-fixture", self.case.id, self.rec.id,
+                                                             "metadata", "k", '"v"', t)])
+        self.finding = self.svc.create_finding(self.examiner2, self.case.id, "fixture finding", "d", "observation",
+                                               ["obs-fixture"])
+        self.report = self.svc.generate_report(self.examiner, self.case.id)
 
     def make_source(self, name: str = "synthetic-sample.bin", size: int = 300_000) -> tuple[Path, str]:
         p = self.src / name
