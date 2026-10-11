@@ -66,7 +66,7 @@ class ExifToolAdapter(ToolAdapter):
             row = doc[0]
             if not isinstance(row, dict):
                 raise TypeError("first element is not an object")
-        except (ValueError, IndexError, TypeError) as e:
+        except (ValueError, IndexError, TypeError, KeyError) as e:
             return ParsedOutput([], True, f"could not parse ExifTool JSON output: {type(e).__name__}: {e}")
         obs: list[ObservationData] = []
         truncated = False
