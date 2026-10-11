@@ -149,3 +149,26 @@ def finding_status(finding: Finding, reviews: list) -> str:
     if last.reviewer == finding.author:
         return "unreviewed"
     return "verified" if last.decision == "confirmed" else "rejected"
+
+
+@dataclass(frozen=True)
+class UserRecord:
+    """Current state of a user, derived from the append-only auth_user_events (last relevant event wins).
+    `password_hash` is a credential verifier: never log it, never return it from an API."""
+    subject_id: str
+    username: str
+    roles: tuple
+    password_hash: str = field(repr=False)
+    disabled: bool
+    last_event_id: int
+    created_at: str
+
+
+@dataclass(frozen=True)
+class SessionRecord:
+    token_hash: str
+    subject_id: str
+    issued_at: str
+    expires_at: str
+    event_watermark: int
+    revoked: bool = False

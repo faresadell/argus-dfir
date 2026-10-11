@@ -39,17 +39,32 @@ OPS = {
     "get_report": (Permission.REPORT_READ, lambda t, p: t.svc.get_report(p, t.report.id)),
     "list_reports": (Permission.REPORT_READ, lambda t, p: t.svc.list_reports(p, t.case.id)),
     "render_report_pdf": (Permission.REPORT_READ, lambda t, p: t.svc.render_report_pdf(p, t.report.id)),
+    "create_user": (Permission.USER_MANAGE, lambda t, p: t.svc.create_user(p, "someone.new", "long enough pass", "examiner")),
+    "list_users": (Permission.USER_MANAGE, lambda t, p: t.svc.list_users(p)),
+    "set_user_role": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_role(p, "u-other", "examiner")),
+    "set_user_disabled": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_disabled(p, "u-other", True)),
+    "revoke_user_sessions": (Permission.USER_MANAGE, lambda t, p: t.svc.revoke_user_sessions(p, "u-other")),
+    "reset_user_password": (Permission.USER_MANAGE, lambda t, p: t.svc.reset_user_password(p, "u-other", "long enough pass")),
+    "change_password": (Permission.SELF_SERVICE, lambda t, p: t.svc.change_password(p, "old", "long enough pass")),
+    "logout": (Permission.SELF_SERVICE, lambda t, p: t.svc.logout(p)),
+    "whoami": (Permission.SELF_SERVICE, lambda t, p: t.svc.whoami(p)),
 }
 # run_analysis needs a real tool and a supported file; for it the "allowed" check is only that AUTHORIZATION passes
 # (the synthetic .bin evidence is rejected as an unsupported type, which proves the call got past the gate).
-SOFT_ALLOWED = {"run_analysis"}
+# Account methods need the password/session authenticator; the dev authenticator has no accounts, so for those the
+# allowed check is that AUTHORIZATION passes (ValidationError "no account management"). Their real behaviour is
+# tested in tests/security/test_authentication.py.
+SOFT_ALLOWED = {"run_analysis", "create_user", "list_users", "set_user_role", "set_user_disabled",
+                "revoke_user_sessions", "reset_user_password", "change_password", "logout"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
                  "list_cases", "get_case", "list_evidence", "grant_case_access", "revoke_case_access", "case_members",
                  "run_analysis", "list_runs", "get_observations", "create_finding", "review_finding", "list_findings",
-                 "generate_report", "get_report", "list_reports", "render_report_pdf"},
-    "admin": {"verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
+                 "generate_report", "get_report", "list_reports", "render_report_pdf", "change_password", "logout",
+                 "whoami"},
+    "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
+              "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
               "revoke_case_access", "case_members"},
     "norole": set(),
 }

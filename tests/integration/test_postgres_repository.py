@@ -181,7 +181,7 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
     @staticmethod
     def capture():
         from argus_core.models import (AnalysisRun, Case, EvidenceRecord, Finding, FindingReview, Observation,
-                                       ReportRecord)
+                                       ReportRecord, SessionRecord)
         sql = []
 
         def responder(statement, params):
@@ -214,7 +214,17 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
                      lambda: r.get_finding("f1"), lambda: r.findings_for_case("c1"),
                      lambda: r.review_finding(FindingReview("1", "f1", "u2", "confirmed", "", "t")),
                      lambda: r.reviews_for_finding("f1"), lambda: r.record_report(rep),
-                     lambda: r.get_report("rp1"), lambda: r.reports_for_case("c1")):
+                     lambda: r.get_report("rp1"), lambda: r.reports_for_case("c1"),
+                     lambda: r.create_user(subject_id="s", username="Alice", username_norm="alice", roles=("examiner",),
+                                           password_hash="h", at="t", by_actor="a", bootstrap=True),
+                     lambda: r.get_user_by_name("alice"), lambda: r.get_user("s"), lambda: r.list_users(),
+                     lambda: r.append_user_event(subject_id="s", action="set_roles", by_actor="a", at="t", roles=("admin",)),
+                     lambda: r.invalidating_events_since("s", 1),
+                     lambda: r.record_login(username_norm="alice", subject_id="s", success=True, at="t", detail="ok",
+                                            session=SessionRecord("a" * 64, "s", "t", "t2", 2)),
+                     lambda: r.record_login(username_norm="x", subject_id=None, success=False, at="t", detail="u"),
+                     lambda: r.recent_logins("alice", 5), lambda: r.get_session("a" * 64),
+                     lambda: r.revoke_session(token_hash="a" * 64, at="t", reason="logout", actor="a")):
             try:
                 call()
             except Exception:  # noqa: BLE001 - NotFound on empty fake rows is expected; SQL was already captured
@@ -225,7 +235,7 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
         statements = self.capture()
         skip = ("BEGIN", "COMMIT", "ROLLBACK")
         unique = sorted({s for s in statements if s not in skip})
-        self.assertGreater(len(unique), 30, "capture looks incomplete")
+        self.assertGreater(len(unique), 45, "capture looks incomplete")
         script = []
         for i, st in enumerate(unique):
             n = 0

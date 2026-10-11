@@ -66,6 +66,7 @@ class PgBase(unittest.TestCase):
         self.ok(SEED_CASE + evidence_sql() + custody_sql(1, Z, H1) + audit_sql(1, Z, H1) + CHECK_SQL)
 
 
+AUTH_TABLES = ("auth_users", "auth_user_events", "auth_sessions", "auth_session_revocations", "auth_login_attempts")
 PHASE3_TABLES = ("case_access_events", "analysis_runs", "observations", "findings", "finding_observations",
                  "finding_reviews", "reports")
 
@@ -75,14 +76,18 @@ class MigrationRunnerTests(PgBase):
         out = self.ok("SELECT version, name, checksum FROM schema_migrations")
         sha = shutil.which("sha256sum") and __import__("subprocess").run(
             ["sha256sum", str(MIGRATIONS / "0001_initial.sql")], capture_output=True, text=True).stdout.split()[0]
-        sha2 = __import__("subprocess").run(
-            ["sha256sum", str(MIGRATIONS / "0002_analysis_workflow.sql")], capture_output=True, text=True).stdout.split()[0]
-        self.assertEqual(out.strip(), f"1|0001_initial.sql|{sha}\n2|0002_analysis_workflow.sql|{sha2}")
+        expected = []
+        for f in sorted(MIGRATIONS.glob("[0-9][0-9][0-9][0-9]_*.sql")):
+            digest = __import__("hashlib").sha256(f.read_bytes()).hexdigest()
+            expected.append(f"{int(f.name[:4])}|{f.name}|{digest}")
+        self.assertEqual(out.strip().splitlines(), expected)
+        self.assertEqual(len(expected), 3)
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skip   0001_initial.sql", r.stdout)
         self.assertIn("skip   0002_analysis_workflow.sql", r.stdout)
-        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "2")
+        self.assertIn("skip   0003_authentication.sql", r.stdout)
+        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "3")
 
     def test_modified_applied_migration_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -125,7 +130,7 @@ class SchemaObjectsTests(PgBase):
     def test_tables_triggers_and_indexes_exist(self):
         tables = set(self.ok("SELECT tablename FROM pg_tables WHERE schemaname='public'").split())
         self.assertEqual(tables, {"cases", "evidence_items", "integrity_checks", "custody_events", "audit_log",
-                                  "schema_migrations"} | set(PHASE3_TABLES))
+                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES))
         triggers = set(self.ok("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal").split())
         for t in ("custody_events_append_only", "custody_events_no_truncate", "audit_log_append_only",
                   "audit_log_no_truncate", "integrity_checks_append_only", "integrity_checks_no_truncate",
@@ -343,6 +348,53 @@ class Phase3SchemaTests(PgBase):
         for t in PHASE3_TABLES:
             self.ok(f"SELECT count(*) FROM {t}", role=role)
             self.rejected(f"UPDATE {t} SET {UPD[t]}={UPD[t]}", "permission denied", role)
+            self.rejected(f"DELETE FROM {t}", "permission denied", role)
+            self.rejected(f"TRUNCATE {t}", "permission denied", role)
+
+
+AUTH_SEED = (SEED_CASE + """
+INSERT INTO auth_users(subject_id,username,username_norm,created_at,created_by) VALUES ('s1','Alice','alice','t','system:bootstrap');
+INSERT INTO auth_user_events(subject_id,action,password_hash,roles_json,at,by_actor)
+  VALUES ('s1','set_password','argon2id$v=1$m=64,t=1,p=1$AAAA$AAAA',NULL,'t','x'),('s1','set_roles',NULL,'["examiner"]','t','x');
+INSERT INTO auth_sessions(token_hash,subject_id,issued_at,expires_at,event_watermark) VALUES (repeat('a',64),'s1','t','t2',2);
+INSERT INTO auth_session_revocations(token_hash,at,reason) VALUES (repeat('a',64),'t','logout');
+INSERT INTO auth_login_attempts(username_norm,subject_id,success,at,detail) VALUES ('alice','s1',1,'t','ok');
+""")
+AUTH_UPD = {"auth_users": "username", "auth_user_events": "action", "auth_sessions": "subject_id",
+            "auth_session_revocations": "reason", "auth_login_attempts": "detail"}
+
+
+class AuthSchemaTests(PgBase):
+    def test_auth_tables_are_append_only_even_for_the_owner(self):
+        self.ok(AUTH_SEED)
+        for t in AUTH_TABLES:
+            self.rejected(f"UPDATE {t} SET {AUTH_UPD[t]}={AUTH_UPD[t]}", "append-only", None)
+            self.rejected(f"DELETE FROM {t}", "append-only", None)
+            self.rejected(f"TRUNCATE {t} CASCADE", "append-only", None)
+
+    def test_value_constraints(self):
+        self.ok(AUTH_SEED)
+        for sql in ("INSERT INTO auth_user_events(subject_id,action,at,by_actor) VALUES ('s1','set_password','t','x')",
+                    "INSERT INTO auth_user_events(subject_id,action,at,by_actor) VALUES ('s1','set_roles','t','x')",
+                    "INSERT INTO auth_user_events(subject_id,action,roles_json,at,by_actor) VALUES ('s1','promote','[]','t','x')",
+                    "INSERT INTO auth_users(subject_id,username,username_norm,created_at,created_by) VALUES ('s2','AL','al','t','x')",
+                    "INSERT INTO auth_users(subject_id,username,username_norm,created_at,created_by) VALUES ('s3','ALICE','alice','t','x')",
+                    "INSERT INTO auth_sessions(token_hash,subject_id,issued_at,expires_at,event_watermark) VALUES ('short','s1','t','t',0)",
+                    "INSERT INTO auth_sessions(token_hash,subject_id,issued_at,expires_at,event_watermark) VALUES (repeat('b',64),'nobody','t','t',0)"):
+            self.rejected(sql, "violates")
+
+    def test_app_role_may_only_select_and_insert_auth_tables(self):
+        role = "argus_app_auth"
+        self.pg.psql("postgres", f"DROP ROLE IF EXISTS {role}")
+        self.assertEqual(self.pg.psql("postgres", f"CREATE ROLE {role} NOSUPERUSER NOCREATEDB NOCREATEROLE").returncode, 0)
+        self.addCleanup(lambda: (self.pg.psql(self.db, f"DROP OWNED BY {role}"),
+                                 self.pg.psql("postgres", f"DROP ROLE IF EXISTS {role}")))
+        r = self.pg.psql(self.db, "", variables={"app_role": role}, file=GRANTS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.ok(AUTH_SEED, role=role)
+        for t in AUTH_TABLES:
+            self.ok(f"SELECT count(*) FROM {t}", role=role)
+            self.rejected(f"UPDATE {t} SET {AUTH_UPD[t]}={AUTH_UPD[t]}", "permission denied", role)
             self.rejected(f"DELETE FROM {t}", "permission denied", role)
             self.rejected(f"TRUNCATE {t}", "permission denied", role)
 

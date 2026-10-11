@@ -54,6 +54,8 @@ class Permission(str, enum.Enum):
     FINDING_READ = "finding.read"
     REPORT_GENERATE = "report.generate"
     REPORT_READ = "report.read"
+    USER_MANAGE = "user.manage"
+    SELF_SERVICE = "account.self"
 
 
 # Separation of duties: the examiner does evidence work; the admin oversees integrity but cannot create cases,
@@ -63,9 +65,10 @@ ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
                               Permission.EVIDENCE_OPEN, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
                               Permission.CASE_READ, Permission.CASE_ACCESS_MANAGE, Permission.ANALYSIS_RUN,
                               Permission.ANALYSIS_READ, Permission.FINDING_CREATE, Permission.FINDING_REVIEW,
-                              Permission.FINDING_READ, Permission.REPORT_GENERATE, Permission.REPORT_READ}),
+                              Permission.FINDING_READ, Permission.REPORT_GENERATE, Permission.REPORT_READ, Permission.SELF_SERVICE}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
-                           Permission.AUDIT_VERIFY, Permission.CASE_ACCESS_MANAGE}),
+                           Permission.AUDIT_VERIFY, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
+                           Permission.SELF_SERVICE}),
 })
 
 # Permissions an admin may use on ANY case (integrity oversight and access administration). Every other permission
@@ -84,9 +87,10 @@ def _ident(value, what: str) -> str:
 
 class Principal:
     """An authenticated identity. Immutable. Build only via `issue_principal` (authenticators)."""
-    __slots__ = ("_subject_id", "_username", "_roles", "_issued_by")
+    __slots__ = ("_subject_id", "_username", "_roles", "_issued_by", "_session_id")
 
-    def __init__(self, subject_id: str, username: str, roles: Iterable, issued_by, *, _issuer=None) -> None:
+    def __init__(self, subject_id: str, username: str, roles: Iterable, issued_by, *, _issuer=None,
+                 session_id=None) -> None:
         if _issuer is not _ISSUER:
             raise AuthenticationError("a Principal can only be issued by an Authenticator")
         rs = set()
@@ -99,6 +103,7 @@ class Principal:
         object.__setattr__(self, "_username", _ident(username, "username"))
         object.__setattr__(self, "_roles", frozenset(rs))
         object.__setattr__(self, "_issued_by", issued_by)
+        object.__setattr__(self, "_session_id", session_id)
 
     def __setattr__(self, name, value):
         raise AttributeError("Principal is immutable")
@@ -110,6 +115,11 @@ class Principal:
     def issued_by(self):
         """The Authenticator instance that issued this principal (authenticators check it in `is_current`)."""
         return self._issued_by
+
+    @property
+    def session_id(self):
+        """Identifier (SHA-256 of the token, never the token) of the session behind this principal, if any."""
+        return self._session_id
 
     @property
     def subject_id(self) -> str:
@@ -145,10 +155,10 @@ class Principal:
         return hash((self._subject_id, self._roles))
 
 
-def issue_principal(issuer, subject_id: str, username: str, roles: Iterable) -> Principal:
+def issue_principal(issuer, subject_id: str, username: str, roles: Iterable, *, session_id=None) -> Principal:
     """For `Authenticator` implementations only, after they have actually authenticated the subject.
     `issuer` is the authenticator itself; a principal is never current for any other authenticator instance."""
-    return Principal(subject_id, username, roles, issuer, _issuer=_ISSUER)
+    return Principal(subject_id, username, roles, issuer, _issuer=_ISSUER, session_id=session_id)
 
 
 @runtime_checkable

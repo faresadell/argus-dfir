@@ -14,7 +14,7 @@ from typing import Any, Iterator, Optional
 from .errors import AuthorizationError, NotFoundError, ValidationError
 from .hashchain import GENESIS, ChainEntry, compute_entry_hash
 from .models import (AnalysisRun, Case, CustodyEvent, EvidenceRecord, Finding, FindingReview, Observation,
-                     ReportRecord)
+                     ReportRecord, SessionRecord, UserRecord)
 from .repository_api import Appended
 
 
@@ -355,3 +355,124 @@ class SqlRepositoryBase:
         return [ReportRecord(*r) for r in self._fetchall(
             "SELECT id,case_id,generated_by,generated_at,content_json,content_sha256 FROM reports WHERE case_id=? "
             "ORDER BY generated_at,id", (case_id,))]
+
+    # ---- authentication store ----------------------------------------------------------------------------------
+    INVALIDATING = ("set_password", "set_roles", "disable", "revoke_sessions")
+
+    def create_user(self, *, subject_id: str, username: str, username_norm: str, roles: tuple, password_hash: str,
+                    at: str, by_actor: str, bootstrap: bool = False) -> Appended:
+        with self._tx() as tx:
+            if bootstrap and tx.execute("SELECT 1 FROM auth_users LIMIT 1").fetchone() is not None:
+                raise ValidationError("bootstrap refused: users already exist")
+            if tx.execute("SELECT 1 FROM auth_users WHERE username_norm=?", (username_norm,)).fetchone() is not None:
+                raise ValidationError("username already exists")
+            tx.execute("INSERT INTO auth_users(subject_id,username,username_norm,created_at,created_by) VALUES (?,?,?,?,?)",
+                       (subject_id, username, username_norm, at, by_actor))
+            tx.execute("INSERT INTO auth_user_events(subject_id,action,password_hash,roles_json,at,by_actor)"
+                       " VALUES (?,?,?,?,?,?)", (subject_id, "set_password", password_hash, None, at, by_actor))
+            tx.execute("INSERT INTO auth_user_events(subject_id,action,password_hash,roles_json,at,by_actor)"
+                       " VALUES (?,?,?,?,?,?)", (subject_id, "set_roles", None, _dumps(sorted(roles)), at, by_actor))
+            tx.audit(at, by_actor, "user_created", "user", subject_id,
+                     {"username": username, "roles": sorted(roles), "bootstrap": bootstrap})
+        return tx.appended
+
+    def _user(self, row) -> UserRecord:
+        subject_id, username, created_at = row
+        pw, roles, disabled, last = "", (), False, 0
+        for eid, action, ph, rj in self._fetchall(
+                "SELECT id,action,password_hash,roles_json FROM auth_user_events WHERE subject_id=? ORDER BY id",
+                (subject_id,)):
+            last = eid
+            if action == "set_password":
+                pw = ph
+            elif action == "set_roles":
+                roles = tuple(json.loads(rj))
+            elif action == "disable":
+                disabled = True
+            elif action == "enable":
+                disabled = False
+        return UserRecord(subject_id, username, roles, pw, disabled, last, created_at)
+
+    def get_user_by_name(self, username_norm: str) -> UserRecord:
+        r = self._fetchone("SELECT subject_id,username,created_at FROM auth_users WHERE username_norm=?", (username_norm,))
+        if r is None:
+            raise NotFoundError("user not found")
+        return self._user(r)
+
+    def get_user(self, subject_id: str) -> UserRecord:
+        r = self._fetchone("SELECT subject_id,username,created_at FROM auth_users WHERE subject_id=?", (subject_id,))
+        if r is None:
+            raise NotFoundError("user not found")
+        return self._user(r)
+
+    def list_users(self) -> list[UserRecord]:
+        return [self._user(r) for r in self._fetchall(
+            "SELECT subject_id,username,created_at FROM auth_users ORDER BY username_norm")]
+
+    _EVENT_AUDIT = {"set_password": "user_password_changed", "set_roles": "user_roles_changed",
+                    "disable": "user_disabled", "enable": "user_enabled", "revoke_sessions": "user_sessions_revoked"}
+
+    def append_user_event(self, *, subject_id: str, action: str, by_actor: str, at: str,
+                          password_hash: Optional[str] = None, roles: Optional[tuple] = None) -> Appended:
+        if action not in self._EVENT_AUDIT:
+            raise ValidationError(f"unknown user event: {action}")
+        with self._tx() as tx:
+            if tx.execute("SELECT 1 FROM auth_users WHERE subject_id=?", (subject_id,)).fetchone() is None:
+                raise NotFoundError("user not found")
+            tx.execute("INSERT INTO auth_user_events(subject_id,action,password_hash,roles_json,at,by_actor)"
+                       " VALUES (?,?,?,?,?,?)",
+                       (subject_id, action, password_hash, None if roles is None else _dumps(sorted(roles)), at, by_actor))
+            details = {"roles": sorted(roles)} if roles is not None else {}
+            tx.audit(at, by_actor, self._EVENT_AUDIT[action], "user", subject_id, details)  # never the hash
+        return tx.appended
+
+    def invalidating_events_since(self, subject_id: str, event_id: int) -> int:
+        ph = ",".join("?" * len(self.INVALIDATING))
+        r = self._fetchone(f"SELECT count(*) FROM auth_user_events WHERE subject_id=? AND id>? AND action IN ({ph})",
+                           (subject_id, event_id, *self.INVALIDATING))
+        return int(r[0])
+
+    def record_login(self, *, username_norm: str, subject_id: Optional[str], success: bool, at: str, detail: str,
+                     session: Optional[SessionRecord] = None) -> Appended:
+        """Unknown usernames are recorded in auth_login_attempts only (so unauthenticated floods cannot grow the
+        tamper-evident audit chain); logins for existing users are audited."""
+        with self._tx() as tx:
+            tx.execute("INSERT INTO auth_login_attempts(username_norm,subject_id,success,at,detail) VALUES (?,?,?,?,?)",
+                       (username_norm[:64], subject_id, int(success), at, detail[:200]))
+            if success:
+                if session is None or subject_id is None:
+                    raise ValidationError("a successful login needs a session")
+                tx.execute("INSERT INTO auth_sessions(token_hash,subject_id,issued_at,expires_at,event_watermark)"
+                           " VALUES (?,?,?,?,?)", (session.token_hash, session.subject_id, session.issued_at,
+                                                   session.expires_at, session.event_watermark))
+                tx.audit(at, f"user:{subject_id}", "login_succeeded", "user", subject_id,
+                         {"session": session.token_hash[:12], "expires_at": session.expires_at})
+            elif subject_id is not None:
+                tx.audit(at, f"user:{subject_id}", "login_failed", "user", subject_id, {"reason": detail[:100]})
+        return tx.appended
+
+    def recent_logins(self, username_norm: str, limit: int) -> list[tuple]:
+        return [(bool(r[0]), r[1]) for r in self._fetchall(
+            "SELECT success,at FROM auth_login_attempts WHERE username_norm=? ORDER BY id DESC LIMIT ?",
+            (username_norm[:64], limit))]
+
+    def get_session(self, token_hash: str) -> SessionRecord:
+        r = self._fetchone(
+            "SELECT s.token_hash,s.subject_id,s.issued_at,s.expires_at,s.event_watermark,"
+            "(SELECT 1 FROM auth_session_revocations v WHERE v.token_hash=s.token_hash) "
+            "FROM auth_sessions s WHERE s.token_hash=?", (token_hash,))
+        if r is None:
+            raise NotFoundError("session not found")
+        return SessionRecord(*r[:5], revoked=r[5] is not None)
+
+    def revoke_session(self, *, token_hash: str, at: str, reason: str, actor: str) -> Appended:
+        with self._tx() as tx:
+            row = tx.execute("SELECT subject_id FROM auth_sessions WHERE token_hash=?", (token_hash,)).fetchone()
+            if row is None:
+                raise NotFoundError("session not found")
+            if tx.execute("SELECT 1 FROM auth_session_revocations WHERE token_hash=?", (token_hash,)).fetchone():
+                return []  # already revoked: idempotent
+            tx.execute("INSERT INTO auth_session_revocations(token_hash,at,reason) VALUES (?,?,?)",
+                       (token_hash, at, reason))
+            tx.audit(at, actor, "session_revoked", "user", row[0], {"session": token_hash[:12], "reason": reason})
+        return tx.appended

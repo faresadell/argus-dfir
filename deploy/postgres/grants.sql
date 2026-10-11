@@ -9,7 +9,8 @@
 -- Tables are owned by the migration/administrator role.
 
 REVOKE ALL ON cases, evidence_items, integrity_checks, custody_events, audit_log, schema_migrations,
-  case_access_events, analysis_runs, observations, findings, finding_observations, finding_reviews, reports
+  case_access_events, analysis_runs, observations, findings, finding_observations, finding_reviews, reports,
+  auth_users, auth_user_events, auth_sessions, auth_session_revocations, auth_login_attempts
   FROM :"app_role";
 
 GRANT SELECT, INSERT ON cases, integrity_checks, custody_events, audit_log TO :"app_role";
@@ -19,5 +20,7 @@ GRANT UPDATE (state) ON evidence_items TO :"app_role";
 GRANT SELECT ON schema_migrations TO :"app_role";
 -- Analysis workflow (migration 0002): append-only for everyone, the application role included.
 GRANT SELECT, INSERT ON case_access_events, analysis_runs, observations, findings, finding_observations, finding_reviews, reports TO :"app_role";
+-- Authentication (migration 0003): append-only. The password hash lives in auth_user_events; protect SELECT on it.
+GRANT SELECT, INSERT ON auth_users, auth_user_events, auth_sessions, auth_session_revocations, auth_login_attempts TO :"app_role";
 -- Identity sequences are needed for INSERT on case_access_events and finding_reviews.
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO :"app_role";

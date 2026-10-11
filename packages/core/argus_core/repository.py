@@ -146,6 +146,54 @@ CREATE TRIGGER IF NOT EXISTS reports_no_update BEFORE UPDATE ON reports
   BEGIN SELECT RAISE(ABORT,'reports is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS reports_no_delete BEFORE DELETE ON reports
   BEGIN SELECT RAISE(ABORT,'reports is append-only'); END;
+
+CREATE TABLE IF NOT EXISTS auth_users(
+  subject_id TEXT PRIMARY KEY CHECK(length(subject_id) BETWEEN 1 AND 128),
+  username TEXT NOT NULL CHECK(length(username) BETWEEN 3 AND 64),
+  username_norm TEXT NOT NULL UNIQUE CHECK(length(username_norm) BETWEEN 3 AND 64),
+  created_at TEXT NOT NULL, created_by TEXT NOT NULL CHECK(length(created_by)>0));
+
+CREATE TABLE IF NOT EXISTS auth_user_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, subject_id TEXT NOT NULL REFERENCES auth_users(subject_id),
+  action TEXT NOT NULL CHECK(action IN ('set_password','set_roles','disable','enable','revoke_sessions')),
+  password_hash TEXT, roles_json TEXT, at TEXT NOT NULL, by_actor TEXT NOT NULL CHECK(length(by_actor)>0),
+  CHECK(action<>'set_password' OR password_hash IS NOT NULL), CHECK(action<>'set_roles' OR roles_json IS NOT NULL));
+CREATE INDEX IF NOT EXISTS auth_user_events_subject ON auth_user_events(subject_id, id);
+
+CREATE TABLE IF NOT EXISTS auth_sessions(
+  token_hash TEXT PRIMARY KEY CHECK(length(token_hash)=64), subject_id TEXT NOT NULL REFERENCES auth_users(subject_id),
+  issued_at TEXT NOT NULL, expires_at TEXT NOT NULL, event_watermark INTEGER NOT NULL CHECK(event_watermark>=0));
+
+CREATE TABLE IF NOT EXISTS auth_session_revocations(
+  token_hash TEXT PRIMARY KEY REFERENCES auth_sessions(token_hash), at TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK(length(reason)>0));
+
+CREATE TABLE IF NOT EXISTS auth_login_attempts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, username_norm TEXT NOT NULL CHECK(length(username_norm) BETWEEN 1 AND 64),
+  subject_id TEXT, success INTEGER NOT NULL CHECK(success IN (0,1)), at TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS auth_login_attempts_user ON auth_login_attempts(username_norm, id);
+
+CREATE TRIGGER IF NOT EXISTS auth_users_no_update BEFORE UPDATE ON auth_users
+  BEGIN SELECT RAISE(ABORT,'auth_users is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_users_no_delete BEFORE DELETE ON auth_users
+  BEGIN SELECT RAISE(ABORT,'auth_users is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_user_events_no_update BEFORE UPDATE ON auth_user_events
+  BEGIN SELECT RAISE(ABORT,'auth_user_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_user_events_no_delete BEFORE DELETE ON auth_user_events
+  BEGIN SELECT RAISE(ABORT,'auth_user_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_sessions_no_update BEFORE UPDATE ON auth_sessions
+  BEGIN SELECT RAISE(ABORT,'auth_sessions is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_sessions_no_delete BEFORE DELETE ON auth_sessions
+  BEGIN SELECT RAISE(ABORT,'auth_sessions is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_session_revocations_no_update BEFORE UPDATE ON auth_session_revocations
+  BEGIN SELECT RAISE(ABORT,'auth_session_revocations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_session_revocations_no_delete BEFORE DELETE ON auth_session_revocations
+  BEGIN SELECT RAISE(ABORT,'auth_session_revocations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_login_attempts_no_update BEFORE UPDATE ON auth_login_attempts
+  BEGIN SELECT RAISE(ABORT,'auth_login_attempts is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_login_attempts_no_delete BEFORE DELETE ON auth_login_attempts
+  BEGIN SELECT RAISE(ABORT,'auth_login_attempts is append-only'); END;
+
 """
 
 

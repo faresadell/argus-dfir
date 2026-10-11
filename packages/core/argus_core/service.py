@@ -74,6 +74,8 @@ class EvidenceService:
         self.clock, self.chunk_size, self.max_bytes = clock, chunk_size, max_bytes
         self.registry = registry or default_registry()
         self.work_dir = work_dir
+        if hasattr(authenticator, "set_anchor"):
+            authenticator.set_anchor(self._anchor)  # login/logout/user events land in the external anchor log too
 
     @classmethod
     def open(cls, data_dir: str | os.PathLike, authenticator: Authenticator, **kw) -> "EvidenceService":
@@ -479,6 +481,67 @@ class EvidenceService:
             raise EvidenceIntegrityError(f"stored report {report_id} no longer matches its recorded sha256")
         import json as _json
         return reporting.render_pdf(_json.loads(rp.content_json), rp.content_sha256)
+
+
+
+    # ---- accounts (needs the password/session authenticator) ---------------------------------------------------------
+    def _accounts(self):
+        a = self.authenticator
+        if not hasattr(a, "create_user"):
+            raise ValidationError("this authenticator has no account management (development identities are file-based)")
+        return a
+
+    @staticmethod
+    def _public_user(u) -> dict:  # the credential verifier never leaves the repository
+        return {"subject_id": u.subject_id, "username": u.username, "roles": list(u.roles),
+                "disabled": u.disabled, "created_at": u.created_at}
+
+    @requires(Permission.USER_MANAGE, "user")
+    def create_user(self, principal: Principal, username: str, password: str, role: str) -> dict:
+        return self._public_user(self._accounts().create_user(principal.actor_id, username, password, [role]))
+
+    @requires(Permission.USER_MANAGE, "user")
+    def list_users(self, principal: Principal) -> list[dict]:
+        self._accounts()
+        return [self._public_user(u) for u in self.repo.list_users()]
+
+    def _not_self(self, principal: Principal, subject_id: str, why: str) -> None:
+        if subject_id == principal.subject_id:
+            self._deny(principal, Permission.USER_MANAGE, "user", subject_id, why)
+
+    @requires(Permission.USER_MANAGE, "user", "subject_id")
+    def set_user_role(self, principal: Principal, subject_id: str, role: str) -> None:
+        self._not_self(principal, subject_id, "cannot_change_own_role")
+        self._accounts().set_roles(principal.actor_id, subject_id, [role])
+
+    @requires(Permission.USER_MANAGE, "user", "subject_id")
+    def set_user_disabled(self, principal: Principal, subject_id: str, disabled: bool) -> None:
+        self._not_self(principal, subject_id, "cannot_disable_self")
+        self._accounts().set_disabled(principal.actor_id, subject_id, bool(disabled))
+
+    @requires(Permission.USER_MANAGE, "user", "subject_id")
+    def revoke_user_sessions(self, principal: Principal, subject_id: str) -> None:
+        self._accounts().revoke_user_sessions(principal.actor_id, subject_id)
+
+    @requires(Permission.USER_MANAGE, "user", "subject_id")
+    def reset_user_password(self, principal: Principal, subject_id: str, new_password: str) -> None:
+        self._not_self(principal, subject_id, "use_change_password_for_own_account")
+        self._accounts().reset_password(principal.actor_id, subject_id, new_password)
+
+    @requires(Permission.SELF_SERVICE, "user")
+    def change_password(self, principal: Principal, old_password: str, new_password: str) -> None:
+        """Verifies the old password (counted against the lockout), sets the new one and invalidates every session
+        of this user, including the current one: log in again."""
+        self._accounts().change_own_password(principal, old_password, new_password)
+
+    @requires(Permission.SELF_SERVICE, "user")
+    def logout(self, principal: Principal) -> None:
+        self._accounts().logout(principal)
+
+    @requires(Permission.SELF_SERVICE, "user")
+    def whoami(self, principal: Principal) -> dict:
+        return {"subject_id": principal.subject_id, "username": principal.username,
+                "roles": sorted(r.value for r in principal.roles)}
 
 
 def _ident_subject(value) -> str:

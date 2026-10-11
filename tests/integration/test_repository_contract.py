@@ -19,7 +19,7 @@ import support  # noqa: E402,F401  (adds packages/core to sys.path)
 from argus_core.errors import AuthorizationError, NotFoundError, ValidationError  # noqa: E402
 from argus_core.hashchain import verify_chain  # noqa: E402
 from argus_core.models import (AnalysisRun, Case, EvidenceRecord, Finding, FindingReview, Observation,  # noqa: E402
-                               ReportRecord)
+                               ReportRecord, SessionRecord)
 from argus_core.repository import SqliteRepository  # noqa: E402
 from argus_core.repository_api import EvidenceRepository  # noqa: E402
 
@@ -251,6 +251,81 @@ class RepositoryContract:
         self.assertEqual(self.repo.reports_for_case(self.case.id), [rp])
         with self.assertRaises(NotFoundError):
             self.repo.get_report("nope")
+
+
+    # ---- Phase 4: authentication store -----------------------------------------------------------------------
+    def make_user(self, name="alice", sid=None, bootstrap=False):
+        sid = sid or f"s-{uuid.uuid4()}"
+        self.repo.create_user(subject_id=sid, username=name, username_norm=name.lower(), roles=("examiner",),
+                              password_hash="argon2id$v=1$m=64,t=1,p=1$AAAA$AAAA", at=self.T, by_actor="admin",
+                              bootstrap=bootstrap)
+        return sid
+
+    def test_user_state_is_derived_from_events_last_wins(self):
+        sid = self.make_user("Alice")
+        u = self.repo.get_user(sid)
+        self.assertEqual((u.username, u.roles, u.disabled), ("Alice", ("examiner",), False))
+        self.assertEqual(self.repo.get_user_by_name("alice").subject_id, sid)
+        self.repo.append_user_event(subject_id=sid, action="set_roles", by_actor="a", at=self.T, roles=("admin",))
+        self.repo.append_user_event(subject_id=sid, action="disable", by_actor="a", at=self.T)
+        self.repo.append_user_event(subject_id=sid, action="set_password", by_actor="a", at=self.T, password_hash="new")
+        u = self.repo.get_user(sid)
+        self.assertEqual((u.roles, u.disabled, u.password_hash), (("admin",), True, "new"))
+        self.repo.append_user_event(subject_id=sid, action="enable", by_actor="a", at=self.T)
+        self.assertFalse(self.repo.get_user(sid).disabled)
+        self.assertEqual([x.subject_id for x in self.repo.list_users()], [sid])
+        with self.assertRaises(NotFoundError):
+            self.repo.get_user("nope")
+        with self.assertRaises(ValidationError):
+            self.repo.append_user_event(subject_id=sid, action="promote", by_actor="a", at=self.T)
+        with self.assertRaises(NotFoundError):
+            self.repo.append_user_event(subject_id="ghost", action="disable", by_actor="a", at=self.T)
+
+    def test_bootstrap_and_duplicates_are_refused_atomically(self):
+        self.make_user("first", bootstrap=True)
+        with self.assertRaises(ValidationError):
+            self.make_user("second", bootstrap=True)
+        with self.assertRaises(ValidationError):
+            self.make_user("FIRST")
+        self.assertEqual(len(self.repo.list_users()), 1)
+
+    def test_audit_never_contains_password_hashes(self):
+        sid = self.make_user("carol")
+        self.repo.append_user_event(subject_id=sid, action="set_password", by_actor="a", at=self.T, password_hash="SECRETHASH")
+        self.assertNotIn("SECRETHASH", repr([e.payload for e in self.repo.audit_chain()]))
+        self.assertNotIn("argon2id", repr([e.payload for e in self.repo.audit_chain()]))
+
+    def test_sessions_revocation_and_invalidating_events(self):
+        sid = self.make_user("dave")
+        wm = self.repo.get_user(sid).last_event_id
+        sess = SessionRecord("c" * 64, sid, self.T, self.T, wm)
+        self.repo.record_login(username_norm="dave", subject_id=sid, success=True, at=self.T, detail="ok", session=sess)
+        self.assertEqual(self.repo.get_session("c" * 64), sess)
+        self.assertEqual(self.repo.invalidating_events_since(sid, wm), 0)
+        self.repo.append_user_event(subject_id=sid, action="enable", by_actor="a", at=self.T)
+        self.assertEqual(self.repo.invalidating_events_since(sid, wm), 0)  # enable does not invalidate
+        self.repo.append_user_event(subject_id=sid, action="revoke_sessions", by_actor="a", at=self.T)
+        self.assertEqual(self.repo.invalidating_events_since(sid, wm), 1)
+        self.assertFalse(self.repo.get_session("c" * 64).revoked)
+        self.repo.revoke_session(token_hash="c" * 64, at=self.T, reason="logout", actor="u")
+        self.assertTrue(self.repo.get_session("c" * 64).revoked)
+        self.assertEqual(self.repo.revoke_session(token_hash="c" * 64, at=self.T, reason="logout", actor="u"), [])
+        with self.assertRaises(NotFoundError):
+            self.repo.get_session("d" * 64)
+        with self.assertRaises(ValidationError):
+            self.repo.record_login(username_norm="dave", subject_id=sid, success=True, at=self.T, detail="ok")
+
+    def test_login_attempts_order_and_unknown_users_stay_out_of_the_audit_chain(self):
+        sid = self.make_user("erin")
+        before = len(self.repo.audit_chain())
+        self.repo.record_login(username_norm="ghost", subject_id=None, success=False, at=self.T, detail="unknown_user")
+        self.assertEqual(len(self.repo.audit_chain()), before)
+        self.repo.record_login(username_norm="erin", subject_id=sid, success=False, at=self.T, detail="wrong_password")
+        self.assertEqual(len(self.repo.audit_chain()), before + 1)
+        self.assertEqual(self.repo.recent_logins("ghost", 5), [(False, self.T)])
+        self.repo.record_login(username_norm="erin", subject_id=sid, success=False, at=self.T, detail="wrong_password")
+        self.assertEqual([ok for ok, _ in self.repo.recent_logins("erin", 1)], [False])
+        self.assertTrue(verify_chain(self.repo.audit_chain()).ok)
 
 
 class SqliteContractTests(RepositoryContract, unittest.TestCase):
