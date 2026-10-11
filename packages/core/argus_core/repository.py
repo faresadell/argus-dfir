@@ -75,6 +75,77 @@ CREATE TRIGGER IF NOT EXISTS evidence_immutable BEFORE UPDATE ON evidence_items
     OR OLD.uploaded_at IS NOT NEW.uploaded_at
     OR (OLD.state='quarantined' AND NEW.state<>'quarantined')
   BEGIN SELECT RAISE(ABORT,'evidence_items: immutable column or illegal state change'); END;
+
+CREATE TABLE IF NOT EXISTS case_access_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT NOT NULL REFERENCES cases(id),
+  subject TEXT NOT NULL CHECK(length(subject)>0), action TEXT NOT NULL CHECK(action IN ('grant','revoke')),
+  by_actor TEXT NOT NULL CHECK(length(by_actor)>0), at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS case_access_events_lookup ON case_access_events(case_id, subject, id);
+
+CREATE TABLE IF NOT EXISTS analysis_runs(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), evidence_id TEXT NOT NULL REFERENCES evidence_items(id),
+  tool TEXT NOT NULL CHECK(length(tool)>0), tool_version TEXT NOT NULL, tool_path TEXT NOT NULL, adapter_version TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('completed','failed','timeout','output_limit','killed','invalid_integrity')),
+  requested_by TEXT NOT NULL CHECK(length(requested_by)>0), started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+  evidence_sha256_before TEXT NOT NULL CHECK(length(evidence_sha256_before)=64),
+  evidence_sha256_after TEXT NOT NULL CHECK(length(evidence_sha256_after)=64),
+  command_json TEXT NOT NULL, exit_code INTEGER, detected_type_json TEXT NOT NULL, limits_json TEXT NOT NULL,
+  stderr_excerpt TEXT NOT NULL, error TEXT NOT NULL, raw_output_sha256 TEXT,
+  observation_count INTEGER NOT NULL CHECK(observation_count>=0), truncated INTEGER NOT NULL CHECK(truncated IN (0,1)));
+CREATE INDEX IF NOT EXISTS analysis_runs_evidence ON analysis_runs(evidence_id);
+
+CREATE TABLE IF NOT EXISTS observations(
+  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES analysis_runs(id), case_id TEXT NOT NULL REFERENCES cases(id),
+  evidence_id TEXT NOT NULL REFERENCES evidence_items(id), kind TEXT NOT NULL CHECK(length(kind)>0),
+  key TEXT NOT NULL CHECK(length(key)>0), value TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS observations_run ON observations(run_id);
+
+CREATE TABLE IF NOT EXISTS findings(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), title TEXT NOT NULL CHECK(length(title)>0),
+  description TEXT NOT NULL, classification TEXT NOT NULL CHECK(classification IN ('observation','hypothesis')),
+  author TEXT NOT NULL CHECK(length(author)>0), created_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS finding_observations(
+  finding_id TEXT NOT NULL REFERENCES findings(id), observation_id TEXT NOT NULL REFERENCES observations(id),
+  PRIMARY KEY(finding_id, observation_id));
+
+CREATE TABLE IF NOT EXISTS finding_reviews(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, finding_id TEXT NOT NULL REFERENCES findings(id),
+  reviewer TEXT NOT NULL CHECK(length(reviewer)>0), decision TEXT NOT NULL CHECK(decision IN ('confirmed','rejected')),
+  comment TEXT NOT NULL, at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS reports(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), generated_by TEXT NOT NULL CHECK(length(generated_by)>0),
+  generated_at TEXT NOT NULL, content_json TEXT NOT NULL, content_sha256 TEXT NOT NULL CHECK(length(content_sha256)=64));
+
+CREATE TRIGGER IF NOT EXISTS case_access_events_no_update BEFORE UPDATE ON case_access_events
+  BEGIN SELECT RAISE(ABORT,'case_access_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS case_access_events_no_delete BEFORE DELETE ON case_access_events
+  BEGIN SELECT RAISE(ABORT,'case_access_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS analysis_runs_no_update BEFORE UPDATE ON analysis_runs
+  BEGIN SELECT RAISE(ABORT,'analysis_runs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS analysis_runs_no_delete BEFORE DELETE ON analysis_runs
+  BEGIN SELECT RAISE(ABORT,'analysis_runs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS observations_no_update BEFORE UPDATE ON observations
+  BEGIN SELECT RAISE(ABORT,'observations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS observations_no_delete BEFORE DELETE ON observations
+  BEGIN SELECT RAISE(ABORT,'observations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS findings_no_update BEFORE UPDATE ON findings
+  BEGIN SELECT RAISE(ABORT,'findings is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS findings_no_delete BEFORE DELETE ON findings
+  BEGIN SELECT RAISE(ABORT,'findings is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS finding_observations_no_update BEFORE UPDATE ON finding_observations
+  BEGIN SELECT RAISE(ABORT,'finding_observations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS finding_observations_no_delete BEFORE DELETE ON finding_observations
+  BEGIN SELECT RAISE(ABORT,'finding_observations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS finding_reviews_no_update BEFORE UPDATE ON finding_reviews
+  BEGIN SELECT RAISE(ABORT,'finding_reviews is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS finding_reviews_no_delete BEFORE DELETE ON finding_reviews
+  BEGIN SELECT RAISE(ABORT,'finding_reviews is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS reports_no_update BEFORE UPDATE ON reports
+  BEGIN SELECT RAISE(ABORT,'reports is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS reports_no_delete BEFORE DELETE ON reports
+  BEGIN SELECT RAISE(ABORT,'reports is append-only'); END;
 """
 
 

@@ -16,9 +16,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import support  # noqa: E402,F401  (adds packages/core to sys.path)
 
-from argus_core.errors import NotFoundError  # noqa: E402
+from argus_core.errors import AuthorizationError, NotFoundError, ValidationError  # noqa: E402
 from argus_core.hashchain import verify_chain  # noqa: E402
-from argus_core.models import Case, EvidenceRecord  # noqa: E402
+from argus_core.models import (AnalysisRun, Case, EvidenceRecord, Finding, FindingReview, Observation,  # noqa: E402
+                               ReportRecord)
 from argus_core.repository import SqliteRepository  # noqa: E402
 from argus_core.repository_api import EvidenceRepository  # noqa: E402
 
@@ -151,6 +152,105 @@ class RepositoryContract:
         self.assertEqual(len(self.repo.custody_events(rec.id)), 31)
         self.assertTrue(verify_chain(self.repo.custody_chain(rec.id)).ok)
         self.assertTrue(verify_chain(self.repo.audit_chain()).ok)
+
+    # ---- Phase 3: membership, analysis, findings, reports ----------------------------------------------------
+    T = "2026-01-01T00:00:05.000001+00:00"
+
+    def run_for(self, rec, n=1, status="completed", obs=1):
+        rid = f"run-{uuid.uuid4()}"
+        run = AnalysisRun(rid, rec.case_id, rec.id, "exiftool", "13.59", "/x/exiftool", "1", status, "user:u1", self.T,
+                          self.T, rec.sha256, rec.sha256, ["exiftool", "-j", "input.jpg"], 0, {"kind": "jpeg"},
+                          {"timeout_s": 5}, "", "", "f" * 64, obs, False)
+        os_ = [Observation(f"obs-{uuid.uuid4()}", rid, rec.case_id, rec.id, "metadata", f"File:Key{i}", '"v"', self.T)
+               for i in range(obs)]
+        return run, os_
+
+    def test_creator_is_a_member_and_access_events_are_latest_wins(self):
+        self.assertTrue(self.repo.has_case_access(self.case.id, "tester"))
+        self.assertFalse(self.repo.has_case_access(self.case.id, "user:u2"))
+        kw = dict(case_id=self.case.id, subject="user:u2", by_actor="tester", at=self.T)
+        self.repo.record_case_access(action="grant", **kw)
+        self.assertTrue(self.repo.has_case_access(self.case.id, "user:u2"))
+        self.repo.record_case_access(action="revoke", **kw)
+        self.assertFalse(self.repo.has_case_access(self.case.id, "user:u2"))
+        self.repo.record_case_access(action="grant", **kw)
+        self.assertEqual(self.repo.case_members(self.case.id), ["tester", "user:u2"])
+        self.assertEqual([c.id for c in self.repo.cases_for("user:u2")], [self.case.id])
+        other = make_case("other")
+        self.repo.create_case(other)
+        self.assertEqual([c.id for c in self.repo.cases_for("user:u2")], [self.case.id])
+        with self.assertRaises(NotFoundError):
+            self.repo.record_case_access(action="grant", **{**kw, "case_id": "nope"})
+        with self.assertRaises(ValidationError):
+            self.repo.record_case_access(action="steal", **kw)
+        self.assertTrue(verify_chain(self.repo.audit_chain()).ok)
+
+    def test_record_analysis_roundtrip_custody_and_chain(self):
+        rec, _ = self.register()
+        run, obs = self.run_for(rec, obs=3)
+        appended = self.repo.record_analysis(run, obs)
+        self.assertEqual({a[0] for a in appended}, {f"custody-{rec.id}", "audit"})
+        self.assertEqual(self.repo.get_run(run.id), run)
+        self.assertEqual(self.repo.runs_for_evidence(rec.id), [run])
+        self.assertEqual(sorted(o.id for o in self.repo.observations_for_run(run.id)), sorted(o.id for o in obs))
+        self.assertEqual(self.repo.custody_events(rec.id)[-1].action, "analyzed")
+        self.assertTrue(verify_chain(self.repo.custody_chain(rec.id)).ok)
+        self.assertEqual([e.id for e in self.repo.list_evidence(self.case.id)], [rec.id])
+
+    def test_record_analysis_is_all_or_nothing(self):
+        rec, _ = self.register()
+        run, obs = self.run_for(rec, obs=2)
+        bad = Observation(obs[1].id, run.id, rec.case_id, rec.id, "metadata", "k", '"v"', self.T)
+        dup = [obs[0], bad, bad]  # duplicate primary key on the last row
+        with self.assertRaises(Exception):
+            self.repo.record_analysis(AnalysisRun(**{**run.__dict__, "observation_count": 3}), dup)
+        with self.assertRaises(NotFoundError):
+            self.repo.get_run(run.id)
+        self.assertEqual(self.repo.observations_for_run(run.id), [])
+        self.assertEqual([e.action for e in self.repo.custody_events(rec.id)], ["uploaded"])
+        with self.assertRaises(ValidationError):  # count mismatch
+            self.repo.record_analysis(run, obs[:1])
+        foreign = Observation("x", "other-run", rec.case_id, rec.id, "m", "k", "1", self.T)
+        with self.assertRaises(ValidationError):
+            self.repo.record_analysis(AnalysisRun(**{**run.__dict__, "observation_count": 1}), [foreign])
+
+    def test_findings_reviews_and_self_review_is_refused(self):
+        rec, _ = self.register()
+        run, obs = self.run_for(rec)
+        self.repo.record_analysis(run, obs)
+        f = Finding(f"f-{uuid.uuid4()}", rec.case_id, "Title", "Desc", "observation", "user:u1", self.T, (obs[0].id,))
+        self.repo.create_finding(f)
+        self.assertEqual(self.repo.get_finding(f.id), f)
+        self.assertEqual([x.id for x in self.repo.findings_for_case(rec.case_id)], [f.id])
+        with self.assertRaises(AuthorizationError):
+            self.repo.review_finding(FindingReview("", f.id, "user:u1", "confirmed", "", self.T))
+        self.repo.review_finding(FindingReview("", f.id, "user:u2", "confirmed", "ok", self.T))
+        revs = self.repo.reviews_for_finding(f.id)
+        self.assertEqual([(r.reviewer, r.decision) for r in revs], [("user:u2", "confirmed")])
+        with self.assertRaises(NotFoundError):
+            self.repo.review_finding(FindingReview("", "nope", "user:u2", "confirmed", "", self.T))
+
+    def test_finding_cannot_cite_observation_from_another_case(self):
+        rec, _ = self.register()
+        run, obs = self.run_for(rec)
+        self.repo.record_analysis(run, obs)
+        other = make_case("other")
+        self.repo.create_case(other)
+        bad = Finding(f"f-{uuid.uuid4()}", other.id, "T", "D", "observation", "user:u1", self.T, (obs[0].id,))
+        with self.assertRaises(ValidationError):
+            self.repo.create_finding(bad)
+        missing = Finding(f"f-{uuid.uuid4()}", rec.case_id, "T", "D", "observation", "user:u1", self.T, ("ghost",))
+        with self.assertRaises(ValidationError):
+            self.repo.create_finding(missing)
+        self.assertEqual(self.repo.findings_for_case(rec.case_id), [])
+
+    def test_reports_roundtrip(self):
+        rp = ReportRecord(f"rp-{uuid.uuid4()}", self.case.id, "user:u1", self.T, '{"a":1}', "a" * 64)
+        self.repo.record_report(rp)
+        self.assertEqual(self.repo.get_report(rp.id), rp)
+        self.assertEqual(self.repo.reports_for_case(self.case.id), [rp])
+        with self.assertRaises(NotFoundError):
+            self.repo.get_report("nope")
 
 
 class SqliteContractTests(RepositoryContract, unittest.TestCase):

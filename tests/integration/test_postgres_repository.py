@@ -180,7 +180,8 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
 
     @staticmethod
     def capture():
-        from argus_core.models import Case, EvidenceRecord
+        from argus_core.models import (AnalysisRun, Case, EvidenceRecord, Finding, FindingReview, Observation,
+                                       ReportRecord)
         sql = []
 
         def responder(statement, params):
@@ -191,6 +192,11 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
         case = Case("c1", "n", "d", "u", "t")
         rec = EvidenceRecord("e1", "c1", "f", "evidence/e1/original", 1, "a" * 64, "b" * 40, "c" * 32, "s", {},
                              "u", "t", "available")
+        run = AnalysisRun("r1", "c1", "e1", "exiftool", "13", "/x", "1", "completed", "u", "t", "t", "a" * 64, "a" * 64,
+                          [], 0, {}, {}, "", "", None, 1, False)
+        obs = Observation("o1", "r1", "c1", "e1", "metadata", "k", "1", "t")
+        fin = Finding("f1", "c1", "t", "d", "observation", "u", "t", ("o1",))
+        rep = ReportRecord("rp1", "c1", "u", "t", "{}", "a" * 64)
         for call in (lambda: r.create_case(case), lambda: r.register_evidence(rec),
                      lambda: r.record_verification(evidence_id="e1", expected="x", computed=None, result="mismatch",
                                                    context="manual", actor="a", at="t", detail="", quarantine=True),
@@ -198,7 +204,17 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
                                                    context="manual", actor="a", at="t", detail="", quarantine=False),
                      lambda: r.append_audit("t", "a", "x", "case", "c1", {}),
                      lambda: r.get_case("c1"), lambda: r.get_evidence("e1"), lambda: r.custody_events("e1"),
-                     lambda: r.custody_chain("e1"), lambda: r.audit_chain(), lambda: r.integrity_checks("e1")):
+                     lambda: r.custody_chain("e1"), lambda: r.audit_chain(), lambda: r.integrity_checks("e1"),
+                     lambda: r.record_case_access(case_id="c1", subject="s", action="grant", by_actor="a", at="t"),
+                     lambda: r.has_case_access("c1", "s"), lambda: r.case_members("c1"), lambda: r.cases_for("s"),
+                     lambda: r.list_evidence("c1"),
+                     lambda: r.record_analysis(run, [obs]), lambda: r.get_run("r1"),
+                     lambda: r.runs_for_evidence("e1"), lambda: r.observations_for_run("r1"),
+                     lambda: r.observations_by_ids(["o1"]), lambda: r.create_finding(fin),
+                     lambda: r.get_finding("f1"), lambda: r.findings_for_case("c1"),
+                     lambda: r.review_finding(FindingReview("1", "f1", "u2", "confirmed", "", "t")),
+                     lambda: r.reviews_for_finding("f1"), lambda: r.record_report(rep),
+                     lambda: r.get_report("rp1"), lambda: r.reports_for_case("c1")):
             try:
                 call()
             except Exception:  # noqa: BLE001 - NotFound on empty fake rows is expected; SQL was already captured
@@ -209,7 +225,7 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
         statements = self.capture()
         skip = ("BEGIN", "COMMIT", "ROLLBACK")
         unique = sorted({s for s in statements if s not in skip})
-        self.assertGreater(len(unique), 12, "capture looks incomplete")
+        self.assertGreater(len(unique), 30, "capture looks incomplete")
         script = []
         for i, st in enumerate(unique):
             n = 0

@@ -8,7 +8,8 @@
 -- The application role must NOT own the tables: ownership would let it DISABLE the append-only triggers.
 -- Tables are owned by the migration/administrator role.
 
-REVOKE ALL ON cases, evidence_items, integrity_checks, custody_events, audit_log, schema_migrations
+REVOKE ALL ON cases, evidence_items, integrity_checks, custody_events, audit_log, schema_migrations,
+  case_access_events, analysis_runs, observations, findings, finding_observations, finding_reviews, reports
   FROM :"app_role";
 
 GRANT SELECT, INSERT ON cases, integrity_checks, custody_events, audit_log TO :"app_role";
@@ -16,3 +17,7 @@ GRANT SELECT, INSERT ON evidence_items TO :"app_role";
 -- Only the quarantine flag may be updated; every other column is immutable (also enforced by trigger).
 GRANT UPDATE (state) ON evidence_items TO :"app_role";
 GRANT SELECT ON schema_migrations TO :"app_role";
+-- Analysis workflow (migration 0002): append-only for everyone, the application role included.
+GRANT SELECT, INSERT ON case_access_events, analysis_runs, observations, findings, finding_observations, finding_reviews, reports TO :"app_role";
+-- Identity sequences are needed for INSERT on case_access_events and finding_reviews.
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO :"app_role";

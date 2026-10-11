@@ -13,7 +13,8 @@ What does NOT exist (do not assume)
     password-hashing library (argon2/bcrypt) is installable in the build environment, and credential code is not
     hand-rolled here. Until a real `Authenticator` ships, the only working one is the development-only
     `devauth.DevIdentityAuthenticator`, which ASSERTS identity and is refused in production.
-  * Case-level membership (every examiner can reach every case). See docs/spec/AUTH_RBAC.md.
+  * Authentication. Case membership exists (append-only grant/revoke events, see service.py) but who is who is
+    still asserted by the development authenticator.
 
 Limit of the Principal seal: it stops accidental or API-level forgery (passing a string, a dict, or an object built
 by the caller). Code running inside the same Python process can still call `issue_principal`; in-process code is
@@ -44,16 +45,33 @@ class Permission(str, enum.Enum):
     CUSTODY_READ = "custody.read"
     CUSTODY_VERIFY = "custody.verify"
     AUDIT_VERIFY = "audit.verify"
+    CASE_READ = "case.read"
+    CASE_ACCESS_MANAGE = "case.access.manage"
+    ANALYSIS_RUN = "analysis.run"
+    ANALYSIS_READ = "analysis.read"
+    FINDING_CREATE = "finding.create"
+    FINDING_REVIEW = "finding.review"
+    FINDING_READ = "finding.read"
+    REPORT_GENERATE = "report.generate"
+    REPORT_READ = "report.read"
 
 
 # Separation of duties: the examiner does evidence work; the admin oversees integrity but cannot create cases,
 # add evidence, or open evidence for analysis. Neither role can edit history (the database forbids it for all).
 ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
     Role.EXAMINER: frozenset({Permission.CASE_CREATE, Permission.EVIDENCE_INGEST, Permission.EVIDENCE_VERIFY,
-                              Permission.EVIDENCE_OPEN, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY}),
+                              Permission.EVIDENCE_OPEN, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
+                              Permission.CASE_READ, Permission.CASE_ACCESS_MANAGE, Permission.ANALYSIS_RUN,
+                              Permission.ANALYSIS_READ, Permission.FINDING_CREATE, Permission.FINDING_REVIEW,
+                              Permission.FINDING_READ, Permission.REPORT_GENERATE, Permission.REPORT_READ}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
-                           Permission.AUDIT_VERIFY}),
+                           Permission.AUDIT_VERIFY, Permission.CASE_ACCESS_MANAGE}),
 })
+
+# Permissions an admin may use on ANY case (integrity oversight and access administration). Every other permission
+# on a case-scoped object additionally requires explicit case membership, for examiners and admins alike.
+ADMIN_OVERSIGHT = frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
+                             Permission.AUDIT_VERIFY, Permission.CASE_ACCESS_MANAGE})
 
 _ISSUER = object()  # module-private seal; see the limit documented above
 
@@ -109,6 +127,10 @@ class Principal:
     def actor_id(self) -> str:
         """Value written to audit/custody `actor`. Derived from the authenticated subject, never caller-supplied."""
         return f"user:{self._subject_id}"
+
+    def has_oversight(self, permission: Permission) -> bool:
+        """True if an ADMIN role grants `permission` on every case without membership."""
+        return Role.ADMIN in self._roles and permission in ADMIN_OVERSIGHT
 
     def can(self, permission: Permission) -> bool:
         return any(permission in ROLE_PERMISSIONS.get(r, frozenset()) for r in self._roles)

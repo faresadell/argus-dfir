@@ -66,16 +66,23 @@ class PgBase(unittest.TestCase):
         self.ok(SEED_CASE + evidence_sql() + custody_sql(1, Z, H1) + audit_sql(1, Z, H1) + CHECK_SQL)
 
 
+PHASE3_TABLES = ("case_access_events", "analysis_runs", "observations", "findings", "finding_observations",
+                 "finding_reviews", "reports")
+
+
 class MigrationRunnerTests(PgBase):
     def test_applied_once_checksum_recorded_and_rerun_is_noop(self):
         out = self.ok("SELECT version, name, checksum FROM schema_migrations")
         sha = shutil.which("sha256sum") and __import__("subprocess").run(
             ["sha256sum", str(MIGRATIONS / "0001_initial.sql")], capture_output=True, text=True).stdout.split()[0]
-        self.assertEqual(out.strip(), f"1|0001_initial.sql|{sha}")
+        sha2 = __import__("subprocess").run(
+            ["sha256sum", str(MIGRATIONS / "0002_analysis_workflow.sql")], capture_output=True, text=True).stdout.split()[0]
+        self.assertEqual(out.strip(), f"1|0001_initial.sql|{sha}\n2|0002_analysis_workflow.sql|{sha2}")
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skip   0001_initial.sql", r.stdout)
-        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "1")
+        self.assertIn("skip   0002_analysis_workflow.sql", r.stdout)
+        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "2")
 
     def test_modified_applied_migration_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -118,7 +125,7 @@ class SchemaObjectsTests(PgBase):
     def test_tables_triggers_and_indexes_exist(self):
         tables = set(self.ok("SELECT tablename FROM pg_tables WHERE schemaname='public'").split())
         self.assertEqual(tables, {"cases", "evidence_items", "integrity_checks", "custody_events", "audit_log",
-                                  "schema_migrations"})
+                                  "schema_migrations"} | set(PHASE3_TABLES))
         triggers = set(self.ok("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal").split())
         for t in ("custody_events_append_only", "custody_events_no_truncate", "audit_log_append_only",
                   "audit_log_no_truncate", "integrity_checks_append_only", "integrity_checks_no_truncate",
@@ -280,6 +287,64 @@ class LeastPrivilegeTests(PgBase):
         self.ok("UPDATE evidence_items SET state='quarantined'", role=self.ROLE)
         self.rejected("UPDATE evidence_items SET state='available'", "quarantine is sticky", role=self.ROLE)
         self.rejected(custody_sql(5, H1, H2), "linkage violation", role=self.ROLE)
+
+
+P3_SEED = (SEED_CASE + evidence_sql() + """
+INSERT INTO case_access_events(case_id,subject,action,by_actor,at)
+  SELECT id,'user:u1','grant','user:u1','t' FROM cases;
+INSERT INTO analysis_runs(id,case_id,evidence_id,tool,tool_version,tool_path,adapter_version,status,requested_by,
+  started_at,finished_at,evidence_sha256_before,evidence_sha256_after,command_json,exit_code,detected_type_json,
+  limits_json,stderr_excerpt,error,raw_output_sha256,observation_count,truncated)
+  SELECT 'r1',case_id,id,'exiftool','13.59','/x','1','completed','user:u1','t','t',sha256,sha256,'[]',0,'{}','{}','','',
+         NULL,1,0 FROM evidence_items;
+INSERT INTO observations(id,run_id,case_id,evidence_id,kind,key,value,created_at)
+  SELECT 'o1','r1',case_id,id,'metadata','File:FileType','"JPEG"','t' FROM evidence_items;
+INSERT INTO findings(id,case_id,title,description,classification,author,created_at)
+  SELECT 'f1',case_id,'t','d','observation','user:u1','t' FROM evidence_items;
+INSERT INTO finding_observations(finding_id,observation_id) VALUES ('f1','o1');
+INSERT INTO finding_reviews(finding_id,reviewer,decision,comment,at) VALUES ('f1','user:u2','confirmed','','t');
+INSERT INTO reports(id,case_id,generated_by,generated_at,content_json,content_sha256)
+  SELECT 'rp1',case_id,'user:u1','t','{}',repeat('a',64) FROM evidence_items;
+""")
+
+
+UPD = {"case_access_events": "subject", "analysis_runs": "tool", "observations": "key", "findings": "title",
+       "finding_observations": "finding_id", "finding_reviews": "reviewer", "reports": "generated_by"}
+
+
+class Phase3SchemaTests(PgBase):
+    def test_new_tables_are_append_only_even_for_the_owner(self):
+        self.ok(P3_SEED)
+        for t in PHASE3_TABLES:
+            self.rejected(f"UPDATE {t} SET {UPD[t]}={UPD[t]}", "append-only", None)
+            self.rejected(f"DELETE FROM {t}", "append-only", None)
+            self.rejected(f"TRUNCATE {t} CASCADE", "append-only", None)
+
+    def test_value_constraints(self):
+        self.ok(P3_SEED)
+        self.rejected("INSERT INTO findings(id,case_id,title,description,classification,author,created_at) "
+                      "SELECT 'f2',id,'t','d','conclusion','a','t' FROM cases", "violates check constraint")
+        self.rejected("INSERT INTO finding_reviews(finding_id,reviewer,decision,comment,at) "
+                      "VALUES ('f1','x','maybe','','t')", "violates check constraint")
+        self.rejected("INSERT INTO case_access_events(case_id,subject,action,by_actor,at) "
+                      "SELECT id,'s','steal','a','t' FROM cases", "violates check constraint")
+        self.rejected("INSERT INTO observations(id,run_id,case_id,evidence_id,kind,key,value,created_at) "
+                      "VALUES ('o9','nope','x','y','k','k','v','t')", "violates foreign key")
+
+    def test_app_role_may_only_select_and_insert_the_new_tables(self):
+        role = "argus_app_p3"
+        self.pg.psql("postgres", f"DROP ROLE IF EXISTS {role}")
+        self.assertEqual(self.pg.psql("postgres", f"CREATE ROLE {role} NOSUPERUSER NOCREATEDB NOCREATEROLE").returncode, 0)
+        self.addCleanup(lambda: (self.pg.psql(self.db, f"DROP OWNED BY {role}"),
+                                 self.pg.psql("postgres", f"DROP ROLE IF EXISTS {role}")))
+        r = self.pg.psql(self.db, "", variables={"app_role": role}, file=GRANTS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.ok(P3_SEED, role=role)  # identity columns work without separate sequence grants
+        for t in PHASE3_TABLES:
+            self.ok(f"SELECT count(*) FROM {t}", role=role)
+            self.rejected(f"UPDATE {t} SET {UPD[t]}={UPD[t]}", "permission denied", role)
+            self.rejected(f"DELETE FROM {t}", "permission denied", role)
+            self.rejected(f"TRUNCATE {t}", "permission denied", role)
 
 
 if __name__ == "__main__":

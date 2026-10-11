@@ -11,9 +11,10 @@ import json
 from contextlib import contextmanager
 from typing import Any, Iterator, Optional
 
-from .errors import NotFoundError
+from .errors import AuthorizationError, NotFoundError, ValidationError
 from .hashchain import GENESIS, ChainEntry, compute_entry_hash
-from .models import Case, CustodyEvent, EvidenceRecord
+from .models import (AnalysisRun, Case, CustodyEvent, EvidenceRecord, Finding, FindingReview, Observation,
+                     ReportRecord)
 from .repository_api import Appended
 
 
@@ -113,6 +114,8 @@ class SqlRepositoryBase:
             tx.execute("INSERT INTO cases(id,name,description,created_by,created_at) VALUES (?,?,?,?,?)",
                        (case.id, case.name, case.description, case.created_by, case.created_at))
             tx.audit(case.created_at, case.created_by, "case_created", "case", case.id, {"name": case.name})
+            tx.execute("INSERT INTO case_access_events(case_id,subject,action,by_actor,at) VALUES (?,?,?,?,?)",
+                       (case.id, case.created_by, "grant", case.created_by, case.created_at))
         return tx.appended
 
     def register_evidence(self, rec: EvidenceRecord) -> Appended:
@@ -191,3 +194,163 @@ class SqlRepositoryBase:
                               "WHERE evidence_id=? ORDER BY id", (evidence_id,))
         keys = ("result", "context", "expected", "computed", "actor", "at", "detail")
         return [dict(zip(keys, r)) for r in rows]
+
+    # ---- case membership --------------------------------------------------------------------------------
+    def record_case_access(self, *, case_id: str, subject: str, action: str, by_actor: str, at: str) -> Appended:
+        if action not in ("grant", "revoke"):
+            raise ValidationError("action must be grant or revoke")
+        with self._tx() as tx:
+            if tx.execute("SELECT 1 FROM cases WHERE id=?", (case_id,)).fetchone() is None:
+                raise NotFoundError(f"case not found: {case_id}")
+            tx.execute("INSERT INTO case_access_events(case_id,subject,action,by_actor,at) VALUES (?,?,?,?,?)",
+                       (case_id, subject, action, by_actor, at))
+            tx.audit(at, by_actor, f"case_access_{action}ed", "case", case_id, {"subject": subject})
+        return tx.appended
+
+    def has_case_access(self, case_id: str, subject: str) -> bool:
+        r = self._fetchone("SELECT action FROM case_access_events WHERE case_id=? AND subject=? "
+                           "ORDER BY id DESC LIMIT 1", (case_id, subject))
+        return r is not None and r[0] == "grant"
+
+    def case_members(self, case_id: str) -> list[str]:
+        state: dict[str, str] = {}
+        for subject, action in self._fetchall("SELECT subject,action FROM case_access_events WHERE case_id=? "
+                                              "ORDER BY id", (case_id,)):
+            state[subject] = action
+        return sorted(s for s, a in state.items() if a == "grant")
+
+    def cases_for(self, subject: str) -> list[Case]:
+        state: dict[str, str] = {}
+        for case_id, action in self._fetchall("SELECT case_id,action FROM case_access_events WHERE subject=? "
+                                              "ORDER BY id", (subject,)):
+            state[case_id] = action
+        return [self.get_case(c) for c in sorted(c for c, a in state.items() if a == "grant")]
+
+    def list_evidence(self, case_id: str) -> list[EvidenceRecord]:
+        rows = self._fetchall("SELECT id FROM evidence_items WHERE case_id=? ORDER BY uploaded_at,id", (case_id,))
+        return [self.get_evidence(r[0]) for r in rows]
+
+    # ---- analysis ------------------------------------------------------------------------------------------
+    _RUN_COLS = ("id,case_id,evidence_id,tool,tool_version,tool_path,adapter_version,status,requested_by,started_at,"
+                 "finished_at,evidence_sha256_before,evidence_sha256_after,command_json,exit_code,detected_type_json,"
+                 "limits_json,stderr_excerpt,error,raw_output_sha256,observation_count,truncated")
+
+    def record_analysis(self, run: AnalysisRun, observations: list[Observation]) -> Appended:
+        if run.observation_count != len(observations):
+            raise ValidationError("run.observation_count does not match the observations supplied")
+        with self._tx() as tx:
+            tx.execute(f"INSERT INTO analysis_runs({self._RUN_COLS}) VALUES ({','.join('?' * 22)})",
+                       (run.id, run.case_id, run.evidence_id, run.tool, run.tool_version, run.tool_path,
+                        run.adapter_version, run.status, run.requested_by, run.started_at, run.finished_at,
+                        run.evidence_sha256_before, run.evidence_sha256_after, _dumps(run.command), run.exit_code,
+                        _dumps(run.detected_type), _dumps(run.limits), run.stderr_excerpt, run.error,
+                        run.raw_output_sha256, run.observation_count, int(run.truncated)))
+            for o in observations:
+                if (o.run_id, o.case_id, o.evidence_id) != (run.id, run.case_id, run.evidence_id):
+                    raise ValidationError("observation does not belong to this run")
+                tx.execute("INSERT INTO observations(id,run_id,case_id,evidence_id,kind,key,value,created_at)"
+                           " VALUES (?,?,?,?,?,?,?,?)",
+                           (o.id, o.run_id, o.case_id, o.evidence_id, o.kind, o.key, o.value, o.created_at))
+            d = {"run_id": run.id, "tool": run.tool, "tool_version": run.tool_version, "status": run.status,
+                 "observation_count": run.observation_count, "sha256_before": run.evidence_sha256_before,
+                 "sha256_after": run.evidence_sha256_after}
+            tx.custody(run.evidence_id, "analyzed", run.requested_by, run.finished_at, d)
+            tx.audit(run.finished_at, run.requested_by, "analysis_recorded", "evidence", run.evidence_id, d)
+        return tx.appended
+
+    def _run(self, r) -> AnalysisRun:
+        return AnalysisRun(*r[:13], json.loads(r[13]), r[14], json.loads(r[15]), json.loads(r[16]), r[17], r[18],
+                           r[19], r[20], bool(r[21]))
+
+    def get_run(self, run_id: str) -> AnalysisRun:
+        r = self._fetchone(f"SELECT {self._RUN_COLS} FROM analysis_runs WHERE id=?", (run_id,))
+        if r is None:
+            raise NotFoundError(f"analysis run not found: {run_id}")
+        return self._run(r)
+
+    def runs_for_evidence(self, evidence_id: str) -> list[AnalysisRun]:
+        return [self._run(r) for r in self._fetchall(
+            f"SELECT {self._RUN_COLS} FROM analysis_runs WHERE evidence_id=? ORDER BY started_at,id", (evidence_id,))]
+
+    _OBS_COLS = "id,run_id,case_id,evidence_id,kind,key,value,created_at"
+
+    def observations_for_run(self, run_id: str) -> list[Observation]:
+        return [Observation(*r) for r in self._fetchall(
+            f"SELECT {self._OBS_COLS} FROM observations WHERE run_id=? ORDER BY key,id", (run_id,))]
+
+    def observations_by_ids(self, ids: list[str]) -> list[Observation]:
+        out = []
+        for i in ids:
+            r = self._fetchone(f"SELECT {self._OBS_COLS} FROM observations WHERE id=?", (i,))
+            if r is not None:
+                out.append(Observation(*r))
+        return out
+
+    # ---- findings -------------------------------------------------------------------------------------------
+    def create_finding(self, f: Finding) -> Appended:
+        with self._tx() as tx:
+            for oid in f.observation_ids:
+                r = tx.execute("SELECT case_id FROM observations WHERE id=?", (oid,)).fetchone()
+                if r is None or r[0] != f.case_id:
+                    raise ValidationError(f"observation {oid} does not exist in case {f.case_id}")
+            tx.execute("INSERT INTO findings(id,case_id,title,description,classification,author,created_at)"
+                       " VALUES (?,?,?,?,?,?,?)",
+                       (f.id, f.case_id, f.title, f.description, f.classification, f.author, f.created_at))
+            for oid in f.observation_ids:
+                tx.execute("INSERT INTO finding_observations(finding_id,observation_id) VALUES (?,?)", (f.id, oid))
+            tx.audit(f.created_at, f.author, "finding_created", "case", f.case_id,
+                     {"finding_id": f.id, "classification": f.classification, "observations": len(f.observation_ids)})
+        return tx.appended
+
+    def get_finding(self, finding_id: str) -> Finding:
+        r = self._fetchone("SELECT id,case_id,title,description,classification,author,created_at FROM findings "
+                           "WHERE id=?", (finding_id,))
+        if r is None:
+            raise NotFoundError(f"finding not found: {finding_id}")
+        obs = self._fetchall("SELECT observation_id FROM finding_observations WHERE finding_id=? "
+                             "ORDER BY observation_id", (finding_id,))
+        return Finding(*r, tuple(o[0] for o in obs))
+
+    def findings_for_case(self, case_id: str) -> list[Finding]:
+        rows = self._fetchall("SELECT id FROM findings WHERE case_id=? ORDER BY created_at,id", (case_id,))
+        return [self.get_finding(r[0]) for r in rows]
+
+    def review_finding(self, rv: FindingReview) -> Appended:
+        with self._tx() as tx:
+            r = tx.execute("SELECT author,case_id FROM findings WHERE id=?", (rv.finding_id,)).fetchone()
+            if r is None:
+                raise NotFoundError(f"finding not found: {rv.finding_id}")
+            if r[0] == rv.reviewer:
+                raise AuthorizationError("a finding cannot be reviewed by its author")
+            tx.execute("INSERT INTO finding_reviews(finding_id,reviewer,decision,comment,at) VALUES (?,?,?,?,?)",
+                       (rv.finding_id, rv.reviewer, rv.decision, rv.comment, rv.at))
+            tx.audit(rv.at, rv.reviewer, "finding_reviewed", "case", r[1],
+                     {"finding_id": rv.finding_id, "decision": rv.decision})
+        return tx.appended
+
+    def reviews_for_finding(self, finding_id: str) -> list[FindingReview]:
+        return [FindingReview(str(r[0]), *r[1:]) for r in self._fetchall(
+            "SELECT id,finding_id,reviewer,decision,comment,at FROM finding_reviews WHERE finding_id=? ORDER BY id",
+            (finding_id,))]
+
+    # ---- reports ---------------------------------------------------------------------------------------------
+    def record_report(self, rp: ReportRecord) -> Appended:
+        with self._tx() as tx:
+            tx.execute("INSERT INTO reports(id,case_id,generated_by,generated_at,content_json,content_sha256)"
+                       " VALUES (?,?,?,?,?,?)",
+                       (rp.id, rp.case_id, rp.generated_by, rp.generated_at, rp.content_json, rp.content_sha256))
+            tx.audit(rp.generated_at, rp.generated_by, "report_generated", "case", rp.case_id,
+                     {"report_id": rp.id, "content_sha256": rp.content_sha256})
+        return tx.appended
+
+    def get_report(self, report_id: str) -> ReportRecord:
+        r = self._fetchone("SELECT id,case_id,generated_by,generated_at,content_json,content_sha256 FROM reports "
+                           "WHERE id=?", (report_id,))
+        if r is None:
+            raise NotFoundError(f"report not found: {report_id}")
+        return ReportRecord(*r)
+
+    def reports_for_case(self, case_id: str) -> list[ReportRecord]:
+        return [ReportRecord(*r) for r in self._fetchall(
+            "SELECT id,case_id,generated_by,generated_at,content_json,content_sha256 FROM reports WHERE case_id=? "
+            "ORDER BY generated_at,id", (case_id,))]

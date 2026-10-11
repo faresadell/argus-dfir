@@ -35,3 +35,7 @@ class AuthenticationError(ArgusError):
 
 class AuthorizationError(ArgusError):
     """The authenticated principal lacks the permission required for the operation."""
+
+
+class ToolUnavailableError(ArgusError):
+    """The analysis tool (or the isolation it requires) is not installed or cannot run here. Never faked."""
