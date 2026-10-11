@@ -357,9 +357,19 @@ class EvidenceService:
         with tempfile.TemporaryDirectory(prefix="argus-run-", dir=self.work_dir) as work:
             os.chmod(work, 0o700)
             inp = os.path.join(work, "input" + KIND_EXT[ft.kind])
+            copy_hash = hashlib.sha256()
             with open(path, "rb") as src, open(inp, "xb") as dst:
-                shutil.copyfileobj(src, dst, self.chunk_size)
+                while True:  # hash the exact bytes the tool will see: closes the gap between verify and copy
+                    block = src.read(self.chunk_size)
+                    if not block:
+                        break
+                    copy_hash.update(block)
+                    dst.write(block)
             os.chmod(inp, 0o444)
+            if copy_hash.hexdigest() != before:
+                self.verify(principal, evidence_id, "post_job")  # records the failure and quarantines
+                self._reject_analysis(actor, evidence_id, tool, "evidence_changed_before_copy")
+                raise EvidenceIntegrityError(f"evidence {evidence_id} changed between verification and analysis")
             argv = adapter.build_argv(info, inp)
             result = run_isolated(argv, cwd=work, limits=adapter.limits)
             shown_argv = [a.replace(work, "<private-copy-dir>") for a in result.argv

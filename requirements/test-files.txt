@@ -1,0 +1,3 @@
+# Only to GENERATE synthetic JPEG/PNG test files for the analysis tests (tests/support_files.py). Not a runtime dependency.
+# Tested with Pillow 12.3.0 (already installed; not installed from this file). Without it those tests error at import.
+Pillow>=11

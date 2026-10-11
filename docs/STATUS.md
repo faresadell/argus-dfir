@@ -1,6 +1,6 @@
 # Project Status (honest ledger)
 
-Updated: 2026-10-10
+Updated: 2026-10-11
 
 ## Implemented and tested
 Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/spec/EVIDENCE_INGEST.md, docs/spec/POSTGRES.md.
@@ -17,13 +17,19 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
 - Phase 2 (authorization layer only): `Principal`, deny-by-default RBAC (admin/examiner), audit actor derived from the principal, denials audited,
   revocable principals, dev-only identity source refused in production, CLI `--as` replaces `--actor`. **Authentication itself is NOT implemented**
   (no password/session/token code; no maintained library available). No network surface. See docs/spec/AUTH_RBAC.md.
+- Phase 3 (branch `feature/phase3-analysis-workflow`, based on the Phase 2 head `18bb16d`; not merged; spec: docs/spec/ANALYSIS.md):
+  case membership + scoped authorization; migration `0002` (append-only tables, grants; verified on real PostgreSQL 16);
+  analysis framework (file identification, isolated runner, adapter contract/registry); **ExifTool 13.59 adapter, tested against the real tool**;
+  `run_analysis` with pre/post hash verification; observations; findings with independent review; JSON + PDF reports; CLI for the whole flow.
+  Only ExifTool is integrated. Volatility 3, YARA, TShark, Sleuth Kit, Autopsy, Plaso, KAPE, FTK Imager are PLANNED, not integrated.
+  Isolation is rlimits + timeout + process-group kill + no-network namespace: NOT a full sandbox (see ANALYSIS.md).
 - Phase 1 is NOT marked production-ready: see "Manual steps" in docs/spec/POSTGRES.md.
 - Tests: run `scripts/run_tests.sh`; results are recorded in the latest commit/report, skipped tests are listed by the runner.
 
 ## Not implemented yet (do not assume)
-Real authentication, case-level membership, user/role management (Phase 2 delivered only the principal + RBAC layer), Phase 3 independent anchors (anchor log is a local file,
-not an independent boundary), Phase 4 sandboxed analyzers, resumable upload sessions, derived-evidence creation,
-web API/UI, job queue, plugin SDK/test kit, Capability Registry generator, reporting.
+Real authentication, user/role management, a user directory, independent anchors (anchor log is a local file,
+not an independent boundary), a full sandbox for analyzers (container/seccomp/user separation), more tool adapters, resumable upload sessions, derived-evidence creation,
+web API/UI, job queue, plugin SDK/test kit, Capability Registry generator.
 All 21 forensic modules: NOT STARTED.
 
 ## Written, not yet executed
@@ -40,6 +46,7 @@ All 21 forensic modules: NOT STARTED.
 
 - Available in this environment: Python 3.13 stdlib, sqlite3, pydantic, jsonschema, PostgreSQL 16 server binaries.
   Not available: fastapi, sqlalchemy, alembic, psycopg, pytest. Docker daemon not running.
+  Present and used by Phase 3 tests: Pillow 12.3.0, reportlab 5.0.1, poppler `pdftotext`, perl, `unshare --net` (works as root here).
 
 ## Module release gates (21)
 All modules: NOT STARTED. None may be marked Supported or Partial until a test proves it.

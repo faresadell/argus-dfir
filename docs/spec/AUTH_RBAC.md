@@ -71,3 +71,9 @@ config test (no bind address). Do not add an API until the "done" list below is 
 Real credential verification or OIDC validation; token/session lifetime and revocation; lockout and rate limits;
 MFA decision; role-change audit; case-membership checks; TLS in front of any API; negative tests for each
 (expired, replayed, tampered, wrong audience, revoked, brute-force). None of these exist yet.
+
+## Update (Phase 3): case membership
+Case-level membership now exists (append-only grant/revoke events; see docs/spec/ANALYSIS.md). The statement above that
+every examiner can reach every case no longer holds. New permissions: case.read, case.access.manage, analysis.run/read,
+finding.create/review/read, report.generate/read. Admin oversight (`auth.ADMIN_OVERSIGHT`): verify, custody read/verify,
+audit verify, access administration - on any case; everything else needs membership. Authentication is still NOT implemented.

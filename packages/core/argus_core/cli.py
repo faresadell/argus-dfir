@@ -37,8 +37,13 @@ from .service import EvidenceService
 
 
 def _out(obj) -> None:
-    print(json.dumps(dataclasses.asdict(obj) if dataclasses.is_dataclass(obj) else obj,
-                     indent=2, sort_keys=True, ensure_ascii=False))
+    def plain(x):
+        if dataclasses.is_dataclass(x) and not isinstance(x, type):
+            return dataclasses.asdict(x)
+        if isinstance(x, (list, tuple)):
+            return [plain(i) for i in x]
+        return x
+    print(json.dumps(plain(obj), indent=2, sort_keys=True, ensure_ascii=False))
 
 
 def _authenticator() -> Authenticator:

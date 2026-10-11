@@ -1,3 +1,5 @@
 # Tests run with the stdlib unittest runner (scripts/run_tests.sh); pytest is optional.
 -r core.txt
 pytest>=8
+-r reporting.txt
+-r test-files.txt

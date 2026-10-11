@@ -151,6 +151,21 @@ class AnalysisTests(WorkflowBase):
         with self.assertRaises(EvidenceIntegrityError):  # and it stays refused
             self.svc.run_analysis(self.examiner, rec.id)
 
+    def test_change_between_verification_and_copy_is_caught(self):
+        import argus_core.service as service_mod
+        rec, _ = self.jpeg()
+        real = service_mod.identify
+
+        def tamper_then_identify(path, name=""):
+            tamper_byte(self.stored_path(rec), 7)  # after pre-job verification, before the copy
+            return real(path, name)
+        service_mod.identify = tamper_then_identify
+        self.addCleanup(setattr, service_mod, "identify", real)
+        with self.assertRaises(EvidenceIntegrityError):
+            self.svc.run_analysis(self.examiner, rec.id)
+        self.assertEqual(self.svc.repo.runs_for_evidence(rec.id), [])
+        self.assertEqual(self.svc.repo.get_evidence(rec.id).state, "quarantined")
+
     def test_reanalysis_adds_a_new_run_and_keeps_the_old_one(self):
         rec, _ = self.jpeg()
         r1 = self.svc.run_analysis(self.examiner, rec.id)
