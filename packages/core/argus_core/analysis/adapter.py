@@ -1,0 +1,56 @@
+"""The tool adapter contract. A tool is "integrated" only when an adapter exists that implements ALL of:
+probing the real binary and its version, building a safe argv from an evidence COPY, running it through
+`runner.run_isolated`, parsing its real output into observations, reporting errors honestly, and has tests.
+"""
+from __future__ import annotations
+
+import abc
+from dataclasses import dataclass, field
+
+from .filetype import FileType
+from .runner import Limits, RunResult
+
+
+@dataclass(frozen=True)
+class ToolInfo:
+    path: str
+    version: str
+    argv_prefix: tuple  # absolute argv that starts the tool (e.g. perl + script)
+
+
+@dataclass(frozen=True)
+class ObservationData:
+    kind: str
+    key: str
+    value_json: str  # JSON text, exactly what the tool reported
+
+
+@dataclass(frozen=True)
+class ParsedOutput:
+    observations: list
+    failed: bool = False
+    error: str = ""
+    truncated: bool = False
+
+
+class ToolAdapter(abc.ABC):
+    name: str
+    adapter_version: str
+    supported_kinds: frozenset
+    limits: Limits = Limits()
+    license_note: str = "not assessed"
+
+    def accepts(self, ft: FileType) -> bool:
+        return ft.kind in self.supported_kinds
+
+    @abc.abstractmethod
+    def probe(self) -> ToolInfo:
+        """Locate the real tool and read its version. Raise ToolUnavailableError if it is not there."""
+
+    @abc.abstractmethod
+    def build_argv(self, info: ToolInfo, input_path: str) -> list[str]:
+        """Absolute-path argv; `input_path` is a private copy with a fixed, safe name."""
+
+    @abc.abstractmethod
+    def parse(self, result: RunResult) -> ParsedOutput:
+        """Turn real output into observations. Never invent values; report parse failures as failed=True."""
