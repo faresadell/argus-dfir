@@ -31,3 +31,4 @@ Verdict values: ALLOWED, ALLOWED-WITH-CONDITIONS, OPEN, REJECTED.
 | WeasyPrint | PDF | BSD | OPEN | Arabic shaping must be tested |
 | reportlab | PDF reports | BSD as far as known | OPEN | Used by `argus_core.reporting` (optional dependency, requirements/reporting.txt) |
 | Pillow | Test-file generation only | HPND as far as known | OPEN | Test-only (requirements/test-files.txt) |
+| cryptography | Argon2id password hashing | Apache-2.0 OR BSD-3-Clause as far as known | OPEN | Used by `argus_core.passwords` (requirements/auth.txt); tested only with 50.0.1 |

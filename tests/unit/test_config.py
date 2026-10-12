@@ -78,5 +78,41 @@ class ConfigTests(unittest.TestCase):
             self.assertNotRegex(text, r"postgres(ql)?://[^\s:@/]+:[^\s@/]+@", msg=str(p))
 
 
+class AuthConfigTests(unittest.TestCase):
+    BASE = {"ARGUS_DATA_DIR": "/d"}
+    PROD = {"ARGUS_ENV": "production", "ARGUS_DB_BACKEND": "postgres", "ARGUS_DATA_DIR": "/d",
+            "ARGUS_DATABASE_URL": "postgresql://u@h.example/db?sslmode=verify-full"}
+
+    def test_default_is_fail_closed(self):
+        self.assertEqual(Config.from_env(self.BASE).auth.mode, "none")
+
+    def test_session_mode_and_defaults(self):
+        a = Config.from_env({**self.PROD, "ARGUS_AUTH": "session"}).auth
+        self.assertEqual((a.mode, a.session_ttl_s, a.max_failures, a.lockout_s), ("session", 28800, 5, 900))
+
+    def test_dev_auth_is_refused_in_production_and_exclusive_with_session(self):
+        with self.assertRaises(ConfigError) as cm:
+            Config.from_env({**self.PROD, "ARGUS_DEV_AUTH": "1"})
+        self.assertIn("refused", str(cm.exception))
+        with self.assertRaises(ConfigError):
+            Config.from_env({**self.BASE, "ARGUS_DEV_AUTH": "1", "ARGUS_AUTH": "session"})
+        self.assertEqual(Config.from_env({**self.BASE, "ARGUS_DEV_AUTH": "1"}).auth.mode, "dev")
+
+    def test_invalid_values_rejected(self):
+        for k, v in (("ARGUS_AUTH", "oauth"), ("ARGUS_SESSION_TTL_SECONDS", "5"), ("ARGUS_SESSION_TTL_SECONDS", "999999"),
+                     ("ARGUS_SESSION_TTL_SECONDS", "abc"), ("ARGUS_LOGIN_MAX_FAILURES", "1"),
+                     ("ARGUS_LOGIN_LOCKOUT_SECONDS", "1"), ("ARGUS_ARGON2_LANES", "0")):
+            with self.assertRaises(ConfigError, msg=f"{k}={v}"):
+                Config.from_env({**self.BASE, "ARGUS_AUTH": "session", k: v} if k != "ARGUS_AUTH" else {**self.BASE, k: v})
+
+    def test_production_argon2_floor(self):
+        weak = {**self.PROD, "ARGUS_AUTH": "session", "ARGUS_ARGON2_MEMORY_KIB": "1024"}
+        with self.assertRaises(ConfigError):
+            Config.from_env(weak)
+        with self.assertRaises(ConfigError):
+            Config.from_env({**self.PROD, "ARGUS_AUTH": "session", "ARGUS_ARGON2_ITERATIONS": "1"})
+        Config.from_env({**self.BASE, "ARGUS_AUTH": "session", "ARGUS_ARGON2_MEMORY_KIB": "1024"})  # fine in development
+
+
 if __name__ == "__main__":
     unittest.main()

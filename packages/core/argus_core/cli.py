@@ -12,10 +12,22 @@
     python -m argus_core.cli --data-dir DIR finding-create|finding-review|findings ...
     python -m argus_core.cli --data-dir DIR report --as USER --case ID --out DIR [--format json|pdf|both]
 
-There is no `--actor`: the audit identity is derived from the authenticated principal.
-Real authentication is NOT implemented. The only identity source is the development authenticator, enabled by
-ARGUS_DEV_AUTH=1 plus ARGUS_DEV_IDENTITIES_FILE=<json file of users and roles>. It trusts `--as` (it asserts, it does
-not authenticate) and is refused when ARGUS_ENV=production (exit 2). Without it every command fails with exit code 4.
+    Accounts and sessions (ARGUS_AUTH=session):
+    ... bootstrap-admin --username U            first admin; only while no user exists; password from a secret source
+    ... login --username U                      writes the session token to the session file (0600), never prints it
+    ... logout | whoami | passwd                (passwd reads the old and the new password from secret sources)
+    ... users | user-create --username U --role examiner|admin | user-role --subject S --role R
+    ... user-disable|user-enable|user-revoke-sessions|user-reset-password --subject S
+
+Secrets never travel on the command line. Password sources, in order: ARGUS_PASSWORD_FILE / ARGUS_OLD_PASSWORD_FILE /
+ARGUS_NEW_PASSWORD_FILE (a file readable only by its owner), a line on stdin when stdin is not a terminal, or an
+interactive no-echo prompt. The session token is read from ARGUS_SESSION_TOKEN or the session file
+(ARGUS_SESSION_FILE, default ~/.config/argus/session; must be a regular file owned by you with no group/other access).
+
+There is no `--actor`: the audit identity is derived from the authenticated principal. In session mode the identity is
+the one behind the server-side session, `--as` is rejected, and nothing the caller supplies is trusted as identity.
+Development identity mode (ARGUS_DEV_AUTH=1 plus ARGUS_DEV_IDENTITIES_FILE) trusts `--as` (it asserts, it does not
+authenticate) and is refused when ARGUS_ENV=production (exit 2). Without either, every command fails with exit code 4.
 
 Output is JSON on stdout. Exit codes: 0 ok, 2 integrity, validation, configuration or failed-analysis, 3 not found,
 4 not authenticated, 5 permission denied (also: unknown or not-a-member), 6 tool unavailable.
@@ -24,16 +36,20 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import getpass
 import json
 import os
+import stat
 import sys
 
 from .auth import Authenticator, UnconfiguredAuthenticator
-from .config import Config
+from .config import AuthSettings, Config
 from .devauth import DevIdentityAuthenticator
 from .errors import (ArgusError, AuthenticationError, AuthorizationError, ConfigError, NotFoundError,
                      ToolUnavailableError)
+from .passwords import Argon2idHasher, Argon2Params, PasswordPolicy
 from .service import EvidenceService
+from .session_auth import PasswordSessionAuthenticator, TOKEN_LEN
 
 
 def _out(obj) -> None:
@@ -46,16 +62,90 @@ def _out(obj) -> None:
     print(json.dumps(plain(obj), indent=2, sort_keys=True, ensure_ascii=False))
 
 
-def _authenticator() -> Authenticator:
-    env = os.environ.get("ARGUS_ENV", "development")
-    if os.environ.get("ARGUS_DEV_AUTH") != "1":
-        return UnconfiguredAuthenticator()  # fail closed: nothing can authenticate
-    path = os.environ.get("ARGUS_DEV_IDENTITIES_FILE")
-    if not path:
-        raise ConfigError("ARGUS_DEV_AUTH=1 requires ARGUS_DEV_IDENTITIES_FILE")
-    auth = DevIdentityAuthenticator.from_file(path, env)  # raises ConfigError in production
-    print("WARNING: development identity mode: identities are asserted, NOT authenticated", file=sys.stderr)
-    return auth
+def _auth_factory(settings: AuthSettings, env: str):
+    """Returns factory(repo) -> Authenticator for the configured mode (fail closed when nothing is configured)."""
+    if settings.mode == "session":
+        hasher = Argon2idHasher(Argon2Params(settings.argon2_memory_kib, settings.argon2_iterations,
+                                             settings.argon2_lanes), production=(env == "production"))
+        return lambda repo: PasswordSessionAuthenticator(repo, hasher=hasher, session_ttl_s=settings.session_ttl_s,
+                                                         max_failures=settings.max_failures,
+                                                         lockout_s=settings.lockout_s)
+    if settings.mode == "dev":
+        path = os.environ.get("ARGUS_DEV_IDENTITIES_FILE")
+        if not path:
+            raise ConfigError("ARGUS_DEV_AUTH=1 requires ARGUS_DEV_IDENTITIES_FILE")
+        auth = DevIdentityAuthenticator.from_file(path, env)  # raises ConfigError in production
+        print("WARNING: development identity mode: identities are asserted, NOT authenticated", file=sys.stderr)
+        return lambda repo: auth
+    return lambda repo: UnconfiguredAuthenticator()
+
+
+def _private_file(path: str, what: str) -> str:
+    """Reads a small secret file; refuses symlinks, non-regular files, foreign owners and group/other access."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise ConfigError(f"cannot open {what}: {e.strerror}") from e
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077 or st.st_size > 4096:
+            raise ConfigError(f"{what} must be a regular file (<= 4 KiB) owned by you with no group/other access (chmod 600)")
+        return os.read(fd, 4096).decode("utf-8")
+    finally:
+        os.close(fd)
+
+
+def _secret(kind: str) -> str:
+    """kind: password | old-password | new-password. Never taken from argv."""
+    var = "ARGUS_" + kind.upper().replace("-", "_") + "_FILE"
+    if os.environ.get(var):
+        return _private_file(os.environ[var], var).rstrip("\r\n")
+    if not sys.stdin.isatty():
+        line = sys.stdin.readline()
+        if not line:
+            raise ConfigError(f"no {kind} supplied on stdin")
+        return line.rstrip("\r\n")
+    return getpass.getpass(f"{kind}: ")
+
+
+def _session_file() -> str:
+    return os.environ.get("ARGUS_SESSION_FILE") or os.path.join(os.path.expanduser("~"), ".config", "argus", "session")
+
+
+def _read_token() -> str:
+    tok = os.environ.get("ARGUS_SESSION_TOKEN")
+    if tok:
+        return tok.strip()
+    path = _session_file()
+    if not os.path.lexists(path):
+        raise AuthenticationError("not logged in (no ARGUS_SESSION_TOKEN and no session file)")
+    try:
+        return _private_file(path, "session file").strip()
+    except ConfigError as e:
+        raise AuthenticationError(str(e)) from e
+
+
+def _write_token(token: str) -> str:
+    path = _session_file()
+    d = os.path.dirname(path)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(token + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+ACCOUNT_CMDS = {"bootstrap-admin", "login", "logout", "whoami", "passwd", "users", "user-create", "user-role",
+                "user-disable", "user-enable", "user-revoke-sessions", "user-reset-password"}
 
 
 def main(argv=None) -> int:
@@ -64,6 +154,16 @@ def main(argv=None) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--as", dest="as_user", help="username in the development identities file")
     sub = p.add_subparsers(dest="cmd", required=True)
+    ba = sub.add_parser("bootstrap-admin"); ba.add_argument("--username", required=True)
+    lg = sub.add_parser("login"); lg.add_argument("--username", required=True)
+    sub.add_parser("logout", parents=[common]); sub.add_parser("whoami", parents=[common])
+    sub.add_parser("passwd", parents=[common]); sub.add_parser("users", parents=[common])
+    uc = sub.add_parser("user-create", parents=[common]); uc.add_argument("--username", required=True)
+    uc.add_argument("--role", required=True, choices=["examiner", "admin"])
+    ur = sub.add_parser("user-role", parents=[common]); ur.add_argument("--subject", required=True)
+    ur.add_argument("--role", required=True, choices=["examiner", "admin"])
+    for name in ("user-disable", "user-enable", "user-revoke-sessions", "user-reset-password"):
+        x = sub.add_parser(name, parents=[common]); x.add_argument("--subject", required=True)
     c = sub.add_parser("case-create", parents=[common]); c.add_argument("--name", required=True)
     c.add_argument("--description", default="")
     i = sub.add_parser("ingest", parents=[common]); i.add_argument("--case", required=True); i.add_argument("--file", required=True)
@@ -97,10 +197,66 @@ def main(argv=None) -> int:
 
     try:
         cfg = None if a.data_dir else Config.from_env()  # configuration errors first, before any storage is touched
-        auth = _authenticator()
-        principal = auth.authenticate({"username": a.as_user or ""})
-        svc = EvidenceService.open(a.data_dir, auth) if cfg is None else EvidenceService.from_config(cfg, auth)
-        if a.cmd == "case-create":
+        env = os.environ.get("ARGUS_ENV", "development")
+        settings = cfg.auth if cfg is not None else AuthSettings.from_env(os.environ, env)
+        factory = _auth_factory(settings, env)
+        if settings.mode == "session" and getattr(a, "as_user", None):
+            raise ConfigError("--as is only valid in development identity mode; session mode never trusts a "
+                              "caller-supplied identity")
+        principal = None
+        if settings.mode in ("none", "dev"):
+            # Needs no repository: authenticate (or fail closed) BEFORE any storage or driver is touched.
+            auth0 = factory(None)
+            if a.cmd in ACCOUNT_CMDS and a.cmd != "whoami":
+                raise ConfigError("account commands need ARGUS_AUTH=session")
+            principal = auth0.authenticate({"username": getattr(a, "as_user", None) or ""})
+            factory = lambda repo: auth0  # noqa: E731
+        svc = EvidenceService.open(a.data_dir, factory) if cfg is None else EvidenceService.from_config(cfg, factory)
+        auth = svc.authenticator
+        if a.cmd in ACCOUNT_CMDS and not isinstance(auth, PasswordSessionAuthenticator) \
+                and a.cmd not in ("whoami",):
+            raise ConfigError("account commands need ARGUS_AUTH=session")
+        if a.cmd == "bootstrap-admin":
+            u = auth.bootstrap_admin(a.username, _secret("password"))
+            _out({"subject_id": u.subject_id, "username": u.username, "roles": list(u.roles)})
+            return 0
+        if a.cmd == "login":
+            r = auth.login(a.username, _secret("password"))
+            _out({"session_file": _write_token(r.token), "expires_at": r.expires_at,
+                  "username": r.principal.username, "roles": sorted(x.value for x in r.principal.roles)})
+            return 0
+        if principal is None:
+            principal = auth.authenticate({"token": _read_token()})
+        if a.cmd == "whoami":
+            _out(svc.whoami(principal))
+        elif a.cmd == "logout":
+            svc.logout(principal)
+            if not os.environ.get("ARGUS_SESSION_TOKEN") and os.path.lexists(_session_file()):
+                os.unlink(_session_file())
+            _out({"logged_out": True})
+        elif a.cmd == "passwd":
+            old = _secret("old-password")
+            svc.change_password(principal, old, _secret("new-password"))
+            if not os.environ.get("ARGUS_SESSION_TOKEN") and os.path.lexists(_session_file()):
+                os.unlink(_session_file())
+            _out({"password_changed": True, "note": "all sessions were revoked; log in again"})
+        elif a.cmd == "users":
+            _out(svc.list_users(principal))
+        elif a.cmd == "user-create":
+            _out(svc.create_user(principal, a.username, _secret("password"), a.role))
+        elif a.cmd == "user-role":
+            svc.set_user_role(principal, a.subject, a.role)
+            _out({"subject_id": a.subject, "role": a.role})
+        elif a.cmd in ("user-disable", "user-enable"):
+            svc.set_user_disabled(principal, a.subject, a.cmd == "user-disable")
+            _out({"subject_id": a.subject, "disabled": a.cmd == "user-disable"})
+        elif a.cmd == "user-revoke-sessions":
+            svc.revoke_user_sessions(principal, a.subject)
+            _out({"subject_id": a.subject, "sessions": "revoked"})
+        elif a.cmd == "user-reset-password":
+            svc.reset_user_password(principal, a.subject, _secret("new-password"))
+            _out({"subject_id": a.subject, "password": "reset", "sessions": "revoked"})
+        elif a.cmd == "case-create":
             _out(svc.create_case(principal, a.name, a.description))
         elif a.cmd == "ingest":
             _out(svc.ingest(principal, a.case, a.file, source_description=a.source_description,

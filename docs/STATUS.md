@@ -1,6 +1,6 @@
 # Project Status (honest ledger)
 
-Updated: 2026-10-11
+Updated: 2026-10-12
 
 ## Implemented and tested
 Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/spec/EVIDENCE_INGEST.md, docs/spec/POSTGRES.md.
@@ -23,11 +23,16 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
   `run_analysis` with pre/post hash verification; observations; findings with independent review; JSON + PDF reports; CLI for the whole flow.
   Only ExifTool is integrated. Volatility 3, YARA, TShark, Sleuth Kit, Autopsy, Plaso, KAPE, FTK Imager are PLANNED, not integrated.
   Isolation is rlimits + timeout + process-group kill + no-network namespace: NOT a full sandbox (see ANALYSIS.md).
+- Phase 4 (branch `feature/phase4-authentication`, based on Phase 3 head `2edffd8`; not merged; spec: docs/spec/AUTHENTICATION.md):
+  Argon2id password verification (`cryptography`), opaque server-side sessions (hash stored, expiry, logout/revocation, lockout),
+  admin-managed accounts with one role each, migration `0003` (append-only; verified on real PostgreSQL 16), CLI login/logout/whoami/passwd/user admin,
+  secret handling via owner-only files/stdin/prompt, dev identity mode isolated and refused in production. **No network API exists; not production-ready**
+  (no MFA/SSO/idle timeout/rate limiting at network level; PostgresRepository unexercised with a driver). See "Remaining limitations" there.
 - Phase 1 is NOT marked production-ready: see "Manual steps" in docs/spec/POSTGRES.md.
 - Tests: run `scripts/run_tests.sh`; results are recorded in the latest commit/report, skipped tests are listed by the runner.
 
 ## Not implemented yet (do not assume)
-Real authentication, user/role management, a user directory, independent anchors (anchor log is a local file,
+MFA, SSO/OIDC, a user directory beyond local accounts, independent anchors (anchor log is a local file,
 not an independent boundary), a full sandbox for analyzers (container/seccomp/user separation), more tool adapters, resumable upload sessions, derived-evidence creation,
 web API/UI, job queue, plugin SDK/test kit, Capability Registry generator.
 All 21 forensic modules: NOT STARTED.

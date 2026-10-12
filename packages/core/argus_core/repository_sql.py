@@ -362,6 +362,8 @@ class SqlRepositoryBase:
     def create_user(self, *, subject_id: str, username: str, username_norm: str, roles: tuple, password_hash: str,
                     at: str, by_actor: str, bootstrap: bool = False) -> Appended:
         with self._tx() as tx:
+            if bootstrap:
+                self._lock_audit(tx.conn)  # PostgreSQL: serialises concurrent bootstraps (SQLite: BEGIN IMMEDIATE already does)
             if bootstrap and tx.execute("SELECT 1 FROM auth_users LIMIT 1").fetchone() is not None:
                 raise ValidationError("bootstrap refused: users already exist")
             if tx.execute("SELECT 1 FROM auth_users WHERE username_norm=?", (username_norm,)).fetchone() is not None:

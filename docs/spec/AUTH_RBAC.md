@@ -1,5 +1,8 @@
 # Authentication seam and RBAC (Phase 2)
 
+> **Update (Phase 4): password + server-side session authentication now exists; see docs/spec/AUTHENTICATION.md. The
+> "Authentication is NOT implemented" statements below describe the Phase 2 state and are kept as history.**
+
 ## Status in one paragraph
 **Authorization is implemented and tested. Authentication is NOT implemented.** There is no login, no password
 verification, no session or token handling. The service now refuses to act without an authenticated `Principal`,

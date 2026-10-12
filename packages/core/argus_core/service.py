@@ -81,8 +81,8 @@ class EvidenceService:
     def open(cls, data_dir: str | os.PathLike, authenticator: Authenticator, **kw) -> "EvidenceService":
         d = Path(data_dir)
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
-        return cls(SqliteRepository(d / "argus-dev.sqlite3"), EvidenceStore(d / "store"),
-                   AnchorLog(d / "anchors"), authenticator, **kw)
+        repo = SqliteRepository(d / "argus-dev.sqlite3")
+        return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
 
     @classmethod
     def from_config(cls, cfg: Config, authenticator: Authenticator, **kw) -> "EvidenceService":
@@ -94,7 +94,7 @@ class EvidenceService:
             from .repository_pg import PostgresRepository  # lazy: needs psycopg
             repo = PostgresRepository(cfg.database_url)
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
-        return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), authenticator, **kw)
+        return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
 
     _SCOPED = ("case", "evidence", "run", "finding", "report")
 
@@ -542,6 +542,14 @@ class EvidenceService:
     def whoami(self, principal: Principal) -> dict:
         return {"subject_id": principal.subject_id, "username": principal.username,
                 "roles": sorted(r.value for r in principal.roles)}
+
+
+def _resolve(authenticator, repo):
+    """`authenticator` may be an Authenticator or a factory(repo) -> Authenticator (the session authenticator needs the
+    repository the service uses)."""
+    if callable(authenticator) and not isinstance(authenticator, Authenticator):
+        return authenticator(repo)
+    return authenticator
 
 
 def _ident_subject(value) -> str:
