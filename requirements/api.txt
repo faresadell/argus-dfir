@@ -1,0 +1,8 @@
+# HTTP API (services/api/argus_api). Runtime: starlette (ASGI), uvicorn (server), pydantic (validation).
+# Tested here ONLY with starlette 1.6.0, uvicorn 0.53.0, pydantic 2.13.5, all system packages (PyPI is blocked in the
+# build environment, so this file was NOT used to install them). FastAPI is not installed and not used.
+# The bounds below are a guess to avoid silent major upgrades; re-run the full suite on any change.
+# Licences: BSD-3 (starlette, uvicorn) / MIT (pydantic) as far as known; NOT legally verified (LICENSE_MATRIX: OPEN).
+starlette>=1.6,<2
+uvicorn>=0.53,<1
+pydantic>=2.13,<3

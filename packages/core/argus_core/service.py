@@ -295,6 +295,16 @@ class EvidenceService:
     def get_case(self, principal: Principal, case_id: str) -> Case:
         return self.repo.get_case(case_id)
 
+    @requires(Permission.CASE_READ, "evidence", "evidence_id")
+    def get_evidence(self, principal: Principal, evidence_id: str) -> EvidenceRecord:
+        return self.repo.get_evidence(evidence_id)
+
+    def check_access(self, principal, permission: Permission, target_kind: Optional[str] = None,
+                     target: Optional[str] = None) -> None:
+        """Runs exactly the checks a service call would (authentication, role, case membership; denials are audited)
+        without doing the work. Lets a transport layer refuse BEFORE it queues or streams anything."""
+        self._authorize(principal, permission, target_kind, target)
+
     @requires(Permission.CASE_READ, "case", "case_id")
     def list_evidence(self, principal: Principal, case_id: str) -> list[EvidenceRecord]:
         return self.repo.list_evidence(case_id)
