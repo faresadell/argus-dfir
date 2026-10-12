@@ -26,6 +26,7 @@ OPS = {
     "list_cases": (Permission.CASE_READ, lambda t, p: t.svc.list_cases(p)),
     "get_case": (Permission.CASE_READ, lambda t, p: t.svc.get_case(p, t.case.id)),
     "list_evidence": (Permission.CASE_READ, lambda t, p: t.svc.list_evidence(p, t.case.id)),
+    "get_evidence": (Permission.CASE_READ, lambda t, p: t.svc.get_evidence(p, t.rec.id)),
     "grant_case_access": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.grant_case_access(p, t.case.id, "u-new")),
     "revoke_case_access": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.revoke_case_access(p, t.case.id, "u-new")),
     "case_members": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.case_members(p, t.case.id)),
@@ -59,7 +60,7 @@ SOFT_ALLOWED = {"run_analysis", "create_user", "list_users", "set_user_role", "s
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
-                 "list_cases", "get_case", "list_evidence", "grant_case_access", "revoke_case_access", "case_members",
+                 "list_cases", "get_case", "list_evidence", "get_evidence", "grant_case_access", "revoke_case_access", "case_members",
                  "run_analysis", "list_runs", "get_observations", "create_finding", "review_finding", "list_findings",
                  "generate_report", "get_report", "list_reports", "render_report_pdf", "change_password", "logout",
                  "whoami"},

@@ -1,6 +1,6 @@
 # Project Status (honest ledger)
 
-Updated: 2026-10-12
+Updated: 2026-10-12 (Phase 5)
 
 ## Implemented and tested
 Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/spec/EVIDENCE_INGEST.md, docs/spec/POSTGRES.md.
@@ -28,13 +28,18 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
   admin-managed accounts with one role each, migration `0003` (append-only; verified on real PostgreSQL 16), CLI login/logout/whoami/passwd/user admin,
   secret handling via owner-only files/stdin/prompt, dev identity mode isolated and refused in production. **No network API exists; not production-ready**
   (no MFA/SSO/idle timeout/rate limiting at network level; PostgresRepository unexercised with a driver). See "Remaining limitations" there.
+- Phase 5 (branch `feature/phase5-secure-api`, based on Phase 4 head `8e41e81`; not merged; spec: docs/spec/API.md):
+  versioned HTTP API `/v1` (Starlette/uvicorn/pydantic) over the existing service: auth, accounts, cases/membership, evidence upload/verify/custody,
+  analysis jobs, observations, findings/review, reports + download, tool catalog, health/readiness, OpenAPI. Bearer sessions only (no cookies, no CSRF surface),
+  rate limits, trusted-proxy address handling, TLS/proxy configuration that fails closed, strict validation, uniform errors. **Not production-ready**:
+  per-process rate limits/jobs, TLS only verified with a throw-away certificate, analysis not in a separate sandbox, no frontend.
 - Phase 1 is NOT marked production-ready: see "Manual steps" in docs/spec/POSTGRES.md.
 - Tests: run `scripts/run_tests.sh`; results are recorded in the latest commit/report, skipped tests are listed by the runner.
 
 ## Not implemented yet (do not assume)
 MFA, SSO/OIDC, a user directory beyond local accounts, independent anchors (anchor log is a local file,
 not an independent boundary), a full sandbox for analyzers (container/seccomp/user separation), more tool adapters, resumable upload sessions, derived-evidence creation,
-web API/UI, job queue, plugin SDK/test kit, Capability Registry generator.
+web UI (the API exists; no frontend), a durable job queue/worker, plugin SDK/test kit, Capability Registry generator.
 All 21 forensic modules: NOT STARTED.
 
 ## Written, not yet executed

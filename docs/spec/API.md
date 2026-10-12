@@ -1,0 +1,109 @@
+# HTTP API (Phase 5)
+
+## Status
+A versioned HTTP API (`/v1`) over the existing `EvidenceService`: **no business logic is duplicated** and **no authorization
+decision is made in the transport layer**. Every handler maps one request onto one service call, and the service decides
+(session validity, role, case membership, integrity gates, audit). Implemented with Starlette (ASGI) + uvicorn + pydantic
+(`services/api/argus_api`). It is **not declared production-ready** (see "Remaining limitations").
+
+Run (loopback, development): `ARGUS_DATA_DIR=./data ARGUS_AUTH=session PYTHONPATH=packages/core:services/api python -m argus_api`.
+There is no frontend in this repository and no sample data: every response comes from the repository.
+The machine-readable contract is served at `GET /v1/openapi.json` (disable with `ARGUS_API_OPENAPI=0`).
+
+## Authentication on the wire
+`POST /v1/auth/login` {"username","password"} returns `{"token","expires_at","user"}` once. Send it as
+`Authorization: Bearer <token>`. The token is an opaque server-side session (docs/spec/AUTHENTICATION.md): identity and
+roles are always loaded from the server's records; any user/role header or body field is ignored or rejected
+(`422` for unknown body fields). `POST /v1/auth/logout` revokes it. **No cookies are ever set**, so CSRF does not apply; a
+cookie-only request is simply unauthenticated. A future browser frontend must keep the token in memory (not in a cookie)
+and send the header itself.
+
+## Endpoints (generated from the endpoint table; a test fails if this table drifts)
+| Method | Path | Auth | Summary | Notes |
+|---|---|---|---|---|
+| GET | `/healthz` | none | Liveness (no data, no auth) | - |
+| GET | `/readyz` | none | Readiness: database reachable and schema present | - |
+| GET | `/v1/openapi.json` | none | This OpenAPI document | - |
+| GET | `/v1/tools` | Bearer | Tool catalog and REAL integration status | - |
+| POST | `/v1/auth/login` | none | Log in; returns a bearer token (shown once) | rate:login |
+| POST | `/v1/auth/logout` | Bearer | Revoke the current session | - |
+| GET | `/v1/auth/session` | Bearer | Who am I (resolved server-side from the token) | - |
+| POST | `/v1/auth/password` | Bearer | Change own password; revokes all own sessions | rate:sensitive |
+| GET | `/v1/users` | Bearer | List accounts (admin) | - |
+| POST | `/v1/users` | Bearer | Create an account (admin) | rate:sensitive |
+| POST | `/v1/users/{subject_id}/role` | Bearer | Set the single role of an account (admin) | rate:sensitive |
+| POST | `/v1/users/{subject_id}/disable` | Bearer | Disable an account and revoke its sessions (admin) | rate:sensitive |
+| POST | `/v1/users/{subject_id}/enable` | Bearer | Re-enable an account (admin) | rate:sensitive |
+| POST | `/v1/users/{subject_id}/revoke-sessions` | Bearer | Revoke every session of an account (admin) | rate:sensitive |
+| POST | `/v1/users/{subject_id}/reset-password` | Bearer | Set a new password for an account (admin) | rate:sensitive |
+| GET | `/v1/cases` | Bearer | Cases the caller is a member of | - |
+| POST | `/v1/cases` | Bearer | Create a case (the creator becomes its first member) | - |
+| GET | `/v1/cases/{case_id}` | Bearer | Get a case | - |
+| GET | `/v1/cases/{case_id}/members` | Bearer | List case members | - |
+| POST | `/v1/cases/{case_id}/members` | Bearer | Grant case access (creator or admin) | rate:sensitive |
+| DELETE | `/v1/cases/{case_id}/members/{subject_id}` | Bearer | Revoke case access (creator or admin) | rate:sensitive |
+| POST | `/v1/cases/{case_id}/evidence` | Bearer | Ingest evidence: raw bytes as application/octet-stream (streamed, size-capped, hashed) | rate:sensitive, pre-check before body, octet-stream upload |
+| GET | `/v1/cases/{case_id}/evidence` | Bearer | List evidence of a case | - |
+| GET | `/v1/evidence/{evidence_id}` | Bearer | Evidence metadata and hashes | - |
+| POST | `/v1/evidence/{evidence_id}/verify` | Bearer | Re-hash the stored evidence and record the result (quarantines on mismatch) | rate:sensitive |
+| GET | `/v1/evidence/{evidence_id}/custody` | Bearer | Chain-of-custody history | - |
+| GET | `/v1/evidence/{evidence_id}/custody/verification` | Bearer | Verify the custody hash chain against the external anchors | - |
+| GET | `/v1/audit/verification` | Bearer | Verify the global audit chain (admin) | - |
+| POST | `/v1/evidence/{evidence_id}/analyses` | Bearer | Start an analysis job (verify, isolated tool run on a copy, verify again, record) | rate:sensitive, pre-check before body |
+| GET | `/v1/jobs/{job_id}` | Bearer | Job status (in-memory; lost on restart) | - |
+| GET | `/v1/evidence/{evidence_id}/analyses` | Bearer | Recorded analysis runs for an evidence item | - |
+| GET | `/v1/analyses/{run_id}/observations` | Bearer | Artifacts: what the tool reported, verbatim, paged | - |
+| POST | `/v1/cases/{case_id}/findings` | Bearer | Create a finding that cites observations (provenance) | - |
+| GET | `/v1/cases/{case_id}/findings` | Bearer | Findings with review state | - |
+| POST | `/v1/findings/{finding_id}/reviews` | Bearer | Review a finding (a different member than its author) | - |
+| POST | `/v1/cases/{case_id}/reports` | Bearer | Generate a report from recorded data | rate:sensitive |
+| GET | `/v1/cases/{case_id}/reports` | Bearer | Reports of a case | - |
+| GET | `/v1/reports/{report_id}` | Bearer | A report with its JSON content | - |
+| GET | `/v1/reports/{report_id}/download` | Bearer | Download as JSON or PDF (attachment) | rate:sensitive |
+
+Jobs: `POST /v1/evidence/{id}/analyses` returns `202` with a job id; poll `GET /v1/jobs/{job_id}`. A job is visible only to
+the principal that created it (and unknown ids look the same as foreign ones). Jobs live in the process (lost on restart,
+the analysis run itself is recorded in the database); the queue is bounded (`503` when full).
+Uploads: `POST /v1/cases/{id}/evidence?filename=..&source_description=..&declared_sha256=..` with
+`Content-Type: application/octet-stream`; the body is streamed to a private spool directory with a hard size cap and
+handed to the normal ingest path (hashing, read-only storage, custody). Membership is checked **before** any byte is read.
+
+## Error contract
+Every error is `{"error": {"code", "message", "request_id"}}`. `401 authentication_required` (with
+`WWW-Authenticate: Bearer`), `403 access_denied` (role missing, not a member **and** unknown id are indistinguishable),
+`404 not_found`, `413 payload_too_large`, `415 unsupported_media_type`, `422 validation_error`, `429 rate_limited`
+(`Retry-After`), `409 integrity_failure`, `503 tool_unavailable|busy|not_ready`, `500 internal_error` (generic; details
+only in the server log, never credentials, tokens, bodies or query strings).
+
+## Security controls (tests: tests/api/test_api_security.py, test_api_transport.py, test_api_workflow.py)
+| Control | Detail |
+|---|---|
+| Authn/authz | bearer session on every non-public endpoint; service-level RBAC + case membership; role matrix test over every service method |
+| IDOR / traversal | path ids must match `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`; ids are only ever database keys, never paths; stored evidence paths come from UUIDs; hostile filenames are sanitised by ingest |
+| Input validation | strict pydantic models (`extra=forbid`), JSON size cap, exact content types, unknown/repeated query parameters rejected, field limits |
+| Rate limits | login per IP and per username, sensitive operations per subject, global per IP; in-memory sliding window, bounded keys, `Retry-After`; login concurrency cap (Argon2 is expensive) |
+| Client address | `X-Forwarded-For` is honoured **only** from `ARGUS_TRUSTED_PROXIES`, right-most-untrusted hop; uvicorn proxy header rewriting is disabled |
+| Transport | HTTPS directly (`ARGUS_API_TLS_CERT_FILE/KEY_FILE`, key must be `0600`) or a declared TLS-terminating proxy (`ARGUS_API_TLS_TERMINATED_UPSTREAM=1` + `ARGUS_TRUSTED_PROXIES`). Plain HTTP only on loopback; production refuses anything else; HSTS when secure |
+| Hosts / CORS | `Host` allow-list (required in production, no wildcards); CORS only for listed origins (https in production), no credentials mode |
+| Headers | `no-store`, `nosniff`, restrictive CSP, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, no `Server` banner, `X-Request-ID` |
+| Logging | method, route name, status, duration, request id, actor id, client IP; never headers, bodies or query strings |
+| Information leakage | readiness/health reveal nothing; tool status hides error text (server paths) from non-admins; OpenAPI contains no secrets |
+
+## Configuration
+See `.env.example` (API section) and `services/api/argus_api/settings.py`. All limits are environment variables with bounds.
+
+## Deployment instructions
+1. Prepare the database and accounts as in docs/spec/AUTHENTICATION.md (PostgreSQL + TLS, migrations 0001-0003, grants, psycopg).
+2. Choose ONE transport: (a) direct TLS: set `ARGUS_API_TLS_CERT_FILE` and `_KEY_FILE`; or (b) a reverse proxy (nginx/Caddy/HAProxy/cloud LB) that terminates TLS 1.2+ and forwards to the API on a private interface: set `ARGUS_API_TLS_TERMINATED_UPSTREAM=1`, `ARGUS_TRUSTED_PROXIES=<proxy address/CIDR>`; the proxy must **overwrite** (not append to) `X-Forwarded-For`, enforce a body-size limit at least as large as `ARGUS_MAX_UPLOAD_BYTES`, and must not be reachable from untrusted networks bypassing it.
+3. Set `ARGUS_ENV=production`, `ARGUS_AUTH=session`, `ARGUS_ALLOWED_HOSTS=<public host names>`, and `ARGUS_CORS_ORIGINS=https://<frontend origin>` if a browser frontend is served from another origin.
+4. Run one worker process (rate limits and jobs are per process). Run as a dedicated unprivileged user with private data/spool directories.
+5. Smoke test: `GET /healthz`, `GET /readyz`, an unauthenticated `GET /v1/cases` (must be 401), then a login.
+The runtime (starlette, uvicorn, pydantic) was tested here with system packages; the dependency pins in `requirements/api.txt` are unverified guesses.
+
+## Remaining limitations (not hidden)
+- **Not production-ready.** TLS was verified here only with a throw-away self-signed certificate on loopback; no external reverse proxy, load balancer, WAF or real certificate chain was exercised.
+- Rate limiting and the job table are **per process and in memory**: use one worker, or add a shared limiter at the proxy. Jobs are lost on restart.
+- Analysis runs in a thread pool inside the API process with the existing isolation (rlimits, no network namespace), which is **not a full sandbox** (docs/spec/ANALYSIS.md). A separate worker/container is future work.
+- No MFA/SSO, no idle session timeout, no per-account lockout notification; `PostgresRepository` still has not been run with a real `psycopg` driver here.
+- No pagination beyond `limit/offset` on a few lists, no ETag/conditional requests, no WebSocket/streaming progress.
+- The API has no frontend; browser integration (token storage, CSP for the UI origin) must be designed with it.

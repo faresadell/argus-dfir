@@ -32,3 +32,6 @@ Verdict values: ALLOWED, ALLOWED-WITH-CONDITIONS, OPEN, REJECTED.
 | reportlab | PDF reports | BSD as far as known | OPEN | Used by `argus_core.reporting` (optional dependency, requirements/reporting.txt) |
 | Pillow | Test-file generation only | HPND as far as known | OPEN | Test-only (requirements/test-files.txt) |
 | cryptography | Argon2id password hashing | Apache-2.0 OR BSD-3-Clause as far as known | OPEN | Used by `argus_core.passwords` (requirements/auth.txt); tested only with 50.0.1 |
+| starlette, uvicorn | HTTP API runtime | BSD-3-Clause as far as known | OPEN | `services/api` (requirements/api.txt); tested only with the system versions |
+| pydantic | API request/response validation | MIT as far as known | OPEN | `services/api`; already present in the build environment |
+| requests | API tests only | Apache-2.0 as far as known | OPEN | Test-only (requirements/api-test.txt) |

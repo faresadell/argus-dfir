@@ -52,7 +52,8 @@ class Server:
         self.port = sock.getsockname()[1]
         sock.close()
         cfg = uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_config=None, access_log=False,
-                             server_header=False, lifespan="off", ssl_certfile=certfile, ssl_keyfile=keyfile)
+                             server_header=False, lifespan="off", ssl_certfile=certfile, ssl_keyfile=keyfile,
+                             proxy_headers=False)  # exactly like argus_api.server: the app resolves client addresses itself
         self.server = uvicorn.Server(cfg)
         self.thread = threading.Thread(target=self.server.run, daemon=True)
         self.thread.start()
@@ -84,11 +85,15 @@ class ApiTestCase(unittest.TestCase):
         cls.svc = make_service(cls.tmp)
         auth = cls.svc.authenticator
         auth.bootstrap_admin("root.admin", PW)
-        cls.settings = ApiSettings(rate_login_ip_per_min=1000, rate_login_user_per_min=1000,
-                                   rate_sensitive_per_min=1000, rate_global_ip_per_min=100000,
-                                   allowed_hosts=("127.0.0.1", "localhost"), **cls.settings_kw)
-        cls.srv = Server(cls.svc, cls.settings)
+        kw = dict(rate_login_ip_per_min=1000, rate_login_user_per_min=1000, rate_sensitive_per_min=1000,
+                  rate_global_ip_per_min=100000, allowed_hosts=("127.0.0.1", "localhost"))
+        kw.update(cls.settings_kw)  # subclasses override defaults (e.g. tiny rate limits)
+        cls.settings = ApiSettings(**kw)
+        cls.srv = Server(cls.svc, cls.settings, getattr(cls, "certfile", None), getattr(cls, "keyfile", None))
         cls.http = requests.Session()
+        if getattr(cls, "certfile", None):
+            cls.http.verify = cls.certfile
+            cls.http.trust_env = False  # REQUESTS_CA_BUNDLE / proxy variables would override the pinned test certificate
         cls.base = cls.srv.base
         cls.tokens = {}
         cls.tokens["root.admin"] = cls.login_token("root.admin", PW)

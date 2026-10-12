@@ -29,7 +29,7 @@ from .ratelimit import RateLimiter, client_ip
 from .settings import ApiSettings
 
 log = logging.getLogger("argus.api")
-_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")  # never "." or ".." or a leading dot
 _SHA256 = re.compile(r"^[0-9A-Fa-f]{64}$")
 SECURITY_HEADERS = {
     "Cache-Control": "no-store", "Pragma": "no-cache", "X-Content-Type-Options": "nosniff",
