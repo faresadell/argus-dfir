@@ -36,10 +36,12 @@ class Limits:
     cpu_s: int = 60
     memory_bytes: int = 2 * GiB
     max_output_bytes: int = 16 * MiB   # also RLIMIT_FSIZE
+    pids: int = 64                     # container backend only (cgroup pids + RLIMIT_NPROC)
+    work_bytes: int = 256 * MiB        # container backend only: size cap of the writable /work and /tmp tmpfs mounts
 
     def as_dict(self) -> dict:
         return {"timeout_s": self.timeout_s, "cpu_s": self.cpu_s, "memory_bytes": self.memory_bytes,
-                "max_output_bytes": self.max_output_bytes}
+                "max_output_bytes": self.max_output_bytes, "pids": self.pids, "work_bytes": self.work_bytes}
 
 
 @dataclass(frozen=True)
