@@ -229,13 +229,72 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
                 call()
             except Exception:  # noqa: BLE001 - NotFound on empty fake rows is expected; SQL was already captured
                 pass
+        sql.extend(StatementsPrepareOnRealServer.capture_queue())
+        return sql
+
+    @staticmethod
+    def capture_queue():
+        """Queue methods branch on stored state, so a tiny stateful fake feeds each branch the rows it needs."""
+        from argus_core.models import AnalysisJob, AnalysisRun, Observation, RawOutput, RunProvenance
+        sql = []
+        state = {"state": "queued", "active": False, "expired": False}
+
+        def responder(statement, params):
+            sql.append(statement)
+            st = statement
+            if "SELECT case_id FROM evidence_items" in st:
+                return FakeCursor(rows=[("c1",)])
+            if "SELECT id FROM analysis_jobs WHERE evidence_id" in st:
+                return FakeCursor(rows=[("j1",)] if state["active"] else [])
+            if "SELECT COUNT(*)" in st:
+                return FakeCursor(rows=[(0,)])
+            if "FROM analysis_jobs WHERE id" in st:
+                return FakeCursor(rows=[("j1", "c1", "e1", "exiftool", "p", "u", "t", 3)])
+            if "FROM analysis_job_events WHERE job_id=? ORDER BY id DESC".replace("?", "%s") in st:
+                return FakeCursor(rows=[(state["state"], "t", "w1", 1, "9999", "t", None, "{}")])
+            if "e.lease_expires_at <=" in st:
+                return FakeCursor(rows=[("j1",)] if state["expired"] else [])
+            if "e.state='queued'" in st:
+                return FakeCursor(rows=[("j1",)])
+            return FakeCursor(rows=[], rowcount=1)
+
+        r = PostgresRepository(connect=lambda: FakeConn([], responder=responder), verify_schema=False)
+        job = AnalysisJob("j1", "c1", "e1", "exiftool", "p", "u", "2026-01-01T00:00:00.000000+00:00", 3)
+        run = AnalysisRun("r1", "c1", "e1", "exiftool", "13", "/x", "1", "completed", "u", "t", "t", "a" * 64, "a" * 64,
+                          [], 0, {}, {}, "", "", None, 1, False)
+        obs = Observation("o1", "r1", "c1", "e1", "metadata", "k", "1", "t")
+        prov = RunProvenance("r1", "j1", "w1", 1, "runc", "a" * 64, "p", {})
+        raw = [RawOutput("r1", "stdout", "j1/stdout.bin", 1, "b" * 64, False)]
+        N = "2026-01-01T00:00:00.000000+00:00"
+        steps = [("queued", False, False, lambda: r.submit_job(job, max_queued=5)),
+                 ("queued", True, False, lambda: r.submit_job(job, max_queued=5)),
+                 ("queued", False, True, lambda: r.claim_job("w1", N, 30)),
+                 ("running", False, False, lambda: r.heartbeat_job("j1", "w1", N, 30)),
+                 ("queued", False, False, lambda: r.request_cancel("j1", "u", N)),
+                 ("running", False, False, lambda: r.request_cancel("j1", "u", N)),
+                 ("cancel_requested", False, False, lambda: r.finish_cancelled("j1", "w1", N, {})),
+                 ("running", False, False, lambda: r.release_job("j1", "w1", N, retryable=True, reason="x", detail={})),
+                 ("running", False, False, lambda: r.fail_job("j1", "w1", N, "x", {})),
+                 ("running", False, False, lambda: r.record_job_result("j1", "w1", N, run, [obs], prov, raw)),
+                 ("running", False, False, lambda: r.get_job("j1")), ("running", False, False, lambda: r.jobs_for_evidence("e1")),
+                 ("running", False, False, lambda: r.job_events("j1")), ("running", False, False, lambda: r.get_provenance("r1")),
+                 ("running", False, False, lambda: r.raw_outputs_for_run("r1")),
+                 ("running", False, False, lambda: r.record_worker_status("w1", N, {})),
+                 ("running", False, False, lambda: r.latest_worker_statuses())]
+        for st, active, expired, call in steps:
+            state.update(state=st, active=active, expired=expired)
+            try:
+                call()
+            except Exception:  # noqa: BLE001 - statements are what matters here
+                pass
         return sql
 
     def test_every_emitted_statement_prepares_against_the_real_schema(self):
         statements = self.capture()
         skip = ("BEGIN", "COMMIT", "ROLLBACK")
         unique = sorted({s for s in statements if s not in skip})
-        self.assertGreater(len(unique), 45, "capture looks incomplete")
+        self.assertGreater(len(unique), 60, "capture looks incomplete")
+        self.assertTrue(any("analysis_job_events" in u for u in unique) and any("run_raw_outputs" in u for u in unique))
         script = []
         for i, st in enumerate(unique):
             n = 0

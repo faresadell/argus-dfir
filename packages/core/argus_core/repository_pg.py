@@ -75,6 +75,9 @@ class PostgresRepository(SqlRepositoryBase):
     def _lock_audit(self, conn: Any) -> None:
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("argus:audit",))
 
+    def _lock_jobs(self, conn: Any) -> None:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("argus:jobs",))
+
     # ---- fail-closed schema check -------------------------------------------------------
     def _verify_schema(self) -> None:
         expected = shipped_migrations(self._migrations_dir)

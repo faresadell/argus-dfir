@@ -11,10 +11,13 @@ import json
 from contextlib import contextmanager
 from typing import Any, Iterator, Optional
 
-from .errors import AuthorizationError, NotFoundError, ValidationError
+from .errors import AuthorizationError, LeaseLostError, NotFoundError, QueueFullError, ValidationError
 from .hashchain import GENESIS, ChainEntry, compute_entry_hash
-from .models import (AnalysisRun, Case, CustodyEvent, EvidenceRecord, Finding, FindingReview, Observation,
-                     ReportRecord, SessionRecord, UserRecord)
+from datetime import datetime, timedelta
+
+from .models import (JOB_ACTIVE, JOB_TERMINAL, JOB_TRANSITIONS, AnalysisJob, AnalysisRun, Case, CustodyEvent,
+                     EvidenceRecord, Finding, FindingReview, JobView, Observation, RawOutput, ReportRecord,
+                     RunProvenance, SessionRecord, UserRecord, retry_delay)
 from .repository_api import Appended
 
 
@@ -78,6 +81,9 @@ class SqlRepositoryBase:
 
     def _lock_audit(self, conn: Any) -> None:
         """Serialize appends to the global audit chain."""
+
+    def _lock_jobs(self, conn: Any) -> None:
+        """Serialize queue state changes (claim, recovery, cancel, completion)."""
 
     # ---- transaction ----------------------------------------------------------
     @contextmanager
@@ -236,27 +242,30 @@ class SqlRepositoryBase:
                  "finished_at,evidence_sha256_before,evidence_sha256_after,command_json,exit_code,detected_type_json,"
                  "limits_json,stderr_excerpt,error,raw_output_sha256,observation_count,truncated")
 
-    def record_analysis(self, run: AnalysisRun, observations: list[Observation]) -> Appended:
+    def _insert_run(self, tx, run: AnalysisRun, observations: list[Observation]) -> None:
         if run.observation_count != len(observations):
             raise ValidationError("run.observation_count does not match the observations supplied")
+        tx.execute(f"INSERT INTO analysis_runs({self._RUN_COLS}) VALUES ({','.join('?' * 22)})",
+                   (run.id, run.case_id, run.evidence_id, run.tool, run.tool_version, run.tool_path,
+                    run.adapter_version, run.status, run.requested_by, run.started_at, run.finished_at,
+                    run.evidence_sha256_before, run.evidence_sha256_after, _dumps(run.command), run.exit_code,
+                    _dumps(run.detected_type), _dumps(run.limits), run.stderr_excerpt, run.error,
+                    run.raw_output_sha256, run.observation_count, int(run.truncated)))
+        for o in observations:
+            if (o.run_id, o.case_id, o.evidence_id) != (run.id, run.case_id, run.evidence_id):
+                raise ValidationError("observation does not belong to this run")
+            tx.execute("INSERT INTO observations(id,run_id,case_id,evidence_id,kind,key,value,created_at)"
+                       " VALUES (?,?,?,?,?,?,?,?)",
+                       (o.id, o.run_id, o.case_id, o.evidence_id, o.kind, o.key, o.value, o.created_at))
+        d = {"run_id": run.id, "tool": run.tool, "tool_version": run.tool_version, "status": run.status,
+             "observation_count": run.observation_count, "sha256_before": run.evidence_sha256_before,
+             "sha256_after": run.evidence_sha256_after}
+        tx.custody(run.evidence_id, "analyzed", run.requested_by, run.finished_at, d)
+        tx.audit(run.finished_at, run.requested_by, "analysis_recorded", "evidence", run.evidence_id, d)
+
+    def record_analysis(self, run: AnalysisRun, observations: list[Observation]) -> Appended:
         with self._tx() as tx:
-            tx.execute(f"INSERT INTO analysis_runs({self._RUN_COLS}) VALUES ({','.join('?' * 22)})",
-                       (run.id, run.case_id, run.evidence_id, run.tool, run.tool_version, run.tool_path,
-                        run.adapter_version, run.status, run.requested_by, run.started_at, run.finished_at,
-                        run.evidence_sha256_before, run.evidence_sha256_after, _dumps(run.command), run.exit_code,
-                        _dumps(run.detected_type), _dumps(run.limits), run.stderr_excerpt, run.error,
-                        run.raw_output_sha256, run.observation_count, int(run.truncated)))
-            for o in observations:
-                if (o.run_id, o.case_id, o.evidence_id) != (run.id, run.case_id, run.evidence_id):
-                    raise ValidationError("observation does not belong to this run")
-                tx.execute("INSERT INTO observations(id,run_id,case_id,evidence_id,kind,key,value,created_at)"
-                           " VALUES (?,?,?,?,?,?,?,?)",
-                           (o.id, o.run_id, o.case_id, o.evidence_id, o.kind, o.key, o.value, o.created_at))
-            d = {"run_id": run.id, "tool": run.tool, "tool_version": run.tool_version, "status": run.status,
-                 "observation_count": run.observation_count, "sha256_before": run.evidence_sha256_before,
-                 "sha256_after": run.evidence_sha256_after}
-            tx.custody(run.evidence_id, "analyzed", run.requested_by, run.finished_at, d)
-            tx.audit(run.finished_at, run.requested_by, "analysis_recorded", "evidence", run.evidence_id, d)
+            self._insert_run(tx, run, observations)
         return tx.appended
 
     def _run(self, r) -> AnalysisRun:
@@ -478,3 +487,252 @@ class SqlRepositoryBase:
                        (token_hash, at, reason))
             tx.audit(at, actor, "session_revoked", "user", row[0], {"session": token_hash[:12], "reason": reason})
         return tx.appended
+
+    # ======================================================================================================================
+    # Durable analysis queue (migration 0004)
+    # State of a job = the LAST row of analysis_job_events. All queue changes run under one lock (advisory lock on
+    # PostgreSQL, BEGIN IMMEDIATE on SQLite) and validate the transition before appending. Timestamps are compared as
+    # strings: they are always UTC ISO-8601 with microseconds and +00:00 (service clock), which sorts chronologically.
+    # ======================================================================================================================
+    _JOB_COLS = "id,case_id,evidence_id,tool,profile,requested_by,created_at,max_attempts"
+    _EV_COLS = "state,at,worker,attempt,lease_expires_at,available_at,run_id,detail_json"
+    _LATEST = "(SELECT MAX(x.id) FROM analysis_job_events x WHERE x.job_id=e.job_id)"
+
+    def _view(self, tx, job_id: str) -> JobView:
+        j = tx.execute(f"SELECT {self._JOB_COLS} FROM analysis_jobs WHERE id=?", (job_id,)).fetchone()
+        if j is None:
+            raise NotFoundError(f"job not found: {job_id}")
+        e = tx.execute(f"SELECT {self._EV_COLS} FROM analysis_job_events WHERE job_id=? ORDER BY id DESC LIMIT 1",
+                       (job_id,)).fetchone()
+        return JobView(AnalysisJob(*j), e[0], e[3], e[2], e[4], e[5], e[6], e[1], json.loads(e[7]))
+
+    def _event(self, tx, prev: Optional[JobView], job_id: str, state: str, at: str, actor: str, *,
+               worker: Optional[str] = None, attempt: int = 0, lease: Optional[str] = None,
+               available: Optional[str] = None, run_id: Optional[str] = None, detail: Optional[dict] = None) -> None:
+        before = prev.state if prev else None
+        if state not in JOB_TRANSITIONS.get(before, frozenset()):
+            raise ValidationError(f"illegal job transition {before} -> {state}")
+        tx.execute("INSERT INTO analysis_job_events(job_id,state,at,actor,worker,attempt,lease_expires_at,"
+                   "available_at,run_id,detail_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   (job_id, state, at, actor, worker, attempt, lease, available, run_id, _dumps(detail or {})))
+
+    @staticmethod
+    def _plus(ts: str, seconds: int) -> str:
+        return (datetime.fromisoformat(ts) + timedelta(seconds=seconds)).isoformat(timespec="microseconds")
+
+    def _holder(self, tx, job_id: str, worker: str, now: str) -> JobView:
+        v = self._view(tx, job_id)
+        if v.state not in JOB_ACTIVE or v.worker != worker or (v.lease_expires_at and v.lease_expires_at <= now):
+            raise LeaseLostError(f"worker {worker!r} does not hold job {job_id}")
+        return v
+
+    def submit_job(self, job: AnalysisJob, *, max_queued: int) -> tuple[JobView, bool, Appended]:
+        with self._tx() as tx:
+            self._lock_jobs(tx.conn)
+            ev = tx.execute("SELECT case_id FROM evidence_items WHERE id=?", (job.evidence_id,)).fetchone()
+            if ev is None or ev[0] != job.case_id:
+                raise NotFoundError("evidence not found in this case")
+            for (jid,) in tx.execute("SELECT id FROM analysis_jobs WHERE evidence_id=? AND tool=?",
+                                     (job.evidence_id, job.tool)).fetchall():
+                v = self._view(tx, jid)
+                if v.state not in JOB_TERMINAL:  # one active job per (evidence, tool): no duplicate execution
+                    return v, False, []
+            active = tx.execute(
+                "SELECT COUNT(*) FROM analysis_jobs j WHERE (SELECT e.state FROM analysis_job_events e WHERE "
+                "e.job_id=j.id ORDER BY e.id DESC LIMIT 1) NOT IN ('cancelled','succeeded','failed')").fetchone()[0]
+            if active >= max_queued:
+                raise QueueFullError("too many analysis jobs are queued or running")
+            tx.execute(f"INSERT INTO analysis_jobs({self._JOB_COLS}) VALUES (?,?,?,?,?,?,?,?)",
+                       (job.id, job.case_id, job.evidence_id, job.tool, job.profile, job.requested_by, job.created_at,
+                        job.max_attempts))
+            self._event(tx, None, job.id, "queued", job.created_at, job.requested_by, available=job.created_at)
+            tx.audit(job.created_at, job.requested_by, "job_submitted", "evidence", job.evidence_id,
+                     {"job_id": job.id, "tool": job.tool, "profile": job.profile})
+            view = self._view(tx, job.id)
+        return view, True, tx.appended
+
+    def _expire_leases(self, tx, now: str, backoff_base_s: int) -> None:
+        rows = tx.execute(
+            "SELECT e.job_id FROM analysis_job_events e WHERE e.id=" + self._LATEST +
+            " AND e.state IN ('running','heartbeat','cancel_requested') AND e.lease_expires_at <= ?", (now,)).fetchall()
+        for (jid,) in rows:
+            v = self._view(tx, jid)
+            actor = f"system:recovery"
+            if v.state == "cancel_requested":
+                self._event(tx, v, jid, "cancelled", now, actor, worker=v.worker, attempt=v.attempt,
+                            detail={"reason": "lease_expired_while_cancelling", "previous_worker": v.worker})
+                tx.audit(now, actor, "job_cancelled", "evidence", v.job.evidence_id,
+                         {"job_id": jid, "reason": "lease_expired_while_cancelling"})
+            elif v.attempt < v.job.max_attempts:
+                self._event(tx, v, jid, "queued", now, actor, attempt=v.attempt,
+                            available=self._plus(now, retry_delay(v.attempt, backoff_base_s)),
+                            detail={"reason": "lease_expired", "previous_worker": v.worker})
+                tx.audit(now, actor, "job_requeued", "evidence", v.job.evidence_id,
+                         {"job_id": jid, "reason": "lease_expired", "attempt": v.attempt})
+            else:
+                self._event(tx, v, jid, "failed", now, actor, worker=v.worker, attempt=v.attempt,
+                            detail={"reason": "lease_expired_max_attempts", "previous_worker": v.worker})
+                tx.audit(now, actor, "job_failed", "evidence", v.job.evidence_id,
+                         {"job_id": jid, "reason": "lease_expired_max_attempts", "attempt": v.attempt})
+
+    def claim_job(self, worker: str, now: str, lease_s: int, *, backoff_base_s: int = 15) -> tuple[Optional[JobView], Appended]:
+        if not worker or lease_s < 5:
+            raise ValidationError("worker id required and lease must be >= 5 s")
+        with self._tx() as tx:
+            self._lock_jobs(tx.conn)
+            self._expire_leases(tx, now, backoff_base_s)
+            row = tx.execute(
+                "SELECT e.job_id FROM analysis_job_events e JOIN analysis_jobs j ON j.id=e.job_id WHERE e.id=" +
+                self._LATEST + " AND e.state='queued' AND e.available_at <= ? ORDER BY j.created_at, j.id LIMIT 1",
+                (now,)).fetchone()
+            if row is None:
+                return None, tx.appended
+            v = self._view(tx, row[0])
+            actor = f"worker:{worker}"
+            self._event(tx, v, v.job.id, "running", now, actor, worker=worker, attempt=v.attempt + 1,
+                        lease=self._plus(now, lease_s), detail={"claimed": True})
+            tx.audit(now, actor, "job_claimed", "evidence", v.job.evidence_id,
+                     {"job_id": v.job.id, "attempt": v.attempt + 1})
+            claimed = self._view(tx, v.job.id)
+        return claimed, tx.appended
+
+    def heartbeat_job(self, job_id: str, worker: str, now: str, lease_s: int) -> JobView:
+        with self._tx() as tx:
+            self._lock_jobs(tx.conn)
+            v = self._holder(tx, job_id, worker, now)
+            if v.state == "cancel_requested":
+                return v  # the lease is not extended: the worker must stop promptly
+            self._event(tx, v, job_id, "heartbeat", now, f"worker:{worker}", worker=worker, attempt=v.attempt,
+                        lease=self._plus(now, lease_s))
+            return self._view(tx, job_id)
+
+    def request_cancel(self, job_id: str, actor: str, now: str) -> tuple[JobView, Appended]:
+        with self._tx() as tx:
+            self._lock_jobs(tx.conn)
+            v = self._view(tx, job_id)
+            if v.state in JOB_TERMINAL:
+                raise ValidationError(f"job already finished ({v.state})")
+            if v.state == "cancel_requested":
+                return v, []
+            if v.state == "queued":
+                self._event(tx, v, job_id, "cancelled", now, actor, attempt=v.attempt, detail={"reason": "cancelled_while_queued"})
+                tx.audit(now, actor, "job_cancelled", "evidence", v.job.evidence_id, {"job_id": job_id, "while": "queued"})
+            else:
+                self._event(tx, v, job_id, "cancel_requested", now, actor, worker=v.worker, attempt=v.attempt,
+                            lease=v.lease_expires_at, detail={})
+                tx.audit(now, actor, "job_cancel_requested", "evidence", v.job.evidence_id, {"job_id": job_id})
+            out = self._view(tx, job_id)
+        return out, tx.appended
+
+    def finish_cancelled(self, job_id: str, worker: str, now: str, detail: dict) -> Appended:
+        with self._tx() as tx:
+            self._lock_jobs(tx.conn)
+            v = self._holder(tx, job_id, worker, now)
+            actor = f"worker:{worker}"
+            self._event(tx, v, job_id, "cancelled", now, actor, worker=worker, attempt=v.attempt, detail=detail)
+            tx.audit(now, actor, "job_cancelled", "evidence", v.job.evidence_id, {"job_id": job_id, "while": "running"})
+        return tx.appended
+
+    def release_job(self, job_id: str, worker: str, now: str, *, retryable: bool, reason: str, detail: dict,
+                    backoff_base_s: int = 15) -> tuple[JobView, Appended]:
+        """Infrastructure failure or shutdown: back to the queue if attempts remain (and retryable), else failed."""
+        with self._tx() as tx:
+            self._lock_jobs(tx.conn)
+            v = self._holder(tx, job_id, worker, now)
+            actor = f"worker:{worker}"
+            d = {**detail, "reason": reason}
+            if v.state == "cancel_requested":
+                self._event(tx, v, job_id, "cancelled", now, actor, worker=worker, attempt=v.attempt, detail=d)
+                tx.audit(now, actor, "job_cancelled", "evidence", v.job.evidence_id, {"job_id": job_id, "reason": reason})
+            elif retryable and v.attempt < v.job.max_attempts:
+                self._event(tx, v, job_id, "queued", now, actor, attempt=v.attempt,
+                            available=self._plus(now, retry_delay(v.attempt, backoff_base_s)), detail=d)
+                tx.audit(now, actor, "job_requeued", "evidence", v.job.evidence_id,
+                         {"job_id": job_id, "reason": reason, "attempt": v.attempt})
+            else:
+                self._event(tx, v, job_id, "failed", now, actor, worker=worker, attempt=v.attempt, detail=d)
+                tx.audit(now, actor, "job_failed", "evidence", v.job.evidence_id,
+                         {"job_id": job_id, "reason": reason, "attempt": v.attempt})
+            out = self._view(tx, job_id)
+        return out, tx.appended
+
+    def fail_job(self, job_id: str, worker: str, now: str, reason: str, detail: dict) -> Appended:
+        """Terminal failure that must not be retried (not authorized, integrity failure, unsupported type...)."""
+        with self._tx() as tx:
+            self._lock_jobs(tx.conn)
+            v = self._holder(tx, job_id, worker, now)
+            actor = f"worker:{worker}"
+            self._event(tx, v, job_id, "failed", now, actor, worker=worker, attempt=v.attempt,
+                        detail={**detail, "reason": reason})
+            tx.audit(now, actor, "job_failed", "evidence", v.job.evidence_id,
+                     {"job_id": job_id, "reason": reason, "attempt": v.attempt})
+        return tx.appended
+
+    def record_job_result(self, job_id: str, worker: str, now: str, run: AnalysisRun, observations: list[Observation],
+                          provenance: RunProvenance, raw_outputs: list[RawOutput]) -> Appended:
+        """The ONLY way a job produces a run: lease holder check, run + observations + custody + provenance + raw
+        output index + the final job event, all in one transaction (a second result for a job violates a UNIQUE key)."""
+        with self._tx() as tx:
+            self._lock_jobs(tx.conn)
+            v = self._holder(tx, job_id, worker, now)
+            if (run.case_id, run.evidence_id) != (v.job.case_id, v.job.evidence_id) or provenance.run_id != run.id \
+                    or provenance.job_id != job_id:
+                raise ValidationError("result does not belong to this job")
+            self._insert_run(tx, run, observations)
+            tx.execute("INSERT INTO analysis_run_provenance(run_id,job_id,worker,attempt,backend,rootfs_sha256,profile,"
+                       "isolation_json) VALUES (?,?,?,?,?,?,?,?)",
+                       (provenance.run_id, job_id, provenance.worker, provenance.attempt, provenance.backend,
+                        provenance.rootfs_sha256, provenance.profile, _dumps(provenance.isolation)))
+            for r in raw_outputs:
+                if r.run_id != run.id:
+                    raise ValidationError("raw output does not belong to this run")
+                tx.execute("INSERT INTO run_raw_outputs(run_id,stream,relpath,size_bytes,sha256,truncated) "
+                           "VALUES (?,?,?,?,?,?)", (r.run_id, r.stream, r.relpath, r.size_bytes, r.sha256, int(r.truncated)))
+            ok = run.status == "completed"
+            state = "succeeded" if ok else "failed"
+            actor = f"worker:{worker}"
+            self._event(tx, v, job_id, state, now, actor, worker=worker, attempt=v.attempt, run_id=run.id,
+                        detail={"run_status": run.status})
+            tx.audit(now, actor, "job_succeeded" if ok else "job_failed", "evidence", run.evidence_id,
+                     {"job_id": job_id, "run_id": run.id, "run_status": run.status, "attempt": v.attempt})
+        return tx.appended
+
+    def get_job(self, job_id: str) -> JobView:
+        conn = self._connect()
+        try:
+            class _R:  # read-only helper with the same execute() shape as a transaction
+                def execute(_s, sql, params=()):
+                    return conn.execute(self._q(sql), params)
+            return self._view(_R(), job_id)
+        finally:
+            conn.close()
+
+    def jobs_for_evidence(self, evidence_id: str) -> list[JobView]:
+        rows = self._fetchall("SELECT id FROM analysis_jobs WHERE evidence_id=? ORDER BY created_at,id", (evidence_id,))
+        return [self.get_job(r[0]) for r in rows]
+
+    def job_events(self, job_id: str) -> list[dict]:
+        rows = self._fetchall("SELECT state,at,actor,worker,attempt,lease_expires_at,available_at,run_id,detail_json "
+                              "FROM analysis_job_events WHERE job_id=? ORDER BY id", (job_id,))
+        keys = ("state", "at", "actor", "worker", "attempt", "lease_expires_at", "available_at", "run_id")
+        return [{**dict(zip(keys, r[:8])), "detail": json.loads(r[8])} for r in rows]
+
+    def get_provenance(self, run_id: str) -> Optional[RunProvenance]:
+        r = self._fetchone("SELECT run_id,job_id,worker,attempt,backend,rootfs_sha256,profile,isolation_json FROM "
+                           "analysis_run_provenance WHERE run_id=?", (run_id,))
+        return None if r is None else RunProvenance(*r[:7], json.loads(r[7]))
+
+    def raw_outputs_for_run(self, run_id: str) -> list[RawOutput]:
+        return [RawOutput(r[0], r[1], r[2], r[3], r[4], bool(r[5])) for r in self._fetchall(
+            "SELECT run_id,stream,relpath,size_bytes,sha256,truncated FROM run_raw_outputs WHERE run_id=? ORDER BY stream",
+            (run_id,))]
+
+    def record_worker_status(self, worker: str, at: str, status: dict) -> None:
+        with self._tx() as tx:
+            tx.execute("INSERT INTO worker_status_events(worker,at,status_json) VALUES (?,?,?)", (worker, at, _dumps(status)))
+
+    def latest_worker_statuses(self) -> list[dict]:
+        rows = self._fetchall(
+            "SELECT w.worker,w.at,w.status_json FROM worker_status_events w WHERE w.id=(SELECT MAX(x.id) FROM "
+            "worker_status_events x WHERE x.worker=w.worker) ORDER BY w.worker")
+        return [{"worker": r[0], "at": r[1], "status": json.loads(r[2])} for r in rows]

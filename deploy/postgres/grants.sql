@@ -10,7 +10,8 @@
 
 REVOKE ALL ON cases, evidence_items, integrity_checks, custody_events, audit_log, schema_migrations,
   case_access_events, analysis_runs, observations, findings, finding_observations, finding_reviews, reports,
-  auth_users, auth_user_events, auth_sessions, auth_session_revocations, auth_login_attempts
+  auth_users, auth_user_events, auth_sessions, auth_session_revocations, auth_login_attempts,
+  analysis_jobs, analysis_job_events, analysis_run_provenance, run_raw_outputs, worker_status_events
   FROM :"app_role";
 
 GRANT SELECT, INSERT ON cases, integrity_checks, custody_events, audit_log TO :"app_role";
@@ -24,3 +25,7 @@ GRANT SELECT, INSERT ON case_access_events, analysis_runs, observations, finding
 GRANT SELECT, INSERT ON auth_users, auth_user_events, auth_sessions, auth_session_revocations, auth_login_attempts TO :"app_role";
 -- Identity sequences are needed for INSERT on case_access_events and finding_reviews.
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO :"app_role";
+
+-- Durable analysis queue (migration 0004): append-only for everyone, the application and worker roles included.
+GRANT SELECT, INSERT ON analysis_jobs, analysis_job_events, analysis_run_provenance, run_raw_outputs,
+  worker_status_events TO :"app_role";

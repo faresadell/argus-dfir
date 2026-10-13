@@ -194,6 +194,57 @@ CREATE TRIGGER IF NOT EXISTS auth_login_attempts_no_update BEFORE UPDATE ON auth
 CREATE TRIGGER IF NOT EXISTS auth_login_attempts_no_delete BEFORE DELETE ON auth_login_attempts
   BEGIN SELECT RAISE(ABORT,'auth_login_attempts is append-only'); END;
 
+
+CREATE TABLE IF NOT EXISTS analysis_jobs(
+  id TEXT PRIMARY KEY CHECK(length(id) BETWEEN 1 AND 128), case_id TEXT NOT NULL REFERENCES cases(id),
+  evidence_id TEXT NOT NULL REFERENCES evidence_items(id), tool TEXT NOT NULL CHECK(length(tool) BETWEEN 1 AND 64),
+  profile TEXT NOT NULL CHECK(length(profile) BETWEEN 1 AND 64), requested_by TEXT NOT NULL CHECK(length(requested_by)>0),
+  created_at TEXT NOT NULL, max_attempts INTEGER NOT NULL CHECK(max_attempts BETWEEN 1 AND 10));
+CREATE INDEX IF NOT EXISTS analysis_jobs_evidence ON analysis_jobs(evidence_id);
+
+CREATE TABLE IF NOT EXISTS analysis_job_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES analysis_jobs(id),
+  state TEXT NOT NULL CHECK(state IN ('queued','running','heartbeat','cancel_requested','cancelled','succeeded','failed')),
+  at TEXT NOT NULL, actor TEXT NOT NULL CHECK(length(actor)>0), worker TEXT, attempt INTEGER NOT NULL CHECK(attempt>=0),
+  lease_expires_at TEXT, available_at TEXT, run_id TEXT REFERENCES analysis_runs(id), detail_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS analysis_job_events_job ON analysis_job_events(job_id, id);
+
+CREATE TABLE IF NOT EXISTS analysis_run_provenance(
+  run_id TEXT PRIMARY KEY REFERENCES analysis_runs(id), job_id TEXT NOT NULL UNIQUE REFERENCES analysis_jobs(id),
+  worker TEXT NOT NULL, attempt INTEGER NOT NULL CHECK(attempt>=1), backend TEXT NOT NULL, rootfs_sha256 TEXT NOT NULL,
+  profile TEXT NOT NULL, isolation_json TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS run_raw_outputs(
+  run_id TEXT NOT NULL REFERENCES analysis_runs(id), stream TEXT NOT NULL CHECK(stream IN ('stdout','stderr')),
+  relpath TEXT NOT NULL CHECK(relpath NOT LIKE '/%' AND relpath NOT LIKE '%..%'),
+  size_bytes INTEGER NOT NULL CHECK(size_bytes>=0), sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+  truncated INTEGER NOT NULL CHECK(truncated IN (0,1)), PRIMARY KEY(run_id, stream));
+
+CREATE TABLE IF NOT EXISTS worker_status_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, worker TEXT NOT NULL CHECK(length(worker) BETWEEN 1 AND 128),
+  at TEXT NOT NULL, status_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS worker_status_events_worker ON worker_status_events(worker, id);
+
+CREATE TRIGGER IF NOT EXISTS analysis_jobs_no_update BEFORE UPDATE ON analysis_jobs
+  BEGIN SELECT RAISE(ABORT,'analysis_jobs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS analysis_jobs_no_delete BEFORE DELETE ON analysis_jobs
+  BEGIN SELECT RAISE(ABORT,'analysis_jobs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS analysis_job_events_no_update BEFORE UPDATE ON analysis_job_events
+  BEGIN SELECT RAISE(ABORT,'analysis_job_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS analysis_job_events_no_delete BEFORE DELETE ON analysis_job_events
+  BEGIN SELECT RAISE(ABORT,'analysis_job_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS analysis_run_provenance_no_update BEFORE UPDATE ON analysis_run_provenance
+  BEGIN SELECT RAISE(ABORT,'analysis_run_provenance is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS analysis_run_provenance_no_delete BEFORE DELETE ON analysis_run_provenance
+  BEGIN SELECT RAISE(ABORT,'analysis_run_provenance is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS run_raw_outputs_no_update BEFORE UPDATE ON run_raw_outputs
+  BEGIN SELECT RAISE(ABORT,'run_raw_outputs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS run_raw_outputs_no_delete BEFORE DELETE ON run_raw_outputs
+  BEGIN SELECT RAISE(ABORT,'run_raw_outputs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS worker_status_events_no_update BEFORE UPDATE ON worker_status_events
+  BEGIN SELECT RAISE(ABORT,'worker_status_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS worker_status_events_no_delete BEFORE DELETE ON worker_status_events
+  BEGIN SELECT RAISE(ABORT,'worker_status_events is append-only'); END;
 """
 
 

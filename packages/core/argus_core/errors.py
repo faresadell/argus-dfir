@@ -39,3 +39,11 @@ class AuthorizationError(ArgusError):
 
 class ToolUnavailableError(ArgusError):
     """The analysis tool (or the isolation it requires) is not installed or cannot run here. Never faked."""
+
+
+class QueueFullError(ArgusError):
+    """Too many analysis jobs are queued or running (back-pressure; the caller may retry later)."""
+
+
+class LeaseLostError(ArgusError):
+    """A worker tried to change a job it no longer holds (lease expired and the job was recovered or finished)."""

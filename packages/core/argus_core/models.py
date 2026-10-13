@@ -172,3 +172,85 @@ class SessionRecord:
     expires_at: str
     event_watermark: int
     revoked: bool = False
+
+
+# ---- durable analysis jobs (migration 0004) ---------------------------------------------------------------------
+# A job's state is the LAST event in the append-only analysis_job_events. Allowed transitions are enforced by the
+# repository inside the same transaction that appends the event.
+JOB_STATES = ("queued", "running", "heartbeat", "cancel_requested", "cancelled", "succeeded", "failed")
+JOB_TERMINAL = frozenset({"cancelled", "succeeded", "failed"})
+JOB_ACTIVE = frozenset({"running", "heartbeat", "cancel_requested"})   # a worker holds (or held) a lease
+JOB_TRANSITIONS = {
+    None: frozenset({"queued"}),
+    "queued": frozenset({"running", "cancelled"}),
+    "running": frozenset({"heartbeat", "cancel_requested", "succeeded", "failed", "cancelled", "queued"}),
+    "heartbeat": frozenset({"heartbeat", "cancel_requested", "succeeded", "failed", "cancelled", "queued"}),
+    "cancel_requested": frozenset({"cancelled", "failed", "succeeded"}),
+    "cancelled": frozenset(), "succeeded": frozenset(), "failed": frozenset(),
+}
+
+
+def job_state_group(state: str) -> str:
+    """Public status shown by the API: queued | running | cancelling | succeeded | failed | cancelled."""
+    return {"queued": "queued", "running": "running", "heartbeat": "running", "cancel_requested": "cancelling",
+            "cancelled": "cancelled", "succeeded": "succeeded", "failed": "failed"}[state]
+
+
+@dataclass(frozen=True)
+class AnalysisJob:
+    """Immutable request. Clients choose only evidence and tool; profile, limits and image come from the server."""
+    id: str
+    case_id: str
+    evidence_id: str
+    tool: str
+    profile: str
+    requested_by: str
+    created_at: str
+    max_attempts: int = 3
+
+
+@dataclass(frozen=True)
+class JobView:
+    """A job plus the state derived from its latest event."""
+    job: AnalysisJob
+    state: str
+    attempt: int
+    worker: Optional[str]
+    lease_expires_at: Optional[str]
+    available_at: Optional[str]
+    run_id: Optional[str]
+    updated_at: str
+    detail: dict
+
+    @property
+    def status(self) -> str:
+        return job_state_group(self.state)
+
+
+@dataclass(frozen=True)
+class RunProvenance:
+    """How a run was executed: which job, worker, attempt, isolation backend and image digest."""
+    run_id: str
+    job_id: str
+    worker: str
+    attempt: int
+    backend: str
+    rootfs_sha256: str
+    profile: str
+    isolation: dict
+
+
+@dataclass(frozen=True)
+class RawOutput:
+    """Untrusted raw tool output kept as-is in a separate store; observations are derived from it, never the reverse."""
+    run_id: str
+    stream: str      # stdout | stderr
+    relpath: str
+    size_bytes: int
+    sha256: str
+    truncated: bool
+
+
+def retry_delay(attempt: int, base_s: int = 15, cap_s: int = 900) -> int:
+    """Exponential back-off before a job is offered again: base, 2*base, 4*base ... capped."""
+    return min(cap_s, base_s * (2 ** max(0, attempt - 1)))
