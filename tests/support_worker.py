@@ -119,7 +119,7 @@ class WorkerCase(unittest.TestCase):
         self.rec = self.svc.ingest(self.alice, self.case.id, self.photo)
         self.backend = FakeBackend()
 
-    def open_service(self):
+    def open_service(self):  # SQLite; PostgreSQL variants override this (tests/worker/test_worker_postgres.py)
         from argus_core.service import EvidenceService
         from argus_core.session_auth import PasswordSessionAuthenticator
         return EvidenceService.open(self.data, lambda repo: PasswordSessionAuthenticator(repo, hasher=self.hasher),

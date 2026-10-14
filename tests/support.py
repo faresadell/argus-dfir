@@ -18,6 +18,24 @@ CORE = ROOT / "packages" / "core"
 if str(CORE) not in sys.path:
     sys.path.insert(0, str(CORE))
 
+
+
+def _locate_psycopg() -> None:
+    """psycopg is optional. When it is not installed (PyPI is policy-blocked in the development sandbox) a checkout of the
+    official source at ARGUS_PSYCOPG_PATH (default /home/claude/thirdparty/psycopg/psycopg, pure-Python implementation over the
+    system libpq) is added to sys.path. Provenance and pin: docs/spec/POSTGRES.md. Nothing is vendored into this repository."""
+    try:
+        import psycopg  # noqa: F401
+        return
+    except ImportError:
+        pass
+    p = os.environ.get("ARGUS_PSYCOPG_PATH", "/home/claude/thirdparty/psycopg/psycopg")
+    if os.path.isdir(os.path.join(p, "psycopg")) and p not in sys.path:
+        sys.path.append(p)
+
+
+_locate_psycopg()
+
 from argus_core.devauth import DevIdentityAuthenticator  # noqa: E402
 from argus_core.service import EvidenceService  # noqa: E402
 

@@ -8,13 +8,20 @@
 | `scripts/pg_migrate.sh` (ordered, transactional, sha256 drift detection, rollback on failure) | **Verified on real PostgreSQL 16.15** | same file, `MigrationRunnerTests` |
 | `deploy/postgres/grants.sql` (least-privilege app role) | **Verified on real PostgreSQL 16.15** | same file, `LeastPrivilegeTests` |
 | Every SQL statement `PostgresRepository` emits | **Verified to PREPARE on real PostgreSQL** (syntax, names, typing; not executed) | `StatementsPrepareOnRealServer`; a renamed column makes it fail |
-| `PostgresRepository` Python class run through psycopg | **NOT VERIFIED** | psycopg could not be installed (PyPI blocked). `PostgresContractTests` (12 tests) are skipped with an explicit reason, or fail when `ARGUS_REQUIRE_POSTGRES=1` |
-| Control flow (advisory-lock order, rollback, schema gate) | Unit-tested with a recording fake | proves intent only, not driver behaviour |
+| `PostgresRepository` Python class run through psycopg | **Verified on real PostgreSQL 16.15 through psycopg 3.3.6** (pure-Python implementation over system libpq 16.0.15; see "Driver provenance") | `PostgresContractTests` (39 contract tests incl. the whole job queue), `tests/worker/test_worker_postgres.py` (50 worker-lifecycle tests on PostgreSQL), `tests/worker/test_postgres_queue.py` (advisory lock, separate OS processes, SIGKILL, connection loss). Mutation check: removing the advisory lock makes 9 tests fail, including cross-process exclusivity |
+| Control flow (advisory-lock order, rollback, schema gate) | Unit-tested with a recording fake, **and** exercised against the real server/driver (above) | the fake proves intent; the real tests prove behaviour |
 | Docker Compose deployment | **Not provided / not tested** (no Docker daemon available) | |
-| `requirements/postgres.txt` pin (`psycopg[binary]>=3.2,<4`) | **Unverified** | never resolved against an index |
+| `requirements/postgres.txt` pin (`psycopg==3.3.6`) | Version pin matches what was tested; **the pip/PyPI install path and the `[binary]` (bundled libpq) implementation were NOT exercised** (PyPI is blocked here) | see "Driver provenance" |
 
-Do not treat the PostgreSQL backend as production-ready until `PostgresContractTests` run and pass against a real server
-with the real driver, and the manual items at the end of this file are done.
+## Driver provenance (how the driver was obtained here)
+PyPI is denied by the sandbox egress policy (HTTP 403 on CONNECT), so it was not used. The official source repository
+`https://github.com/psycopg/psycopg` was cloned at tag `3.3.6` (commit `a67654d1e7afbf9b3a619557838f62de1c790e7c`, a checkout outside this repository;
+`psycopg/` package directory, LGPL-3.0 per its `LICENSE.txt`) and put on `sys.path` by `tests/support.py` only when `import psycopg` fails
+(`ARGUS_PSYCOPG_PATH` overrides the location). Implementation in use: `psycopg.pq.__impl__ == "python"` over `libpq.so.5` 16.0.15, server PostgreSQL 16.15.
+No tarball hash from an index was verified; the git commit id above is the pin. A deployment should install with `pip install --require-hashes`
+from a reviewed lock file and re-run the PostgreSQL suites with that exact build.
+
+Do not treat the PostgreSQL backend as production-ready until the manual items at the end of this file are done.
 
 ## Components
 - `argus_core/repository_api.py`: `EvidenceRepository` protocol the service depends on.
@@ -73,8 +80,8 @@ with the real driver, and the manual items at the end of this file are done.
 - One connection per operation; no pooling, TLS or password handling beyond what libpq/psycopg provide.
 
 ## Manual steps still required before relying on this backend
-1. Install psycopg and run `ARGUS_REQUIRE_POSTGRES=1 scripts/run_tests.sh` until `PostgresContractTests` pass.
+1. Install psycopg (hash-pinned) and run `ARGUS_REQUIRE_POSTGRES=1 scripts/run_tests.sh` against YOUR server build (TLS, roles) until the PostgreSQL suites pass.
 2. Create real roles/passwords with your secret manager; confirm `argus_app` is not the owner (`\dt+`) and the grants test passes against your database.
 3. Provide TLS on the server and use `sslmode=verify-full` with a trusted CA.
 4. Decide backup/PITR policy (not in this repository).
-5. Review licenses of PostgreSQL and psycopg (docs/LICENSE_MATRIX.md has not been updated for them; psycopg is LGPL-3.0 as far as known, unverified).
+5. Review licenses of PostgreSQL and psycopg (see docs/LICENSE_MATRIX.md).

@@ -1,3 +1,4 @@
 # Required only for the PostgreSQL backend (ARGUS_DB_BACKEND=postgres).
-# NOT INSTALLABLE in the build environment used so far (PyPI blocked); the pin below is unverified.
-psycopg[binary]>=3.2,<4
+# Tested version: psycopg 3.3.6 (pure-Python implementation over libpq 16). The `[binary]` extra bundles its own libpq and was NOT
+# exercised. Production installs should use hash pinning (pip install --require-hashes -r <reviewed lock file>).
+psycopg==3.3.6
