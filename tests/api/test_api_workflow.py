@@ -13,6 +13,7 @@ import support_files  # noqa: E402
 
 
 class Workflow(ApiTestCase):
+    with_worker = True
     def test_auth_cycle_and_session_status(self):
         r = self.http.post(self.base + "/v1/auth/login", json={"username": "alice", "password": upw("alice")})
         self.assertEqual(r.status_code, 200)
@@ -39,6 +40,8 @@ class Workflow(ApiTestCase):
         for name in ("volatility3", "yara", "tshark", "sleuthkit", "autopsy", "plaso", "kape", "ftk-imager"):
             self.assertFalse(rows[name]["integrated"])
             self.assertFalse(rows[name]["available"])
+        self.assertEqual((rows["exiftool"]["state"], rows["exiftool"]["available"]), ("available", True))  # worker-reported
+        self.assertEqual(rows["exiftool"]["sandboxed"], self.worker_backend == "runc")
         self.assertNotIn("reason", rows["exiftool"])  # error text (may name server paths) is admin-only
         self.assertEqual(self.http.get(self.base + "/v1/openapi.json").json()["openapi"], "3.1.0")
 
@@ -149,22 +152,70 @@ class Workflow(ApiTestCase):
         self.assertTrue(a["ok"], a)
         self.assertEqual(self.call("GET", "/v1/audit/verification", "alice").status_code, 403)
 
-    def test_planned_tool_is_rejected_not_faked(self):
+    def test_planned_or_unknown_tool_is_rejected_at_submission(self):
         support_files.require_exiftool()
         case = self.call("POST", "/v1/cases", "alice", json={"name": "t"}).json()["id"]
         data = support_files.make_jpeg(self.tmp / "t.jpg").read_bytes()
         ev = self.call("POST", f"/v1/cases/{case}/evidence", "alice", data=data,
                        headers={"Content-Type": "application/octet-stream"}, params={"filename": "t.jpg"}).json()
-        r = self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "alice", json={"tool": "volatility3"})
-        self.assertEqual(r.status_code, 202)  # accepted as a job...
-        for _ in range(50):
-            job = self.call("GET", f"/v1/jobs/{r.json()['id']}", "alice").json()
-            if job["status"] != "queued" and job["status"] != "running":
+        for tool in ("volatility3", "nonexistent-tool"):
+            r = self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "alice", json={"tool": tool})
+            self.assertEqual((r.status_code, self.error_code(r)), (422, "validation_error"), tool)
+        self.assertEqual(self.call("GET", f"/v1/evidence/{ev['id']}/jobs", "alice").json(), [])  # nothing was queued
+        for bad in ("/usr/bin/perl", "exiftool;id", "../x"):
+            r = self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "alice", json={"tool": bad})
+            self.assertEqual(r.status_code, 422, bad)
+        r = self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "alice",
+                      json={"tool": "exiftool", "image": "evil", "args": ["-x"], "profile": "p"})
+        self.assertEqual(r.status_code, 422)  # clients cannot send images, arguments or profiles
+
+    def test_job_lifecycle_durable_cancel_and_isolation(self):
+        support_files.require_exiftool()
+        case = self.call("POST", "/v1/cases", "alice", json={"name": "jobs"}).json()["id"]
+        data = support_files.make_jpeg(self.tmp / "j.jpg", make="JOBS").read_bytes()
+        ev = self.call("POST", f"/v1/cases/{case}/evidence", "alice", data=data,
+                       headers={"Content-Type": "application/octet-stream"}, params={"filename": "j.jpg"}).json()
+        # unauthenticated / non-member / admin cannot enqueue; the answer does not reveal whether the evidence exists
+        self.assertEqual(self.call("POST", f"/v1/evidence/{ev['id']}/analyses", json={"tool": "exiftool"}).status_code, 401)
+        a = self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "bob", json={"tool": "exiftool"})
+        b = self.call("POST", "/v1/evidence/no-such/analyses", "bob", json={"tool": "exiftool"})
+        self.assertEqual((a.status_code, b.status_code, a.json()["error"]["message"]), (403, 403, b.json()["error"]["message"]))
+        self.assertEqual(self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "root.admin", json={"tool": "exiftool"}).status_code, 403)
+        self.assertEqual(self.call("GET", f"/v1/evidence/{ev['id']}/jobs", "bob").status_code, 403)
+        # the API process itself runs nothing: stop the worker, submit, and the job stays queued
+        self.stop_worker()
+        try:
+            r = self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "alice", json={"tool": "exiftool"})
+            self.assertEqual(r.status_code, 202, r.text)
+            job = r.json()
+            self.assertEqual((job["status"], job["attempt"], job["profile"]), ("queued", 0, "exiftool-metadata"))
+            time.sleep(1.0)
+            self.assertEqual(self.call("GET", f"/v1/jobs/{job['id']}", "alice").json()["status"], "queued")
+            self.assertEqual(self.call("GET", f"/v1/evidence/{ev['id']}/analyses", "alice").json(), [])
+            self.assertEqual(self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "alice", json={"tool": "exiftool"}).json()["id"], job["id"])  # no duplicate
+            # authorization on job endpoints
+            self.assertEqual(self.call("GET", f"/v1/jobs/{job['id']}", "bob").status_code, 403)
+            self.assertEqual(self.call("GET", "/v1/jobs/nonexistent", "bob").status_code, 403)
+            self.assertEqual(self.call("POST", f"/v1/jobs/{job['id']}/cancel", "bob").status_code, 403)
+            # durability: a new service object over the same database still has the job
+            self.assertEqual(self.svc.repo.get_job(job["id"]).state, "queued")
+            c = self.call("POST", f"/v1/jobs/{job['id']}/cancel", "alice")
+            self.assertEqual((c.status_code, c.json()["status"]), (202, "cancelled"))
+            self.assertEqual(self.call("POST", f"/v1/jobs/{job['id']}/cancel", "alice").status_code, 422)  # already final
+            r = self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "alice", json={"tool": "exiftool"})
+            job2 = r.json()
+            self.assertNotEqual(job2["id"], job["id"])
+        finally:
+            self.start_worker()                                                              # a (re)started worker picks it up
+        for _ in range(150):
+            j = self.call("GET", f"/v1/jobs/{job2['id']}", "alice").json()
+            if j["status"] in ("succeeded", "failed", "cancelled"):
                 break
-            time.sleep(0.1)
-        self.assertEqual(job["status"], "failed")  # ...which fails: planned tools are NOT integrated
-        self.assertEqual(job["error"]["code"], "validation")
-        self.assertIn("NOT integrated", job["error"]["message"])
+            time.sleep(0.2)
+        self.assertEqual(j["status"], "succeeded", j)
+        self.assertEqual(j["attempt"], 1)
+        runs = self.call("GET", f"/v1/evidence/{ev['id']}/analyses", "alice").json()
+        self.assertEqual([x["id"] for x in runs], [j["run_id"]])
 
 
 if __name__ == "__main__":

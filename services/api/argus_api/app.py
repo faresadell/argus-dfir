@@ -19,12 +19,11 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from argus_core.errors import (ArgusError, AuthenticationError, AuthorizationError, EvidenceIntegrityError,
-                               NotFoundError, QuotaExceededError, ToolUnavailableError, ValidationError)
+                               NotFoundError, QueueFullError, QuotaExceededError, ToolUnavailableError, ValidationError)
 from argus_core.session_auth import PasswordSessionAuthenticator
 from argus_core.errors import ConfigError
 
 from .endpoints import ENDPOINTS, ApiError, Ctx, Endpoint
-from .jobs import JobManager
 from .ratelimit import RateLimiter, client_ip
 from .settings import ApiSettings
 
@@ -54,7 +53,9 @@ class Api:
         self.svc, self.settings = service, settings
         self.limiter = RateLimiter()
         self.login_slots = threading.BoundedSemaphore(settings.max_concurrent_logins)
-        self.jobs = JobManager(service.run_analysis, settings.job_workers, settings.job_queue_max)
+        if getattr(service, "inprocess_analysis", True):
+            raise ConfigError("the API must not execute analysis tools: build the service with "
+                              "inprocess_analysis=False and run an analysis worker (see docs/spec/WORKER.md)")
         self.endpoints = ENDPOINTS
         self.trusted = settings.trusted_networks()
         self.upload_dir = settings.upload_dir(service.store.root.parent)  # beside, never inside, the evidence store
@@ -211,6 +212,8 @@ class Api:
             return error_response(413, "payload_too_large", "upload exceeds the configured maximum", rid)
         if isinstance(e, EvidenceIntegrityError):
             return error_response(409, "integrity_failure", str(e)[:300], rid)
+        if isinstance(e, QueueFullError):
+            return error_response(503, "queue_full", "too many analyses are queued, retry later", rid, {"Retry-After": "30"})
         if isinstance(e, ToolUnavailableError):
             return error_response(503, "tool_unavailable", "the requested tool is not available on this server", rid)
         log.error("server-side %s rid=%s", type(e).__name__, rid)

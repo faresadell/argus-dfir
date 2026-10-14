@@ -8,7 +8,7 @@
   ARGUS_CORS_ORIGINS                     comma list of allowed browser origins (default none; https only in production)
   ARGUS_RATE_LOGIN_IP_PER_MIN (10) / ARGUS_RATE_LOGIN_USER_PER_MIN (5) / ARGUS_RATE_SENSITIVE_PER_MIN (30) /
   ARGUS_RATE_GLOBAL_IP_PER_MIN (600)
-  ARGUS_API_MAX_JSON_BYTES (1 MiB) / ARGUS_API_JOB_WORKERS (2) / ARGUS_API_JOB_QUEUE_MAX (50) /
+  ARGUS_API_MAX_JSON_BYTES (1 MiB) / ARGUS_API_JOB_QUEUE_MAX (50: queued+running jobs, back-pressure) /
   ARGUS_API_MAX_CONCURRENT_LOGINS (4) / ARGUS_API_UPLOAD_TMP_DIR (default <data dir>/upload-tmp)
   ARGUS_API_OPENAPI=0                    do not serve /v1/openapi.json
 """
@@ -45,7 +45,6 @@ class ApiSettings:
     rate_sensitive_per_min: int = 30
     rate_global_ip_per_min: int = 600
     max_json_bytes: int = 1024 * 1024
-    job_workers: int = 2
     job_queue_max: int = 50
     max_concurrent_logins: int = 4
     upload_tmp_dir: Optional[str] = None
@@ -95,7 +94,6 @@ class ApiSettings:
                 rate_sensitive_per_min=num("ARGUS_RATE_SENSITIVE_PER_MIN", d.rate_sensitive_per_min, 1, 100000),
                 rate_global_ip_per_min=num("ARGUS_RATE_GLOBAL_IP_PER_MIN", d.rate_global_ip_per_min, 1, 1000000),
                 max_json_bytes=num("ARGUS_API_MAX_JSON_BYTES", d.max_json_bytes, 1024, 16 * 1024 * 1024),
-                job_workers=num("ARGUS_API_JOB_WORKERS", d.job_workers, 1, 16),
                 job_queue_max=num("ARGUS_API_JOB_QUEUE_MAX", d.job_queue_max, 1, 10000),
                 max_concurrent_logins=num("ARGUS_API_MAX_CONCURRENT_LOGINS", d.max_concurrent_logins, 1, 64),
                 upload_tmp_dir=e.get("ARGUS_API_UPLOAD_TMP_DIR") or None,

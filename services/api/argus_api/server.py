@@ -18,7 +18,8 @@ def build(cfg: Config, settings: ApiSettings):
     if cfg.auth.mode != "session":
         raise ConfigError("the API requires ARGUS_AUTH=session")
     from argus_core.cli import _auth_factory  # the same authenticator construction as the CLI
-    svc = EvidenceService.from_config(cfg, _auth_factory(cfg.auth, cfg.env))
+    svc = EvidenceService.from_config(cfg, _auth_factory(cfg.auth, cfg.env), inprocess_analysis=False,
+                                      max_queued_jobs=settings.job_queue_max)
     return svc, create_app(svc, settings)
 
 

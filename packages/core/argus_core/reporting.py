@@ -58,6 +58,13 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
             tools[(run.tool, run.tool_version)] = {"tool": run.tool, "version": run.tool_version,
                                                    "path": run.tool_path, "adapter_version": run.adapter_version}
             d = dataclasses.asdict(run)
+            prov = repo.get_provenance(run.id)       # None for runs recorded by the in-process (CLI/development) path
+            if prov is not None:
+                d["provenance"] = {"job_id": prov.job_id, "worker": prov.worker, "attempt": prov.attempt,
+                                   "backend": prov.backend, "rootfs_sha256": prov.rootfs_sha256, "profile": prov.profile,
+                                   "sandboxed": bool(prov.isolation.get("rootfs_readonly")) and prov.backend == "runc"}
+                if prov.backend != "runc":
+                    limitations.append(f"Run {run.id}: executed by backend '{prov.backend}', which is NOT a sandbox.")
             d["observations"] = [obs_index[o.id] for o in obs]
             runs_out.append(d)
             if run.status != "completed":
@@ -68,6 +75,14 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
                 limitations.append(f"Run {run.id}: output was truncated (observation or value size limits).")
             if not run.limits.get("network_isolated", True):
                 limitations.append(f"Run {run.id}: executed WITHOUT network isolation.")
+        for jv in repo.jobs_for_evidence(rec.id):    # a job that never produced a run must still be visible
+            if jv.status in ("queued", "running", "cancelling"):
+                limitations.append(f"Analysis job {jv.job.id} ({jv.job.tool} on {rec.original_filename}) is still "
+                                   f"{jv.status}: its results are NOT part of this report.")
+            elif jv.run_id is None:
+                limitations.append(f"Analysis job {jv.job.id} ({jv.job.tool} on {rec.original_filename}) ended "
+                                   f"'{jv.status}' ({jv.detail.get('reason', 'no reason recorded')}) without a recorded "
+                                   "run: no results exist for it.")
         chain = svc._report(f"custody-{rec.id}", repo.custody_chain(rec.id))
         status = _evidence_analysis_status(runs_out)
         if status != "analyzed":

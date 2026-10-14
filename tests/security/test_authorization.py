@@ -31,6 +31,11 @@ OPS = {
     "revoke_case_access": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.revoke_case_access(p, t.case.id, "u-new")),
     "case_members": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.case_members(p, t.case.id)),
     "run_analysis": (Permission.ANALYSIS_RUN, lambda t, p: t.svc.run_analysis(p, t.rec.id, "exiftool")),
+    "submit_analysis": (Permission.ANALYSIS_RUN, lambda t, p: t.svc.submit_analysis(p, t.rec.id, "exiftool")),
+    "get_job": (Permission.ANALYSIS_READ, lambda t, p: t.svc.get_job(p, t.job.job.id)),
+    "get_job_events": (Permission.ANALYSIS_READ, lambda t, p: t.svc.get_job_events(p, t.job.job.id)),
+    "list_jobs": (Permission.ANALYSIS_READ, lambda t, p: t.svc.list_jobs(p, t.rec.id)),
+    "cancel_job": (Permission.ANALYSIS_RUN, lambda t, p: t.svc.cancel_job(p, t.job.job.id)),
     "list_runs": (Permission.ANALYSIS_READ, lambda t, p: t.svc.list_runs(p, t.rec.id)),
     "get_observations": (Permission.ANALYSIS_READ, lambda t, p: t.svc.get_observations(p, t.run.id)),
     "create_finding": (Permission.FINDING_CREATE, lambda t, p: t.svc.create_finding(p, t.case.id, "t", "d", "hypothesis")),
@@ -55,13 +60,13 @@ OPS = {
 # Account methods need the password/session authenticator; the dev authenticator has no accounts, so for those the
 # allowed check is that AUTHORIZATION passes (ValidationError "no account management"). Their real behaviour is
 # tested in tests/security/test_authentication.py.
-SOFT_ALLOWED = {"run_analysis", "create_user", "list_users", "set_user_role", "set_user_disabled",
+SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_user_role", "set_user_disabled",
                 "revoke_user_sessions", "reset_user_password", "change_password", "logout"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
                  "list_cases", "get_case", "list_evidence", "get_evidence", "grant_case_access", "revoke_case_access", "case_members",
-                 "run_analysis", "list_runs", "get_observations", "create_finding", "review_finding", "list_findings",
+                 "run_analysis", "submit_analysis", "get_job", "get_job_events", "list_jobs", "cancel_job", "list_runs", "get_observations", "create_finding", "review_finding", "list_findings",
                  "generate_report", "get_report", "list_reports", "render_report_pdf", "change_password", "logout",
                  "whoami"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
@@ -84,6 +89,7 @@ class AuthzBase(ServiceTestCase):
                                None, 1, False)
         self.svc.repo.record_analysis(self.run, [Observation("obs-authz", "run-authz", self.case.id, self.rec.id,
                                                              "metadata", "k", '"v"', t)])
+        self.job = self.svc.submit_analysis(self.examiner, self.rec.id, "exiftool")
         self.finding = self.svc.create_finding(self.examiner2, self.case.id, "authz finding", "d", "observation",
                                                ["obs-authz"])
         self.report = self.svc.generate_report(self.examiner, self.case.id)

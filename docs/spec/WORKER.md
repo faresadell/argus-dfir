@@ -1,0 +1,167 @@
+# Secure analysis worker (Phase 6)
+
+Status: implemented on branch `feature/phase6-secure-worker` (base `be7a629`). **Not production-ready.** This document
+separates what the test suite actually verified on the development host from what must be verified at deployment.
+
+## 1. Architecture
+
+```
+ client ──HTTPS──> API process                      PostgreSQL (or SQLite in dev)              worker process (root, host or VM)
+                   authenticates, authorizes,  ──>  analysis_jobs / analysis_job_events  <──   claim (lease) ─ re-authorize ─ verify hash
+                   audits, ENQUEUES                 (durable queue, append-only)                copy to private workspace ─ run in runc
+                   never executes a tool            analysis_runs / observations / custody      container ─ verify again ─ validate output
+                                                    analysis_run_provenance, run_raw_outputs    ─ record result + job state in ONE transaction
+                                                    worker_status_events  <───────────────────  report tool/backend availability
+```
+
+* The API (`services/api`) builds its service with `inprocess_analysis=False`; `Api()` refuses any other service, and a
+  static test (`tests/api/test_api_no_execution.py`) asserts the package imports no subprocess/sandbox/runner and references
+  no execution primitive. `/v1/tools` reports what workers reported (`unknown` when none did): the API never probes tools.
+* The worker (`services/worker`, `python -m argus_worker run|once|check|build-rootfs`) is the only component that starts tools.
+  It talks to the queue through the repository, the same layer the service uses: there is no separate worker API.
+  It holds no user credentials: it re-checks the requesting user from the user store and case membership at execution time
+  and acts under its own `worker:<id>` actor in the audit/custody chains.
+* Queue backend: the existing database (PostgreSQL target, SQLite for development/tests). No broker was introduced.
+
+## 2. Job lifecycle and queue guarantees
+
+States (last row of the append-only `analysis_job_events` is the state): `queued -> running <-> heartbeat -> succeeded | failed | cancelled`,
+with `cancel_requested` between a cancel request and the worker stopping, and `running/heartbeat -> queued` for retry/recovery.
+`JOB_TRANSITIONS` (core `models.py`) is checked by the repository inside the transaction that appends the event; an illegal
+transition raises. Job rows and events cannot be updated or deleted (PG triggers incl. TRUNCATE; SQLite triggers).
+
+| Guarantee | Mechanism | Verified by |
+|---|---|---|
+| Survives restarts | state lives in the database, nothing in memory | `test_jobs_survive_a_service_restart`, `test_worker_restart_between_claim_and_result` |
+| One active job per (evidence, tool) | checked in the submit transaction; duplicate submit returns the active job | contract + lifecycle tests |
+| No double execution | claim is serialized (PG advisory lock `argus:jobs`, SQLite `BEGIN IMMEDIATE`); result needs the live lease; `analysis_run_provenance.job_id` is UNIQUE | threaded contract test (SQLite), `test_concurrent_workers_run_each_job_exactly_once`; **PG lock path not run with a driver** |
+| Crash recovery | lease + heartbeat (`lease/3`); expired leases are requeued by the next claim with exponential back-off | `CrashRecovery` tests (controlled clock) |
+| Bounded retries | `max_attempts` (default 3); only infrastructure failures retry (sandbox unavailable/start failure, unexpected worker error, shutdown, lease expiry) | `Retries` tests |
+| No stale results | a worker that lost its lease cannot record a result, and its raw output is deleted | `test_stale_worker_result_is_discarded...` |
+| Cancellation | queued: immediate. Running: `cancel_requested` seen at the next heartbeat, container killed, job `cancelled`, **no run recorded** | lifecycle + real-container tests |
+| Back-pressure | `ARGUS_API_JOB_QUEUE_MAX` active jobs, then `503 queue_full` | contract + lifecycle tests |
+| Failure is never success | `succeeded` only if a run with status `completed` was recorded; timeout/killed/output_limit/parse failure/integrity failure record a run with that status and the job is `failed`; infrastructure failures record no run | `FailureSemantics`, `Integrity` |
+| Auditable | submitted/claimed/requeued/cancel_requested/cancelled/succeeded/failed are in the hash-chained audit log; heartbeats only in the events table | lifecycle tests |
+
+Retry classification: not-authorized-at-execution, integrity failure, unsupported file type, profile mismatch and every tool
+outcome are final. Clock assumption: leases compare UTC timestamps written by the API/worker hosts: keep them NTP-synchronised
+and keep `lease_s` much larger than skew (default 60 s).
+
+## 3. Execution profile and tool registry
+
+Clients send only an evidence id and a tool **name**; the server maps it to an allowlisted adapter, profile, limits and rootfs.
+Unknown or planned names are refused with `422` at submission, not queued. Supported profile:
+
+| Profile | Tool | File types | Limits (server-side) |
+|---|---|---|---|
+| `exiftool-metadata` | ExifTool (pinned rootfs, perl + ExifTool tree only) | jpeg, png, gif, tiff, webp, pdf | 60 s wall, 60 s CPU, 2 GiB memory, 16 MiB output, 64 pids, 256 MiB `/work`+`/tmp` each |
+
+No other tool is integrated (volatility3, yara, tshark, ... are *planned*, never reported available).
+
+## 4. Isolation (runc backend) — what is applied
+
+Per job, a fresh OCI bundle is generated and run with rootful `runc`:
+
+non-root uid/gid 65534; all capability sets empty; `no_new_privs`; read-only rootfs (no shell, no coreutils, no `/etc/passwd`);
+tmpfs `/work` and `/tmp` (size-capped, `nosuid,nodev,noexec`); the verified private evidence **copy** bind-mounted read-only at `/input`
+(`ro,noexec`) — the only host path visible; no `/sys`, no container-engine socket, no home or data directory; empty network namespace
+(no interface configured); pid/ipc/uts/mount/cgroup namespaces; cgroup memory/pids/cpu limits; rlimits CPU/FSIZE/NPROC/NOFILE/CORE=0;
+fixed environment with no `ARGUS_*` variables; seccomp **deny-list** (`argus-denylist-1`: mount family, ptrace, process_vm_*, bpf,
+unshare/setns, namespace-creating clone/clone3, keyrings, kernel modules, ...). The worker starts runc with a scrubbed environment.
+The rootfs is built by `python -m argus_worker build-rootfs`, its tree digest is stored in `MANIFEST.json`, re-verified before **every** job,
+and recorded in each run's provenance. If the self-test (a real container started with the real spec that must observe uid, empty caps,
+`no_new_privs`, seccomp mode 2, loopback-only network, read-only root, clean env) fails, the backend is unusable: the worker claims nothing
+and workers report the tool `unavailable`. **Fail closed.**
+
+`unsafe-local` (the Phase 3 rlimits + `unshare --net` runner) exists for development only. It needs `ARGUS_WORKER_ALLOW_UNSAFE=1`, is refused
+when `ARGUS_ENV=production`, reports `is_sandbox=false`, and runs (and the reports it feeds) are labelled "NOT a sandbox".
+
+## 5. Tested controls vs deployment-verified controls
+
+"Tested" = observed from inside a real runc container (or through a real worker + real container) by `tests/isolation/` on the
+development host (Firecracker VM, kernel 6.18, root, runc 1.5.1, cgroup v1). They SKIP LOUDLY, never pass silently, when runc is unusable.
+
+| Control | Status | Evidence |
+|---|---|---|
+| uid 65534, empty capabilities, `no_new_privs`, seccomp filter active | **Tested** | `IdentityAndPrivileges`; self-test |
+| Privileged syscalls (mount, chroot, ...) fail | **Tested** | `test_privileged_syscalls_fail` |
+| seccomp is what blocks ptrace / namespace clone | **Tested** with a control experiment (same call succeeds without the filter) | `SeccompControl` |
+| Host files invisible; container-engine sockets unreachable; no host secrets in env | **Tested** (probe of `/etc/shadow`, a host marker file, docker/containerd sockets, env) | `FilesystemBoundary`, worker `hostile` test |
+| Rootfs and `/input` read-only; original evidence cannot be modified by the tool; `/input` not executable | **Tested** | `FilesystemBoundary`, worker `hostile` test |
+| Disk quota (tmpfs cap) and per-file size limit | **Tested** | `test_disk_limit_...`, `ResourceLimits` |
+| Network: no interface beyond loopback, no external connect | **Tested** | `NetworkBoundary`, worker `hostile` test |
+| pids limit (fork bomb contained, no leftover processes) | **Tested** | `test_fork_bomb_is_contained...` |
+| Memory limit (OOM kill → failed run, no observations) | **Tested** | `test_memory_*` |
+| CPU **time** limit (rlimit) | **Tested** | `test_cpu_time_limit` |
+| Output size limit | **Tested** | `test_output_limit*` |
+| Wall-clock timeout kills and cleans up the container | **Tested** | `test_timeout_*` |
+| Cancellation kills the container promptly | **Tested** | `test_cancel_kills_running_container` |
+| Tampered rootfs refused (fail closed) | **Tested** | `FailClosed`, `RootfsTamper` |
+| Cleanup of containers, bundles and workspaces | **Tested** (no leftovers after runs, timeouts, cancels) | worker runc tests |
+| Hash verification before/after; copy-only execution; results discarded on integrity failure | **Tested** (logic with a test-double backend, and through real containers) | `Integrity`, `RealExifTool` |
+| CPU **quota** (cgroup `cpu.cfs_quota`) actually throttling | **NOT tested** (configured only) | — |
+| cgroup v2 hosts | **NOT tested** (host is cgroup v1) | — |
+| User namespaces | **NOT supported/verified**: the mapping failed on the dev host (`remount-private ... permission denied`); `user_namespace=True` exists as an off-by-default option and its spec is unit-tested only | — |
+| AppArmor / SELinux | **NOT configured** | — |
+| Allow-list seccomp | **NOT built**: the profile is a deny-list; anything not listed is allowed | — |
+| Rootless runc / rootless containers | **NOT configured or tested** | — |
+| Kernel/runc escape vulnerabilities, side channels | **Out of scope; cannot be tested here** | — |
+| Separate DB roles for API and worker, filesystem permissions of the rootfs/evidence store, host patching | **Deployment verification** | see §7 |
+
+## 6. Provenance and untrusted output
+
+Each run records tool name/version, container argv, adapter version, limits, job id, worker, attempt, backend, rootfs digest, the
+isolation report actually applied (derived from the spec that ran), start/finish times, exit code, before/after evidence hashes,
+and the SHA-256 of raw stdout. Raw stdout/stderr bytes are stored separately (`ARGUS_WORKER_RAW_DIR`, 0600, size-capped, hash in
+`run_raw_outputs`); observations are *derived* from them and bounded (≤5000, key ≤512, value ≤16 KiB, JSON-valid, known kinds), and a
+parser exception is a failed run. Nothing from tool output is executed, rendered or used as a path. Reports list jobs that never produced
+a run, pending jobs, non-completed runs, and runs executed by a non-sandbox backend. Orphan raw-output files (crash between file write
+and database commit) are harmless but not swept.
+
+## 7. Deployment prerequisites (checklist — NOT verified here)
+
+1. Worker on a dedicated host/VM, running as root (rootful runc), separate from the API host; the API runs unprivileged.
+2. `runc` installed (tested: 1.5.1, libseccomp 2.5.5), cgroup memory+pids controllers, `ARGUS_WORKER_RUNC` if not on `PATH`.
+3. Rootfs built with `build-rootfs`, directory root-owned and not writable by anyone else; ExifTool tree obtained from a source you trust.
+4. `python -m argus_worker check` must exit 0 on the target host (it runs the container self-test). Run it after every kernel/runc update.
+5. Separate database roles for API and worker (`deploy/postgres/grants.sql` grants one role; splitting it is **not done**). The worker needs
+   read access to the evidence store and write access only to the raw-output store and its work/state directories.
+6. NTP on all hosts; TLS to PostgreSQL; `ARGUS_ENV=production` (which forbids `unsafe-local`).
+7. Monitor `worker_status_events` freshness; alert when no worker reports a tool available.
+8. Review: licences of runc/libseccomp/ExifTool (docs/LICENSE_MATRIX.md, all OPEN), PostgreSQL path with a real `psycopg` (never run in this environment).
+
+## 8. Configuration (`.env.example`)
+
+`ARGUS_WORKER_BACKEND` (`runc` default | `unsafe-local`), `ARGUS_WORKER_ALLOW_UNSAFE`, `ARGUS_WORKER_ROOTFS_DIR`, `ARGUS_WORKER_RUNC`,
+`ARGUS_WORKER_STATE_DIR`, `ARGUS_WORKER_WORK_DIR`, `ARGUS_WORKER_RAW_DIR`, `ARGUS_WORKER_ID`, `ARGUS_WORKER_LEASE_SECONDS` (15..3600),
+`ARGUS_WORKER_POLL_SECONDS`, `ARGUS_WORKER_STATUS_SECONDS`, `ARGUS_WORKER_BACKOFF_SECONDS`, `ARGUS_WORKER_CPUS`; plus the core `ARGUS_*`
+variables (database, data dir, auth). Invalid values fail at startup.
+
+## 9. Local development
+
+```
+export PYTHONPATH=packages/core:services/api:services/worker
+export ARGUS_WORKER_ROOTFS_DIR=/var/lib/argus/rootfs-exiftool          # must not exist yet
+python -m argus_worker build-rootfs --exiftool /path/to/exiftool/exiftool
+python -m argus_worker check                                            # exit 0 only if secure execution is possible
+python -m argus_api &                                                   # enqueues only
+python -m argus_worker run                                              # executes
+# no runc? development only:  ARGUS_WORKER_BACKEND=unsafe-local ARGUS_WORKER_ALLOW_UNSAFE=1  (NOT a sandbox)
+scripts/run_tests.sh                                                    # includes tests/isolation (skips loudly without runc) and tests/worker
+```
+
+## 10. Threat model and residual risks
+
+Assumed attacker: a malicious evidence file exploiting the analysis tool (code execution inside the tool), and a tool whose output is hostile.
+Mitigations are §4–§6. Residual risks, stated plainly: (1) the worker runs as **root** and the container shares the host kernel: a kernel or
+runc escape is a host-root compromise (no user namespace, no LSM, deny-list seccomp); (2) the worker has database and evidence-store access,
+so a worker-host compromise exposes them; (3) one shared DB role; (4) the seccomp deny-list permits every syscall not listed; (5) single-node
+claim fairness is FIFO only, no priorities/quotas per case; (6) heartbeats rely on synchronized clocks; (7) cancel latency is bounded by the
+heartbeat interval (≤ lease/3) plus the 50 ms poll of the container wait loop; (8) PostgreSQL code paths (including the advisory lock) were
+checked against a real server only by `PREPARE` and migrations — never executed through a driver; (9) only one profile/tool exists.
+
+## 11. Deferred
+
+Allow-list seccomp and AppArmor profile, rootless/user-namespace mode, split DB roles, cgroup-v2 verification, CPU-quota measurement,
+more tools/profiles, orphan raw-output sweeper, worker-side metrics endpoint, container-image (OCI image) distribution instead of a built rootfs,
+Docker Compose / systemd packaging.

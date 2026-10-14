@@ -1,0 +1,369 @@
+"""The analysis worker.
+
+Lifecycle of one job (all state changes go through the repository, which validates transitions, checks the lease
+and writes the audit trail):
+
+  claim (lease) -> re-authorize the requester -> verify original evidence hash -> identify type -> copy to a private
+  workspace while hashing -> run the allowlisted tool in the isolation backend (heartbeats extend the lease; a
+  cancel request or lost lease kills the container) -> verify the original again and re-hash the working copy ->
+  validate and parse the untrusted output -> store raw output separately -> record run + observations + provenance +
+  final job state in ONE transaction.
+
+Retry policy: only infrastructure failures (sandbox unavailable or failed to start, unexpected worker error,
+shutdown) are released back to the queue, with exponential back-off and a bounded number of attempts. Outcomes that
+are properties of the evidence or tool (timeout, OOM kill, non-zero exit, unparsable output, integrity failure,
+unsupported file type, authorization loss) are final and are recorded as such. A job that did not produce a recorded
+run never becomes "succeeded".
+
+The worker holds no user credentials: it uses `EvidenceService.verify_as` with its own `worker:<id>` actor after
+re-checking, from the user store and case membership, that the requesting user may still run analyses.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Optional
+
+from argus_core.analysis import identify
+from argus_core.analysis.adapter import ToolInfo
+from argus_core.analysis.filetype import KIND_EXT
+from argus_core.auth import ROLE_PERMISSIONS, Permission, Role
+from argus_core.errors import (EvidenceIntegrityError, LeaseLostError, NotFoundError, ToolUnavailableError,
+                               ValidationError)
+from argus_core.models import AnalysisRun, JobView, Observation, RunProvenance
+from argus_core.sandbox.backend import Backend, SandboxStartError, SandboxUnavailable
+
+from .rawstore import RawStore
+from .settings import WorkerSettings
+
+log = logging.getLogger("argus.worker")
+_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+CHUNK = 1 << 20
+MAX_OBS, MAX_KEY, MAX_VALUE = 5000, 512, 16384
+OBS_KINDS = frozenset({"metadata", "tool_message"})
+
+
+class Worker:
+    def __init__(self, svc, backend: Backend, settings: WorkerSettings) -> None:
+        self.svc, self.backend, self.cfg = svc, backend, settings
+        self.repo = svc.repo
+        self.actor = f"worker:{settings.worker_id}"
+        self.raw = RawStore(settings.raw_dir)
+        settings.work_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(settings.work_dir, 0o700)
+        self.stop = threading.Event()
+        self._versions: dict = {}        # (tool, rootfs digest) -> version
+        self._last_status = 0.0
+        self._last_status_doc: Optional[str] = None
+        self.started_at = svc.clock()
+
+    # ---- status reporting (the API reads this; it never probes tools itself) -------------------------------------
+    def _tool_infos(self) -> tuple[dict, dict]:
+        st = self.backend.status()
+        tools: dict = {}
+        for name in self.svc.registry.names():
+            ad = self.svc.registry.get(name)
+            if not st.ok:
+                tools[name] = {"available": False, "reason": "isolation backend not usable: " + "; ".join(st.reasons)[:250]}
+                continue
+            try:
+                tools[name] = {"available": True, "version": self._version(ad, st), "profile": ad.profile}
+            except (ToolUnavailableError, SandboxUnavailable, SandboxStartError) as e:
+                tools[name] = {"available": False, "reason": str(e)[:250]}
+        return tools, {"ok": st.ok, "reasons": list(st.reasons), "checks": st.checks}
+
+    def _version(self, adapter, st) -> str:
+        key = (adapter.name, st.rootfs_sha256, self.backend.name)
+        if key in self._versions:
+            return self._versions[key]
+        if self.backend.uses_container_paths:
+            with tempfile.TemporaryDirectory(prefix="argus-ver-", dir=self.cfg.work_dir) as d:
+                os.chmod(d, 0o755)
+                r = self.backend.run(run_id="version", argv=adapter.container_version_argv(), input_dir=d,
+                                     limits=type(adapter.limits)(timeout_s=20, cpu_s=20, memory_bytes=256 * 1024**2,
+                                                                 max_output_bytes=4096, pids=16, work_bytes=1024**2))
+            version = r.result.stdout.decode("utf-8", "replace").strip()
+            if r.result.exit_code != 0 or not version or len(version) > 32 or not version.replace(".", "").isdigit():
+                raise ToolUnavailableError(f"{adapter.name} did not report a version inside the sandbox "
+                                           f"(exit={r.result.exit_code})")
+        else:
+            version = adapter.probe().version
+        self._versions[key] = version
+        return version
+
+    def report_status(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._last_status < self.cfg.status_s:
+            return
+        self._last_status = now
+        st = self.backend.status(refresh=True)
+        tools, sandbox = self._tool_infos()
+        doc = {"backend": self.backend.name, "is_sandbox": bool(self.backend.is_sandbox), "sandbox": sandbox,
+               "rootfs_sha256": st.rootfs_sha256, "runtime": st.runtime_version, "started_at": self.started_at,
+               "tools": tools}
+        self.repo.record_worker_status(self.cfg.worker_id, self.svc.clock(), doc)
+
+    def usable(self) -> bool:
+        return bool(self.backend.status().ok)
+
+    # ---- main loop ------------------------------------------------------------------------------------------------
+    def run_forever(self) -> None:
+        log.info("worker %s starting (backend=%s sandbox=%s)", self.cfg.worker_id, self.backend.name, self.backend.is_sandbox)
+        self.report_status(force=True)
+        while not self.stop.is_set():
+            try:
+                self.report_status()
+                if not self.usable():
+                    log.error("isolation backend not usable; not claiming jobs: %s", self.backend.status().reasons)
+                    self.stop.wait(self.cfg.poll_s * 5)
+                    continue
+                if not self.run_once():
+                    self.stop.wait(self.cfg.poll_s)
+            except Exception:  # noqa: BLE001 - the loop must survive anything; the job lease protects the queue
+                log.exception("worker loop error")
+                self.stop.wait(self.cfg.poll_s)
+        log.info("worker %s stopped", self.cfg.worker_id)
+
+    def run_once(self) -> bool:
+        """Claim and fully process at most one job. Returns False when nothing was claimable. A worker whose isolation
+        backend is not usable claims nothing (fail closed) so queued work is not burned through attempts."""
+        if not self.usable():
+            return False
+        view, appended = self.repo.claim_job(self.cfg.worker_id, self.svc.clock(), self.cfg.lease_s,
+                                             backoff_base_s=self.cfg.backoff_s)
+        self.svc._anchor(appended)
+        if view is None:
+            return False
+        self.process(view)
+        return True
+
+    # ---- one job ---------------------------------------------------------------------------------------------------
+    def authorize(self, v: JobView) -> Optional[str]:
+        """Re-check, at execution time, that the requester may still run analyses on this evidence. Returns a reason
+        string when NOT authorized. Fails closed on any missing information."""
+        j = v.job
+        if not j.requested_by.startswith("user:"):
+            return "requester_not_a_user"
+        try:
+            user = self.repo.get_user(j.requested_by[len("user:"):])
+        except NotFoundError:
+            return "requester_not_found"
+        if user.disabled:
+            return "requester_disabled"
+        perms = set()
+        for r in user.roles:
+            try:
+                perms |= ROLE_PERMISSIONS.get(Role(r), frozenset())
+            except ValueError:
+                continue
+        if Permission.ANALYSIS_RUN not in perms:
+            return "requester_lacks_permission"
+        if not self.repo.has_case_access(j.case_id, j.requested_by):
+            return "case_access_revoked"
+        try:
+            ev = self.repo.get_evidence(j.evidence_id)
+        except NotFoundError:
+            return "evidence_not_found"
+        if ev.case_id != j.case_id:
+            return "evidence_not_in_case"
+        return None
+
+    def _fail(self, v: JobView, reason: str, **detail) -> None:
+        self.svc._anchor(self.repo.fail_job(v.job.id, self.cfg.worker_id, self.svc.clock(), reason, detail))
+        log.warning("job %s failed: %s", v.job.id, reason)
+
+    def _release(self, v: JobView, reason: str, detail: Optional[dict] = None) -> None:
+        try:
+            view, ap = self.repo.release_job(v.job.id, self.cfg.worker_id, self.svc.clock(), retryable=True,
+                                             reason=reason, detail=detail or {}, backoff_base_s=self.cfg.backoff_s)
+            self.svc._anchor(ap)
+            log.warning("job %s released (%s) -> %s", v.job.id, reason, view.state)
+        except LeaseLostError:
+            log.warning("job %s: lease already lost while releasing", v.job.id)
+
+    def process(self, v: JobView) -> None:
+        job = v.job
+        user_cancel, kill, lost = threading.Event(), threading.Event(), threading.Event()
+        hb_stop = threading.Event()
+        hb = threading.Thread(target=self._heartbeat, args=(v, hb_stop, user_cancel, kill, lost), daemon=True)
+        hb.start()
+        ws = Path(tempfile.mkdtemp(prefix="job-", dir=self.cfg.work_dir))
+        os.chmod(ws, 0o700)
+        try:
+            self._process(v, ws, user_cancel, kill, lost)
+        except LeaseLostError:
+            log.warning("job %s: lease lost; abandoning without recording anything", job.id)
+        except Exception as e:  # noqa: BLE001
+            log.exception("job %s: unexpected worker error", job.id)
+            if not lost.is_set():
+                self._release(v, f"worker_error:{type(e).__name__}")
+        finally:
+            hb_stop.set()
+            hb.join(timeout=5)
+            shutil.rmtree(ws, ignore_errors=True)
+
+    def _heartbeat(self, v, stop, user_cancel, kill, lost) -> None:
+        last_ok = time.monotonic()
+        while not stop.wait(self.cfg.heartbeat_s):
+            try:
+                cur = self.repo.heartbeat_job(v.job.id, self.cfg.worker_id, self.svc.clock(), self.cfg.lease_s)
+                last_ok = time.monotonic()
+                if cur.state == "cancel_requested":
+                    user_cancel.set()
+                    kill.set()
+            except LeaseLostError:
+                lost.set()
+                kill.set()
+                return
+            except Exception:  # noqa: BLE001 - transient database trouble: keep trying until the lease would be gone
+                log.exception("heartbeat failed for job %s", v.job.id)
+                if time.monotonic() - last_ok > self.cfg.lease_s:
+                    lost.set()
+                    kill.set()
+                    return
+            if self.stop.is_set():
+                kill.set()
+
+    def _process(self, v: JobView, ws: Path, user_cancel, kill, lost) -> None:
+        job, svc, repo = v.job, self.svc, self.repo
+        reason = self.authorize(v)
+        if reason:
+            svc._anchor(repo.append_audit(svc.clock(), self.actor, "analysis_rejected", "evidence", job.evidence_id,
+                                          {"job_id": job.id, "tool": job.tool, "reason": reason}))
+            return self._fail(v, "not_authorized_at_execution", why=reason)
+        try:
+            adapter = svc.registry.get(job.tool)
+        except ValidationError:
+            return self._fail(v, "tool_not_integrated")
+        if adapter.profile != job.profile:
+            return self._fail(v, "profile_mismatch", expected=adapter.profile)
+        st = self.backend.status()
+        if not st.ok:
+            return self._release(v, "sandbox_unavailable", {"reasons": list(st.reasons)[:5]})
+        try:
+            version = self._version(adapter, st)
+        except (ToolUnavailableError, SandboxUnavailable, SandboxStartError) as e:
+            return self._release(v, "tool_unavailable", {"message": str(e)[:200]})
+
+        rec = repo.get_evidence(job.evidence_id)
+        pre = svc.verify_as(self.actor, job.evidence_id, "pre_job")   # fail closed: mismatch quarantines the item
+        if pre.result != "match" or pre.state_after != "available":
+            svc._anchor(repo.append_audit(svc.clock(), self.actor, "analysis_access_denied", "evidence",
+                                          job.evidence_id, {"job_id": job.id, "result": pre.result, "state": pre.state_after}))
+            return self._fail(v, "evidence_integrity_failed", result=pre.result)
+        svc._anchor(repo.append_audit(svc.clock(), self.actor, "analysis_access_granted", "evidence", job.evidence_id,
+                                      {"job_id": job.id, "purpose": f"analysis:{job.tool}"}))
+        src = svc.store.path_for(rec.storage_relpath)
+        ft = identify(src, rec.original_filename)
+        if not adapter.accepts(ft):
+            svc._anchor(repo.append_audit(svc.clock(), self.actor, "analysis_rejected", "evidence", job.evidence_id,
+                                          {"job_id": job.id, "tool": job.tool, "reason": "unsupported_file_type", "detected": ft.kind}))
+            return self._fail(v, "unsupported_file_type", detected=ft.kind)
+
+        in_dir = ws / "input"
+        in_dir.mkdir(mode=0o755)
+        os.chmod(in_dir, 0o755)
+        name = "input" + KIND_EXT[ft.kind]
+        inp = in_dir / name
+        h = hashlib.sha256()
+        with open(src, "rb") as s, open(inp, "xb") as d:
+            for blk in iter(lambda: s.read(CHUNK), b""):
+                h.update(blk)
+                d.write(blk)
+        os.chmod(inp, 0o444)
+        copy_sha = h.hexdigest()
+        if copy_sha != rec.sha256:
+            svc.verify_as(self.actor, job.evidence_id, "post_job")
+            return self._fail(v, "evidence_changed_before_copy")
+
+        argv = self.backend.argv_for(adapter, ToolInfo("", version, ()) if self.backend.uses_container_paths else adapter.probe(),
+                                     str(in_dir), name)
+        started = svc.clock()
+        run_id = str(uuid.uuid4())
+        try:
+            sr = self.backend.run(run_id=run_id, argv=argv, input_dir=str(in_dir), limits=adapter.limits, cancel=kill)
+        except SandboxUnavailable as e:
+            return self._release(v, "sandbox_unavailable", {"message": str(e)[:200]})
+        except SandboxStartError as e:
+            return self._release(v, "sandbox_start_failed", {"message": str(e)[:200]})
+        res = sr.result
+        if lost.is_set():
+            log.warning("job %s: lease lost during execution; discarding the result", job.id)
+            return
+        if user_cancel.is_set():
+            svc._anchor(repo.finish_cancelled(job.id, self.cfg.worker_id, svc.clock(), {"stopped_during": "execution"}))
+            return
+        if self.stop.is_set() and kill.is_set():
+            return self._release(v, "worker_shutdown")
+
+        post = svc.verify_as(self.actor, job.evidence_id, "post_job")
+        h2 = hashlib.sha256()
+        with open(inp, "rb") as f:
+            for blk in iter(lambda: f.read(CHUNK), b""):
+                h2.update(blk)
+        copy_unchanged = h2.hexdigest() == copy_sha
+        finished = svc.clock()
+        parsed = None
+        if post.result != "match":
+            status, error = "invalid_integrity", "evidence failed post-run verification; results discarded"
+        elif not copy_unchanged:
+            status, error = "invalid_integrity", "the working copy changed during the run; results discarded"
+        elif res.timed_out:
+            status, error = "timeout", f"killed after {adapter.limits.timeout_s}s"
+        elif res.output_limit:
+            status, error = "output_limit", "tool output exceeded the size limit"
+        elif res.signal is not None:
+            status, error = "killed", f"terminated by signal {res.signal}"
+        else:
+            try:
+                parsed = adapter.parse(res)
+                bad = self._validate(parsed)
+                status, error = ("failed", bad) if bad else (("failed", parsed.error) if parsed.failed else ("completed", ""))
+            except Exception as e:  # noqa: BLE001 - the output is untrusted: a parser blow-up is a failed run
+                parsed, status, error = None, "failed", f"output could not be processed ({type(e).__name__})"
+        use = parsed if status == "completed" else None
+        obs = [Observation(str(uuid.uuid4()), run_id, rec.case_id, job.evidence_id, o.kind, o.key, o.value_json, finished)
+               for o in (use.observations if use else [])]
+        iso = dict(sr.isolation)
+        run = AnalysisRun(run_id, rec.case_id, job.evidence_id, job.tool, version,
+                          (f"{self.backend.name}:{adapter.container_argv('/input/x')[1]}" if self.backend.uses_container_paths else adapter.probe().path),
+                          adapter.adapter_version, status, job.requested_by, started, finished, rec.sha256,
+                          post.computed_sha256 or "0" * 64, [str(a) for a in argv], res.exit_code, ft.as_dict(),
+                          {**adapter.limits.as_dict(), "network_isolated": res.network_isolated,
+                           "backend": self.backend.name}, _CTRL.sub("?", res.stderr[:2000].decode("utf-8", "replace")),
+                          error[:1000], hashlib.sha256(res.stdout).hexdigest(), len(obs), bool(use and use.truncated))
+        prov = RunProvenance(run_id, job.id, self.cfg.worker_id, v.attempt, self.backend.name,
+                             iso.get("rootfs_sha256", ""), job.profile, iso)
+        raws = [self.raw.write(run_id, "stdout", res.stdout, res.output_limit),
+                self.raw.write(run_id, "stderr", res.stderr, len(res.stderr) >= 64 * 1024)]
+        try:
+            svc._anchor(repo.record_job_result(job.id, self.cfg.worker_id, svc.clock(), run, obs, prov, raws))
+        except LeaseLostError:
+            log.warning("job %s: lease lost before the result could be recorded; result discarded", job.id)
+            shutil.rmtree(self.raw.root / run_id, ignore_errors=True)
+            return
+        log.info("job %s finished: run %s status=%s observations=%d", job.id, run_id, status, len(obs))
+
+    @staticmethod
+    def _validate(parsed) -> str:
+        """Observations come from untrusted output: bound their number, kinds, key/value sizes and JSON validity."""
+        if len(parsed.observations) > MAX_OBS:
+            return "too many observations"
+        for o in parsed.observations:
+            if o.kind not in OBS_KINDS or not isinstance(o.key, str) or not o.key or len(o.key) > MAX_KEY \
+                    or not isinstance(o.value_json, str) or len(o.value_json) > MAX_VALUE:
+                return "invalid observation from tool output"
+            try:
+                json.loads(o.value_json)
+            except ValueError:
+                return "observation value is not valid JSON"
+        return ""

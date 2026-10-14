@@ -47,6 +47,7 @@ def _clean_env() -> dict:
 class RuncBackend:
     name = "runc"
     is_sandbox = True
+    uses_container_paths = True
 
     def __init__(self, *, base_dir: str, state_dir: str, runc: Optional[str] = None, cpus: float = 1.0,
                  user_namespace: bool = False) -> None:

@@ -36,8 +36,9 @@ class SandboxRun:
 class Backend(Protocol):
     name: str
     is_sandbox: bool
+    uses_container_paths: bool   # True: the tool runs in its own rootfs and sees /input/<name> (adapter.container_argv)
 
-    def status(self) -> BackendStatus: ...
+    def status(self, *, refresh: bool = False) -> BackendStatus: ...
 
     def argv_for(self, adapter, tool_info, input_dir: str, input_name: str) -> list: ...
 

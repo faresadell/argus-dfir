@@ -78,3 +78,10 @@ statement; the Python `PostgresRepository` itself still has NOT been run with a 
 - One tool, six kinds. No archive expansion, no derived evidence, no job queue (analysis runs synchronously).
 - The membership/permission checks and the repository both enforce "author cannot review" (defense in depth), but a DB
   trigger for it does not exist.
+
+
+## Phase 6 note: where analysis runs now
+`EvidenceService.run_analysis` (rlimits + `unshare --net`, NOT a sandbox) remains for the CLI/development and is disabled with
+`inprocess_analysis=False` (the API and the worker both construct the service that way). Server-side execution is the job queue plus the
+worker in `docs/spec/WORKER.md`: the same verify -> identify -> copy -> run -> verify -> record sequence, but the tool runs in a per-job runc
+container, results and job state are recorded in one transaction, and tool availability is reported by workers.

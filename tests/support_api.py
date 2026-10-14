@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-for p in (ROOT / "packages" / "core", ROOT / "services" / "api", ROOT / "tests"):
+for p in (ROOT / "packages" / "core", ROOT / "services" / "api", ROOT / "services" / "worker", ROOT / "tests"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -39,7 +39,8 @@ def make_service(tmp: Path):
     from argus_core.service import EvidenceService
     from argus_core.session_auth import PasswordSessionAuthenticator
     hasher = Argon2idHasher(Argon2Params(64, 1, 1), production=False)
-    return EvidenceService.open(tmp / "data", lambda repo: PasswordSessionAuthenticator(repo, hasher=hasher))
+    return EvidenceService.open(tmp / "data", lambda repo: PasswordSessionAuthenticator(repo, hasher=hasher),
+                                inprocess_analysis=False)
 
 
 class Server:
@@ -69,7 +70,6 @@ class Server:
     def stop(self):
         self.server.should_exit = True
         self.thread.join(5)
-        self.app.api.jobs.shutdown()
 
 
 class ApiTestCase(unittest.TestCase):
@@ -95,6 +95,9 @@ class ApiTestCase(unittest.TestCase):
             cls.http.verify = cls.certfile
             cls.http.trust_env = False  # REQUESTS_CA_BUNDLE / proxy variables would override the pinned test certificate
         cls.base = cls.srv.base
+        cls.worker = None
+        if getattr(cls, "with_worker", False):
+            cls.start_worker()
         cls.tokens = {}
         cls.tokens["root.admin"] = cls.login_token("root.admin", PW)
         for name in ("alice", "bob"):
@@ -104,7 +107,38 @@ class ApiTestCase(unittest.TestCase):
             cls.tokens[name] = cls.login_token(name, upw(name))
 
     @classmethod
+    def start_worker(cls):
+        """An analysis worker in a background thread of the TEST process, over the same database. It uses the real runc
+        sandbox when this host can run it; otherwise the explicit unsafe-local backend (NOT a sandbox) so the API/queue
+        flow is still exercised. `cls.worker_backend` says which one ran."""
+        import support_sandbox
+        from argus_worker.settings import WorkerSettings
+        from argus_worker.worker import Worker
+        backend, _reason = support_sandbox.runc_backend()
+        if backend is None:
+            from argus_core.sandbox.unsafe import UnsafeLocalBackend
+            backend = UnsafeLocalBackend()
+        cls.worker_backend = backend.name
+        st = WorkerSettings("api-test-worker", backend.name, None, None, cls.tmp / "wstate", cls.tmp / "wwork",
+                            cls.tmp / "wraw", lease_s=30, poll_s=0.2, status_s=5, backoff_s=1, cpus=1.0,
+                            heartbeat_override=0.2)
+        cls.worker = Worker(cls.svc, backend, st)
+        cls.worker_thread = threading.Thread(target=cls.worker.run_forever, daemon=True)
+        cls.worker_thread.start()
+        for _ in range(200):
+            if cls.svc.repo.latest_worker_statuses():
+                break
+            time.sleep(0.05)
+
+    @classmethod
+    def stop_worker(cls):
+        if getattr(cls, "worker", None):
+            cls.worker.stop.set()
+            cls.worker_thread.join(15)
+
+    @classmethod
     def tearDownClass(cls):
+        cls.stop_worker()
         cls.srv.stop()
         force_remove(cls.tmp)
 

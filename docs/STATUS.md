@@ -1,6 +1,6 @@
 # Project Status (honest ledger)
 
-Updated: 2026-10-12 (Phase 5)
+Updated: 2026-10-14 (Phase 6)
 
 ## Implemented and tested
 Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/spec/EVIDENCE_INGEST.md, docs/spec/POSTGRES.md.
@@ -33,13 +33,19 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
   analysis jobs, observations, findings/review, reports + download, tool catalog, health/readiness, OpenAPI. Bearer sessions only (no cookies, no CSRF surface),
   rate limits, trusted-proxy address handling, TLS/proxy configuration that fails closed, strict validation, uniform errors. **Not production-ready**:
   per-process rate limits/jobs, TLS only verified with a throw-away certificate, analysis not in a separate sandbox, no frontend.
+- Phase 6 (branch `feature/phase6-secure-worker`, based on Phase 5 head `be7a629`; not merged; spec: docs/spec/WORKER.md):
+  durable DB-backed job queue (migration `0004`, append-only, leases/heartbeats/bounded retries/cancel/crash recovery), a separate analysis worker
+  (`services/worker`), per-job runc containers (non-root, no caps, read-only rootfs + evidence copy, no network, cgroup/rlimit limits, seccomp deny-list),
+  fail-closed backend self-test, provenance + raw-output separation, API enqueues only (`/v1/jobs/{id}/cancel`, worker-reported tool status). Container
+  boundaries were observed from inside real containers on the dev host (see WORKER.md §5 for exactly which). **Not production-ready**: root worker, no user
+  namespace/AppArmor/allow-list seccomp, shared DB role, PostgreSQL path never run with a driver.
 - Phase 1 is NOT marked production-ready: see "Manual steps" in docs/spec/POSTGRES.md.
 - Tests: run `scripts/run_tests.sh`; results are recorded in the latest commit/report, skipped tests are listed by the runner.
 
 ## Not implemented yet (do not assume)
 MFA, SSO/OIDC, a user directory beyond local accounts, independent anchors (anchor log is a local file,
-not an independent boundary), a full sandbox for analyzers (container/seccomp/user separation), more tool adapters, resumable upload sessions, derived-evidence creation,
-web UI (the API exists; no frontend), a durable job queue/worker, plugin SDK/test kit, Capability Registry generator.
+not an independent boundary), hardening of the analyzer sandbox beyond Phase 6 (user namespaces, AppArmor, allow-list seccomp, rootless), more tool adapters, resumable upload sessions, derived-evidence creation,
+web UI (the API exists; no frontend), plugin SDK/test kit, Capability Registry generator.
 All 21 forensic modules: NOT STARTED.
 
 ## Written, not yet executed

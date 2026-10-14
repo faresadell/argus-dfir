@@ -16,8 +16,9 @@ from .backend import BackendStatus, SandboxRun
 class UnsafeLocalBackend:
     name = "unsafe-local"
     is_sandbox = False
+    uses_container_paths = False
 
-    def status(self) -> BackendStatus:
+    def status(self, *, refresh: bool = False) -> BackendStatus:
         net = network_isolation_available()
         return BackendStatus(True, self.name, ("NOT a sandbox: no filesystem, process or syscall isolation",),
                              {"network_namespace": net}, "", "", False)

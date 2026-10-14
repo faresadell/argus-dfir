@@ -208,11 +208,16 @@ class ObservationPage(BaseModel):
 
 
 class JobOut(BaseModel):
+    """A durable analysis job. `error.reason` is a short machine code chosen by ARGUS (never tool output)."""
     id: str
     evidence_id: str
     tool: str
-    status: Literal["queued", "running", "succeeded", "failed"]
+    profile: str
+    status: Literal["queued", "running", "cancelling", "succeeded", "failed", "cancelled"]
+    attempt: int
+    max_attempts: int
     created_at: str
+    updated_at: str
     finished_at: Optional[str] = None
     run_id: Optional[str] = None
     error: Optional[dict[str, str]] = None
@@ -270,6 +275,12 @@ class ToolOut(BaseModel):
     license_note: Optional[str] = None
     note: Optional[str] = None
     reason: Optional[str] = Field(default=None, description="Only shown to admins.")
+    state: Optional[Literal["available", "unavailable", "unknown", "planned"]] = Field(
+        default=None, description="As REPORTED BY WORKERS. `unknown` = no worker has reported recently; the API never probes tools.")
+    profile: Optional[str] = None
+    backend: Optional[str] = None
+    sandboxed: Optional[bool] = None
+    workers_reporting: Optional[int] = None
 
 
 class HealthOut(BaseModel):

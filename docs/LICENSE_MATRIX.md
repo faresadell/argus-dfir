@@ -19,6 +19,7 @@ Verdict values: ALLOWED, ALLOWED-WITH-CONDITIONS, OPEN, REJECTED.
 | Suricata | PCAP/IDS | GPL-2.0 | OPEN | Optional |
 | YARA, pefile, LIEF, capa, FLOSS, oletools | Static analysis | BSD, MIT, Apache variants | OPEN | |
 | ExifTool | Metadata | Artistic/GPL | OPEN | Integrated as an external process (adapter `exiftool`), NOT vendored or redistributed; tested with 13.59 cloned from the project's GitHub repo. Verdict stays OPEN until the license text is checked. |
+| runc, libseccomp | Container runtime for the analysis worker | Apache 2.0 (runc), LGPL-2.1 (libseccomp) as far as known | OPEN | Used as external binaries on the worker host (tested: runc 1.5.1), NOT bundled or redistributed; licence texts not verified |
 | Hayabusa, Chainsaw | Sigma on EVTX | GPL-3.0 | OPEN | Alternative: pySigma plus own evaluator |
 | Velociraptor, Dissect | Collection, analysis | AGPL | OPEN | Evaluate actual obligations; import-only of their output is the fallback |
 | MemProcFS | Memory | AGPL | OPEN | Volatility is primary |

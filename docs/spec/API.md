@@ -49,8 +49,10 @@ and send the header itself.
 | GET | `/v1/evidence/{evidence_id}/custody` | Bearer | Chain-of-custody history | - |
 | GET | `/v1/evidence/{evidence_id}/custody/verification` | Bearer | Verify the custody hash chain against the external anchors | - |
 | GET | `/v1/audit/verification` | Bearer | Verify the global audit chain (admin) | - |
-| POST | `/v1/evidence/{evidence_id}/analyses` | Bearer | Start an analysis job (verify, isolated tool run on a copy, verify again, record) | rate:sensitive, pre-check before body |
-| GET | `/v1/jobs/{job_id}` | Bearer | Job status (in-memory; lost on restart) | - |
+| POST | `/v1/evidence/{evidence_id}/analyses` | Bearer | Enqueue an analysis job (executed later by an isolated worker; this process never runs tools) | rate:sensitive, pre-check before body |
+| GET | `/v1/jobs/{job_id}` | Bearer | Job status (durable; survives restarts) | - |
+| POST | `/v1/jobs/{job_id}/cancel` | Bearer | Request cancellation (immediate if queued; a running job is stopped by its worker) | rate:sensitive, pre-check before body |
+| GET | `/v1/evidence/{evidence_id}/jobs` | Bearer | Analysis jobs of an evidence item | - |
 | GET | `/v1/evidence/{evidence_id}/analyses` | Bearer | Recorded analysis runs for an evidence item | - |
 | GET | `/v1/analyses/{run_id}/observations` | Bearer | Artifacts: what the tool reported, verbatim, paged | - |
 | POST | `/v1/cases/{case_id}/findings` | Bearer | Create a finding that cites observations (provenance) | - |
@@ -61,9 +63,17 @@ and send the header itself.
 | GET | `/v1/reports/{report_id}` | Bearer | A report with its JSON content | - |
 | GET | `/v1/reports/{report_id}/download` | Bearer | Download as JSON or PDF (attachment) | rate:sensitive |
 
-Jobs: `POST /v1/evidence/{id}/analyses` returns `202` with a job id; poll `GET /v1/jobs/{job_id}`. A job is visible only to
-the principal that created it (and unknown ids look the same as foreign ones). Jobs live in the process (lost on restart,
-the analysis run itself is recorded in the database); the queue is bounded (`503` when full).
+Jobs: `POST /v1/evidence/{id}/analyses` validates, authorizes and **enqueues** a durable job (`202`); it executes nothing.
+A separate worker process claims it (see `docs/spec/WORKER.md`). Poll `GET /v1/jobs/{job_id}`; status is one of `queued`,
+`running`, `cancelling`, `succeeded`, `failed`, `cancelled`. `succeeded` means a run was recorded with status `completed`;
+a recorded run that timed out, was killed, produced unparsable output or failed an integrity check makes the job `failed`
+(`run_id` still points at the recorded run). `error.reason` is an ARGUS-chosen code, never tool output. Jobs are visible
+only to members of the evidence's case (unknown ids look the same as foreign ones) and survive restarts. Submitting the
+same evidence+tool again while a job is active returns that job (no duplicate execution). Clients choose only the
+evidence and a tool NAME from the server allowlist; unknown or planned tools are refused with `422` at submission;
+executables, images, profiles, paths and arguments cannot be sent. `POST /v1/jobs/{id}/cancel` cancels a queued job
+immediately and asks the worker to stop a running one. The queue is bounded (`503 queue_full`). If no worker has reported
+recently, `GET /v1/tools` shows the tool as `state: "unknown"` (never "available"): the API process does not probe tools.
 Uploads: `POST /v1/cases/{id}/evidence?filename=..&source_description=..&declared_sha256=..` with
 `Content-Type: application/octet-stream`; the body is streamed to a private spool directory with a hard size cap and
 handed to the normal ingest path (hashing, read-only storage, custody). Membership is checked **before** any byte is read.

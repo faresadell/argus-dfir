@@ -44,6 +44,7 @@ class ExifToolAdapter(ToolAdapter):
     adapter_version = "1"
     supported_kinds = frozenset({"jpeg", "png", "gif", "tiff", "webp", "pdf"})
     limits = Limits(timeout_s=60, cpu_s=60, memory_bytes=2 * 1024**3, max_output_bytes=16 * 1024**2)
+    profile = "exiftool-metadata"
     license_note = "Perl Artistic/GPL as far as known; NOT legally verified (verdict OPEN)"
 
     def probe(self) -> ToolInfo:
@@ -94,4 +95,9 @@ def container_argv(self, input_path: str) -> list:
     return ["/usr/bin/perl", "/opt/exiftool/exiftool", "-j", "-G1", "-a", "-struct", input_path]
 
 
+def container_version_argv(self) -> list:
+    return ["/usr/bin/perl", "/opt/exiftool/exiftool", "-ver"]
+
+
 ExifToolAdapter.container_argv = container_argv
+ExifToolAdapter.container_version_argv = container_version_argv

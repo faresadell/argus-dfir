@@ -21,7 +21,7 @@ from .analysis.filetype import KIND_EXT
 from .errors import (AuthenticationError, AuthorizationError, EvidenceIntegrityError, NotFoundError,
                      QuotaExceededError, ToolUnavailableError, ValidationError)
 from .hashchain import verify_chain
-from .models import (AnalysisRun, Case, ChainReport, CustodyEvent, EvidenceRecord, Finding, FindingReview,
+from .models import (AnalysisJob, JobView, AnalysisRun, Case, ChainReport, CustodyEvent, EvidenceRecord, Finding, FindingReview,
                      IntegrityResult, Observation, ReportRecord, finding_status)
 from . import reporting
 from .repository import SqliteRepository
@@ -67,13 +67,16 @@ class EvidenceService:
     def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
-                 work_dir: Optional[str] = None) -> None:
+                 work_dir: Optional[str] = None, inprocess_analysis: bool = True, max_queued_jobs: int = 50,
+                 job_max_attempts: int = 3, worker_report_ttl_s: int = 180) -> None:
         if not isinstance(authenticator, Authenticator):
             raise AuthenticationError("an Authenticator is required (there is no anonymous mode)")
         self.repo, self.store, self.anchors, self.authenticator = repo, store, anchors, authenticator
         self.clock, self.chunk_size, self.max_bytes = clock, chunk_size, max_bytes
         self.registry = registry or default_registry()
         self.work_dir = work_dir
+        self.inprocess_analysis, self.max_queued_jobs = inprocess_analysis, max_queued_jobs
+        self.job_max_attempts, self.worker_report_ttl_s = job_max_attempts, worker_report_ttl_s
         if hasattr(authenticator, "set_anchor"):
             authenticator.set_anchor(self._anchor)  # login/logout/user events land in the external anchor log too
 
@@ -96,7 +99,7 @@ class EvidenceService:
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
         return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
 
-    _SCOPED = ("case", "evidence", "run", "finding", "report")
+    _SCOPED = ("case", "evidence", "run", "finding", "report", "job")
 
     def _case_of(self, kind: str, target: str) -> str:
         r = self.repo
@@ -110,6 +113,8 @@ class EvidenceService:
             return r.get_finding(target).case_id
         if kind == "report":
             return r.get_report(target).case_id
+        if kind == "job":
+            return r.get_job(target).job.case_id
         raise ValidationError(f"unknown target kind {kind!r}")
 
     def _deny(self, principal, permission: Permission, target_kind, target, reason: str) -> None:
@@ -206,7 +211,12 @@ class EvidenceService:
     # ---- integrity -------------------------------------------------------------
     @requires(Permission.EVIDENCE_VERIFY, "evidence", "evidence_id")
     def verify(self, principal: Principal, evidence_id: str, context: str = "manual") -> IntegrityResult:
-        actor = principal.actor_id
+        return self.verify_as(principal.actor_id, evidence_id, context)
+
+    def verify_as(self, actor: str, evidence_id: str, context: str = "manual") -> IntegrityResult:
+        """The verification itself, for an already-authorized `actor` string. Public service methods reach it through
+        `verify` (which authorizes a Principal); the analysis worker, which holds no user credentials, calls it with
+        its own `worker:<id>` actor after re-checking the requesting user's access."""
         if context not in CONTEXTS:
             raise ValidationError(f"context must be one of {CONTEXTS}")
         rec = self.repo.get_evidence(evidence_id)
@@ -334,8 +344,87 @@ class EvidenceService:
         return self.repo.case_members(case_id)
 
     # ---- analysis ---------------------------------------------------------------------------------------------
+    def _fresh_worker_reports(self) -> list[dict]:
+        now = datetime.fromisoformat(self.clock())
+        out = []
+        for w in self.repo.latest_worker_statuses():
+            try:
+                age = (now - datetime.fromisoformat(w["at"])).total_seconds()
+            except ValueError:
+                continue
+            if age <= self.worker_report_ttl_s:
+                out.append(w)
+        return out
+
     def tool_status(self) -> list[dict]:
-        return self.registry.status()
+        """Catalog of tools with availability AS REPORTED BY WORKERS. The API process never executes or probes a tool:
+        with no fresh worker report the state is "unknown" (not "available")."""
+        if self.inprocess_analysis:   # CLI / development deployments execute tools in this process, so probing is honest
+            return self.registry.status()
+        reports = self._fresh_worker_reports()
+        rows = []
+        for cat in self.registry.catalog():
+            if not cat["integrated"]:
+                rows.append(cat)
+                continue
+            seen = [(w, w["status"].get("tools", {}).get(cat["tool"])) for w in reports]
+            seen = [(w, t) for w, t in seen if t]
+            good = [(w, t) for w, t in seen if t.get("available")]
+            row = dict(cat)
+            if good:
+                w, t = good[0]
+                row.update(available=True, state="available", version=t.get("version", ""),
+                           backend=w["status"].get("backend"), sandboxed=bool(w["status"].get("is_sandbox")),
+                           workers_reporting=len(good))
+            elif seen:
+                row.update(available=False, state="unavailable", reason=str(seen[0][1].get("reason", "unavailable"))[:300],
+                           workers_reporting=0)
+            else:
+                row.update(available=False, state="unknown", reason="no worker has reported on this tool recently",
+                           workers_reporting=0)
+            rows.append(row)
+        return rows
+
+    # ---- analysis jobs (durable queue; execution happens in the worker, never in this process) ----------------------
+    @requires(Permission.ANALYSIS_RUN, "evidence", "evidence_id")
+    def submit_analysis(self, principal: Principal, evidence_id: str, tool: str = "exiftool") -> JobView:
+        actor = principal.actor_id
+        rec = self.repo.get_evidence(evidence_id)
+        try:
+            adapter = self.registry.get(tool)            # unknown / planned-only tools are refused here, not later
+        except ValidationError:
+            self._reject_analysis(actor, evidence_id, str(tool)[:64], "tool_not_integrated")
+            raise
+        if rec.state != "available":
+            self._reject_analysis(actor, evidence_id, tool, "evidence_not_available", state=rec.state)
+            raise EvidenceIntegrityError(f"evidence {evidence_id} is {rec.state} and cannot be analyzed")
+        row = [r for r in self.tool_status() if r["tool"] == tool][0]
+        if row.get("state") == "unavailable":
+            self._reject_analysis(actor, evidence_id, tool, "tool_unavailable")
+            raise ToolUnavailableError(f"{tool} is reported unavailable by every worker: {row.get('reason', '')}")
+        job = AnalysisJob(str(uuid.uuid4()), rec.case_id, evidence_id, tool, adapter.profile, actor, self.clock(),
+                          self.job_max_attempts)
+        view, created, appended = self.repo.submit_job(job, max_queued=self.max_queued_jobs)
+        self._anchor(appended)
+        return view
+
+    @requires(Permission.ANALYSIS_READ, "job", "job_id")
+    def get_job(self, principal: Principal, job_id: str) -> JobView:
+        return self.repo.get_job(job_id)
+
+    @requires(Permission.ANALYSIS_READ, "job", "job_id")
+    def get_job_events(self, principal: Principal, job_id: str) -> list[dict]:
+        return self.repo.job_events(job_id)
+
+    @requires(Permission.ANALYSIS_READ, "evidence", "evidence_id")
+    def list_jobs(self, principal: Principal, evidence_id: str) -> list[JobView]:
+        return self.repo.jobs_for_evidence(evidence_id)
+
+    @requires(Permission.ANALYSIS_RUN, "job", "job_id")
+    def cancel_job(self, principal: Principal, job_id: str) -> JobView:
+        view, appended = self.repo.request_cancel(job_id, principal.actor_id, self.clock())
+        self._anchor(appended)
+        return view
 
     def _reject_analysis(self, actor: str, evidence_id: str, tool: str, reason: str, **extra) -> None:
         self._anchor(self.repo.append_audit(self.clock(), actor, "analysis_rejected", "evidence", evidence_id,
@@ -346,6 +435,9 @@ class EvidenceService:
         """Verify -> identify -> run the tool on a private COPY -> verify again -> record. The original evidence is
         never handed to the tool. Results of a run whose post-check fails are discarded and the item is quarantined
         by `verify`."""
+        if not self.inprocess_analysis:
+            raise ToolUnavailableError("in-process analysis is disabled in this deployment; submit a job "
+                                       "(submit_analysis) and run an analysis worker")
         actor = principal.actor_id
         rec = self.repo.get_evidence(evidence_id)
         try:

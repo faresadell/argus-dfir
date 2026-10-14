@@ -13,7 +13,6 @@ from argus_core.auth import Permission
 from argus_core.errors import AuthenticationError, AuthorizationError, ValidationError
 
 from . import schemas as S
-from .jobs import QueueFull
 
 
 class ApiError(Exception):
@@ -219,24 +218,33 @@ def h_audit_verify(c: Ctx):
 
 # ---- analysis ------------------------------------------------------------------------------------------------------------------
 def h_analysis_create(c: Ctx):
-    try:
-        job = c.api.jobs.submit(c.principal, c.params["evidence_id"], c.body.tool)
-    except QueueFull:
-        raise ApiError(503, "queue_full", "too many analyses are queued, retry later", {"Retry-After": "30"})
-    return _job(job)
+    """Authorizes and enqueues. Nothing is executed in this process: a worker claims the job later."""
+    return _job(c.svc.submit_analysis(c.principal, c.params["evidence_id"], c.body.tool))
 
 
-def _job(j):
-    return S.JobOut(id=j.id, evidence_id=j.evidence_id, tool=j.tool, status=j.status, created_at=j.created_at,
-                    finished_at=j.finished_at, run_id=j.run_id, error=j.error).model_dump(mode="json")
+_TERMINAL = ("succeeded", "failed", "cancelled")
+
+
+def _job(v):
+    err = None
+    if v.status == "failed":
+        err = {"reason": str(v.detail.get("reason", "failed"))[:80]}
+    return S.JobOut(id=v.job.id, evidence_id=v.job.evidence_id, tool=v.job.tool, profile=v.job.profile,
+                    status=v.status, attempt=v.attempt, max_attempts=v.job.max_attempts, created_at=v.job.created_at,
+                    updated_at=v.updated_at, finished_at=v.updated_at if v.status in _TERMINAL else None,
+                    run_id=v.run_id, error=err).model_dump(mode="json")
 
 
 def h_job_get(c: Ctx):
-    job = c.api.jobs.get(c.params["job_id"])
-    if job is None:
-        raise AuthorizationError("access denied")  # same answer as "not yours": job ids cannot be probed
-    c.svc.check_access(c.principal, Permission.ANALYSIS_READ, "evidence", job.evidence_id)
-    return _job(job)
+    return _job(c.svc.get_job(c.principal, c.params["job_id"]))
+
+
+def h_job_cancel(c: Ctx):
+    return _job(c.svc.cancel_job(c.principal, c.params["job_id"]))
+
+
+def h_jobs_list(c: Ctx):
+    return [_job(v) for v in c.svc.list_jobs(c.principal, c.params["evidence_id"])]
 
 
 def h_runs(c: Ctx):
@@ -371,11 +379,16 @@ ENDPOINTS: list[Endpoint] = [
       h_audit_verify, response=S.ChainReportOut),
     # analysis
     E("POST", "/v1/evidence/{evidence_id}/analyses", "analysis_create",
-      "Start an analysis job (verify, isolated tool run on a copy, verify again, record)", "analysis",
+      "Enqueue an analysis job (executed later by an isolated worker; this process never runs tools)", "analysis",
       h_analysis_create, body=S.AnalysisIn, status=202, response=S.JobOut, rate="sensitive",
       precheck=(P.ANALYSIS_RUN, "evidence", "evidence_id")),
-    E("GET", "/v1/jobs/{job_id}", "jobs_get", "Job status (in-memory; lost on restart)", "analysis", h_job_get,
+    E("GET", "/v1/jobs/{job_id}", "jobs_get", "Job status (durable; survives restarts)", "analysis", h_job_get,
       response=S.JobOut),
+    E("POST", "/v1/jobs/{job_id}/cancel", "jobs_cancel",
+      "Request cancellation (immediate if queued; a running job is stopped by its worker)", "analysis", h_job_cancel,
+      response=S.JobOut, status=202, rate="sensitive", precheck=(P.ANALYSIS_RUN, "job", "job_id")),
+    E("GET", "/v1/evidence/{evidence_id}/jobs", "jobs_list", "Analysis jobs of an evidence item", "analysis",
+      h_jobs_list, response=S.JobOut, is_list=True),
     E("GET", "/v1/evidence/{evidence_id}/analyses", "runs_list", "Recorded analysis runs for an evidence item",
       "analysis", h_runs, response=S.RunOut, is_list=True),
     E("GET", "/v1/analyses/{run_id}/observations", "observations_list",

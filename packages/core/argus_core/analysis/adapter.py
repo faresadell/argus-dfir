@@ -39,6 +39,7 @@ class ToolAdapter(abc.ABC):
     supported_kinds: frozenset
     limits: Limits = Limits()
     license_note: str = "not assessed"
+    profile: str = ""   # server-side execution profile name; clients never choose it
 
     def accepts(self, ft: FileType) -> bool:
         return ft.kind in self.supported_kinds

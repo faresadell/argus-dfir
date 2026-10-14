@@ -32,7 +32,20 @@ class AdapterRegistry:
             raise ValidationError(f"tool {name!r} is planned but NOT integrated")
         raise ValidationError(f"unknown tool {name!r}")
 
+    def names(self) -> list[str]:
+        return sorted(self._by_name)
+
+    def catalog(self) -> list[dict]:
+        """Static facts about integrated and planned tools. Nothing is executed or probed: availability on a worker
+        is reported by workers (see EvidenceService.tool_status), never discovered by the API process."""
+        rows = [{"tool": n, "integrated": True, "kinds": sorted(a.supported_kinds), "license_note": a.license_note,
+                 "profile": a.profile} for n, a in sorted(self._by_name.items())]
+        rows += [{"tool": n, "integrated": False, "available": False, "state": "planned", "note": note}
+                 for n, note in sorted(PLANNED.items())]
+        return rows
+
     def status(self) -> list[dict]:
+        """Probes the tools by EXECUTING them in this process (CLI / development only; the API must not call this)."""
         rows = []
         for n, a in sorted(self._by_name.items()):
             try:
