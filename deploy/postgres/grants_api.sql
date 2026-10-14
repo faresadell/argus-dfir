@@ -1,0 +1,19 @@
+-- Privileges of the API role (group role argus_api; see roles.sql). Run by an administrator AFTER migrations and roles.sql:
+--   psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/grants_api.sql
+-- The API authenticates and authorizes users, ingests evidence, enqueues/cancels jobs and reads results. It can NOT record
+-- analysis results, provenance, raw-output index rows or worker status, and migration 0005 limits the job states it may write.
+-- Tables are owned by the migration/administrator role, never by this role.
+
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM argus_api;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM argus_api;
+
+GRANT SELECT, INSERT ON cases, evidence_items, integrity_checks, custody_events, audit_log, case_access_events,
+  findings, finding_observations, finding_reviews, reports,
+  auth_users, auth_user_events, auth_sessions, auth_session_revocations, auth_login_attempts,
+  analysis_jobs, analysis_job_events TO argus_api;
+-- Only the quarantine flag may be updated; every other column is immutable (also enforced by trigger).
+GRANT UPDATE (state) ON evidence_items TO argus_api;
+-- Results written by workers: read only.
+GRANT SELECT ON analysis_runs, observations, analysis_run_provenance, run_raw_outputs, worker_status_events,
+  schema_migrations TO argus_api;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO argus_api;

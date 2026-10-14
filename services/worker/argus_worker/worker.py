@@ -154,13 +154,13 @@ class Worker:
         if not j.requested_by.startswith("user:"):
             return "requester_not_a_user"
         try:
-            user = self.repo.get_user(j.requested_by[len("user:"):])
+            roles, disabled = self.repo.user_authz_state(j.requested_by[len("user:"):])
         except NotFoundError:
             return "requester_not_found"
-        if user.disabled:
+        if disabled:
             return "requester_disabled"
         perms = set()
-        for r in user.roles:
+        for r in roles:
             try:
                 perms |= ROLE_PERMISSIONS.get(Role(r), frozenset())
             except ValueError:

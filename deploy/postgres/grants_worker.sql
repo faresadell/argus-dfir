@@ -1,0 +1,16 @@
+-- Privileges of the analysis worker role (group role argus_worker; see roles.sql). Run by an administrator AFTER migrations
+-- and roles.sql:   psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/grants_worker.sql
+-- The worker claims and finishes jobs, records results/provenance/raw-output index/status, and appends custody and audit
+-- entries (integrity checks, claims). It cannot create cases, evidence or jobs, cannot touch findings, reports, sessions or
+-- membership, and it has NO privilege on auth_user_events.password_hash (only the columns needed to re-authorize a requester).
+
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM argus_worker;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM argus_worker;
+
+GRANT SELECT ON cases, evidence_items, case_access_events, analysis_jobs, schema_migrations, auth_users TO argus_worker;
+GRANT SELECT (id, subject_id, action, roles_json, at) ON auth_user_events TO argus_worker;
+GRANT SELECT, INSERT ON integrity_checks, custody_events, audit_log, analysis_job_events TO argus_worker;
+GRANT UPDATE (state) ON evidence_items TO argus_worker;     -- quarantine on an integrity failure
+GRANT INSERT ON analysis_runs, observations, analysis_run_provenance, run_raw_outputs, worker_status_events TO argus_worker;
+GRANT SELECT ON analysis_runs, analysis_run_provenance TO argus_worker;     -- the result transaction reads back what it wrote
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO argus_worker;

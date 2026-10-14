@@ -124,7 +124,7 @@ and database commit) are harmless but not swept.
 2. `runc` installed (tested: 1.5.1, libseccomp 2.5.5), cgroup memory+pids controllers, `ARGUS_WORKER_RUNC` if not on `PATH`.
 3. Rootfs built with `build-rootfs`, directory root-owned and not writable by anyone else; ExifTool tree obtained from a source you trust.
 4. `python -m argus_worker check` must exit 0 on the target host (it runs the container self-test). Run it after every kernel/runc update.
-5. Separate database roles for API and worker (`deploy/postgres/grants.sql` grants one role; splitting it is **not done**). The worker needs
+5. Separate database roles for API and worker (`deploy/postgres/roles.sql`, `grants_api.sql`, `grants_worker.sql`; verified on PostgreSQL 16, see POSTGRES.md). The worker needs
    read access to the evidence store and write access only to the raw-output store and its work/state directories.
 6. NTP on all hosts; TLS to PostgreSQL; `ARGUS_ENV=production` (which forbids `unsafe-local`).
 7. Monitor `worker_status_events` freshness; alert when no worker reports a tool available.
@@ -155,13 +155,12 @@ scripts/run_tests.sh                                                    # includ
 Assumed attacker: a malicious evidence file exploiting the analysis tool (code execution inside the tool), and a tool whose output is hostile.
 Mitigations are §4–§6. Residual risks, stated plainly: (1) the worker runs as **root** and the container shares the host kernel: a kernel or
 runc escape is a host-root compromise (no user namespace, no LSM, deny-list seccomp); (2) the worker has database and evidence-store access,
-so a worker-host compromise exposes them; (3) one shared DB role; (4) the seccomp deny-list permits every syscall not listed; (5) single-node
+so a worker-host compromise exposes them; (3) the DB roles are separated, but both can append audit/custody rows (chain-bounded) and the table owner/superuser can disable triggers; (4) the seccomp deny-list permits every syscall not listed; (5) single-node
 claim fairness is FIFO only, no priorities/quotas per case; (6) heartbeats rely on synchronized clocks; (7) cancel latency is bounded by the
-heartbeat interval (≤ lease/3) plus the 50 ms poll of the container wait loop; (8) PostgreSQL code paths (including the advisory lock) were
-checked against a real server only by `PREPARE` and migrations — never executed through a driver; (9) only one profile/tool exists.
+heartbeat interval (≤ lease/3) plus the 50 ms poll of the container wait loop; (8) PostgreSQL paths now run through psycopg (pure-Python build from a pinned GitHub checkout; the PyPI/binary install and its hashes were NOT verified here); (9) only one profile/tool exists.
 
 ## 11. Deferred
 
-Allow-list seccomp and AppArmor profile, rootless/user-namespace mode, split DB roles, cgroup-v2 verification, CPU-quota measurement,
+Allow-list seccomp and AppArmor profile, rootless/user-namespace mode, cgroup-v2 verification, CPU-quota measurement,
 more tools/profiles, orphan raw-output sweeper, worker-side metrics endpoint, container-image (OCI image) distribution instead of a built rootfs,
 Docker Compose / systemd packaging.

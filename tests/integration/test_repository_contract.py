@@ -281,6 +281,19 @@ class RepositoryContract:
         with self.assertRaises(NotFoundError):
             self.repo.append_user_event(subject_id="ghost", action="disable", by_actor="a", at=self.T)
 
+    def test_user_authz_state_matches_get_user_without_reading_the_verifier(self):
+        sid = self.make_user("Carol")
+        self.assertEqual(self.repo.user_authz_state(sid), (("examiner",), False))
+        self.repo.append_user_event(subject_id=sid, action="set_roles", by_actor="a", at=self.T, roles=("admin",))
+        self.repo.append_user_event(subject_id=sid, action="disable", by_actor="a", at=self.T)
+        self.repo.append_user_event(subject_id=sid, action="set_password", by_actor="a", at=self.T, password_hash="new")
+        u = self.repo.get_user(sid)
+        self.assertEqual(self.repo.user_authz_state(sid), (u.roles, u.disabled))
+        self.repo.append_user_event(subject_id=sid, action="enable", by_actor="a", at=self.T)
+        self.assertEqual(self.repo.user_authz_state(sid), (("admin",), False))
+        with self.assertRaises(NotFoundError):
+            self.repo.user_authz_state("nope")
+
     def test_bootstrap_and_duplicates_are_refused_atomically(self):
         self.make_user("first", bootstrap=True)
         with self.assertRaises(ValidationError):

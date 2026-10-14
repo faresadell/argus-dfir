@@ -25,7 +25,10 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATE = ROOT / "scripts" / "pg_migrate.sh"
 MIGRATIONS = Path(os.environ.get("ARGUS_MIGRATIONS_DIR") or ROOT / "packages" / "core" / "migrations" / "postgres")
-GRANTS = ROOT / "deploy" / "postgres" / "grants.sql"
+DEPLOY = ROOT / "deploy" / "postgres"
+ROLES_SQL = DEPLOY / "roles.sql"
+GRANTS_API = DEPLOY / "grants_api.sql"
+GRANTS_WORKER = DEPLOY / "grants_worker.sql"
 
 
 class PgUnavailable(Exception):
@@ -134,8 +137,28 @@ class PgCluster:
         env["ARGUS_MIGRATIONS_DIR"] = str(migrations_dir or MIGRATIONS)
         return subprocess.run(["bash", str(MIGRATE)], capture_output=True, text=True, env=env)
 
-    def dsn(self, db: str) -> str:
-        return f"postgresql:///{db}?host={self.host}&user={self.user}"
+    def dsn(self, db: str, user: Optional[str] = None) -> str:
+        return f"postgresql:///{db}?host={self.host}&user={user or self.user}"
+
+    # ---- least-privilege roles (deploy/postgres/roles.sql + grants_*.sql) -------------------------------------
+    def apply_roles_and_grants(self, db: str) -> None:
+        """Creates the group roles (cluster-wide, idempotent) and applies both grant files to `db`."""
+        for f in (ROLES_SQL, GRANTS_API, GRANTS_WORKER):
+            r = self.psql(db, "", file=f)
+            if r.returncode != 0:
+                raise PgUnavailable(f"{f.name} failed: {r.stderr.strip()[:300]}")
+
+    def login_role(self, db: str, group: str) -> str:
+        """A fresh LOGIN role that is a member of exactly one group role (trust authentication: no password in tests)."""
+        name = f"argus_t_{group[6:]}_{uuid.uuid4().hex[:8]}"
+        r = self.psql("postgres", f"CREATE ROLE {name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE IN ROLE {group}")
+        if r.returncode != 0:
+            raise PgUnavailable(f"cannot create role: {r.stderr.strip()[:300]}")
+        return name
+
+    def drop_login_role(self, db: str, name: str) -> None:
+        self.psql(db, f"DROP OWNED BY {name}")
+        self.psql("postgres", f"DROP ROLE IF EXISTS {name}")
 
 
 _cluster: Optional[PgCluster] = None

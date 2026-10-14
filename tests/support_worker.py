@@ -108,6 +108,7 @@ class WorkerCase(unittest.TestCase):
         self.hasher = Argon2idHasher(Argon2Params(64, 1, 1), production=False)
         self.data = self.tmp / "data"
         self.svc = self.open_service()
+        self.wsvc = self.open_worker_service()
         self.svc.authenticator.bootstrap_admin("root.admin", PW)
         self.admin = self.svc.authenticator.login("root.admin", PW).principal
         for n in ("alice", "bob"):
@@ -126,6 +127,10 @@ class WorkerCase(unittest.TestCase):
                                     clock=self.clock, job_max_attempts=self.max_attempts, inprocess_analysis=False,
                                     registry=self.registry)
 
+    def open_worker_service(self):
+        """The service the WORKER uses. Same object as the API's by default; split-role PostgreSQL tests return a separate one."""
+        return self.svc
+
     def settings(self, wid="w1", **kw):
         from argus_worker.settings import WorkerSettings
         base = dict(worker_id=wid, backend="runc", rootfs_dir=None, runc=None, state_dir=self.tmp / "state",
@@ -136,7 +141,7 @@ class WorkerCase(unittest.TestCase):
 
     def worker(self, backend=None, svc=None, **kw):
         from argus_worker.worker import Worker
-        w = Worker(svc or self.svc, backend or self.backend, self.settings(**kw))
+        w = Worker(svc or self.wsvc, backend or self.backend, self.settings(**kw))
         w.report_status(force=True)
         return w
 

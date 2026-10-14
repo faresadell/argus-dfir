@@ -10,7 +10,7 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
 - Phase 1 (database abstraction + PostgreSQL):
   - `EvidenceRepository` protocol; service depends on it; shared backend-independent SQL logic; SQLite kept for dev/tests.
   - Environment configuration (`Config.from_env`), fail-closed in production (no SQLite, TLS required for TCP Postgres URLs).
-  - PostgreSQL migration `0001_initial.sql`, `scripts/pg_migrate.sh` (checksum-pinned, transactional), `deploy/postgres/grants.sql`.
+  - PostgreSQL migration `0001_initial.sql`, `scripts/pg_migrate.sh` (checksum-pinned, transactional), `deploy/postgres/grants.sql` (superseded in Phase 7 by roles/grants_api/grants_worker).
     **Verified on a real PostgreSQL 16.15 server** (21 tests via psql) plus PREPARE of every statement the repository emits.
   - `PostgresRepository` Python class: written, **NOT exercised with a real driver** (psycopg not installable here).
     Its 12 contract tests are reported as SKIPPED (or fail under ARGUS_REQUIRE_POSTGRES=1).
@@ -38,7 +38,7 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
   (`services/worker`), per-job runc containers (non-root, no caps, read-only rootfs + evidence copy, no network, cgroup/rlimit limits, seccomp deny-list),
   fail-closed backend self-test, provenance + raw-output separation, API enqueues only (`/v1/jobs/{id}/cancel`, worker-reported tool status). Container
   boundaries were observed from inside real containers on the dev host (see WORKER.md §5 for exactly which). **Not production-ready**: root worker, no user
-  namespace/AppArmor/allow-list seccomp, shared DB role, PostgreSQL path never run with a driver.
+  namespace/AppArmor/allow-list seccomp, (Phase 7 supersedes the last two: split DB roles and real-PostgreSQL tests.)
 - Phase 1 is NOT marked production-ready: see "Manual steps" in docs/spec/POSTGRES.md.
 - Tests: run `scripts/run_tests.sh`; results are recorded in the latest commit/report, skipped tests are listed by the runner.
 

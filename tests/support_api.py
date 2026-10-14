@@ -82,7 +82,8 @@ class ApiTestCase(unittest.TestCase):
         import requests
         from argus_api.settings import ApiSettings
         cls.tmp = Path(tempfile.mkdtemp(prefix="argus-api-"))
-        cls.svc = make_service(cls.tmp)
+        cls.svc = cls.make_api_service()
+        cls.wsvc = cls.make_worker_service()
         auth = cls.svc.authenticator
         auth.bootstrap_admin("root.admin", PW)
         kw = dict(rate_login_ip_per_min=1000, rate_login_user_per_min=1000, rate_sensitive_per_min=1000,
@@ -107,6 +108,15 @@ class ApiTestCase(unittest.TestCase):
             cls.tokens[name] = cls.login_token(name, upw(name))
 
     @classmethod
+    def make_api_service(cls):
+        return make_service(cls.tmp)
+
+    @classmethod
+    def make_worker_service(cls):
+        """The service the worker uses. Same object as the API's here; split-role PostgreSQL tests return a separate one."""
+        return cls.svc
+
+    @classmethod
     def start_worker(cls):
         """An analysis worker in a background thread of the TEST process, over the same database. It uses the real runc
         sandbox when this host can run it; otherwise the explicit unsafe-local backend (NOT a sandbox) so the API/queue
@@ -122,7 +132,7 @@ class ApiTestCase(unittest.TestCase):
         st = WorkerSettings("api-test-worker", backend.name, None, None, cls.tmp / "wstate", cls.tmp / "wwork",
                             cls.tmp / "wraw", lease_s=30, poll_s=0.2, status_s=5, backoff_s=1, cpus=1.0,
                             heartbeat_override=0.2)
-        cls.worker = Worker(cls.svc, backend, st)
+        cls.worker = Worker(cls.wsvc, backend, st)
         cls.worker_thread = threading.Thread(target=cls.worker.run_forever, daemon=True)
         cls.worker_thread.start()
         for _ in range(200):

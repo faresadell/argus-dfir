@@ -445,7 +445,7 @@ class DuplicatesAndConcurrency(WorkerCase):
 class CrashRecovery(WorkerCase):
     def test_dead_worker_lease_expires_and_another_worker_finishes_the_job(self):
         v = self.submit()
-        claimed, ap = self.svc.repo.claim_job("dead-worker", self.clock(), 30)            # claims, then "crashes"
+        claimed, ap = self.wsvc.repo.claim_job("dead-worker", self.clock(), 30)            # claims, then "crashes"
         self.assertEqual(claimed.worker, "dead-worker")
         w2 = self.worker(wid="w2")
         self.assertFalse(w2.run_once())                                                   # lease still valid: nobody steals it
@@ -462,9 +462,9 @@ class CrashRecovery(WorkerCase):
     def test_crashed_job_with_attempts_exhausted_fails_and_never_succeeds(self):
         v = self.submit()
         for n in range(3):
-            self.svc.repo.claim_job(f"dead{n}", self.clock(), 30)
+            self.wsvc.repo.claim_job(f"dead{n}", self.clock(), 30)
             self.clock.advance(31)
-            self.svc.repo.claim_job("recover", self.clock(), 30)
+            self.wsvc.repo.claim_job("recover", self.clock(), 30)
             self.clock.advance(1000)
         j = self.state(v.job.id)
         self.assertEqual(j.state, "failed")
@@ -472,7 +472,7 @@ class CrashRecovery(WorkerCase):
 
     def test_stale_worker_result_is_discarded_after_its_lease_was_taken(self):
         v = self.submit()
-        repo = self.svc.repo
+        repo = self.wsvc.repo
 
         def steal(input_dir, cancel):
             self.clock.advance(31)                                                         # lease of w1 runs out mid-run
@@ -489,16 +489,18 @@ class CrashRecovery(WorkerCase):
     def test_jobs_survive_a_service_restart(self):
         v = self.submit()
         self.svc = self.open_service()                                                    # new process view of the same data
+        self.wsvc = self.open_worker_service()
         j = self.svc.repo.get_job(v.job.id)
         self.assertEqual((j.state, j.job.tool), ("queued", "exiftool"))
-        self.worker(svc=self.svc).run_once()
+        self.worker(svc=self.wsvc).run_once()
         self.assertEqual(self.svc.repo.get_job(v.job.id).state, "succeeded")
 
     def test_worker_restart_between_claim_and_result(self):
         v = self.submit()
-        self.svc.repo.claim_job("w1", self.clock(), 30)                                     # w1 dies right after claiming
+        self.wsvc.repo.claim_job("w1", self.clock(), 30)                                     # w1 dies right after claiming
         self.svc = self.open_service()
-        w = self.worker(svc=self.svc, wid="w1")                                     # same id restarts
+        self.wsvc = self.open_worker_service()
+        w = self.worker(svc=self.wsvc, wid="w1")                                     # same id restarts
         self.assertFalse(w.run_once())                                                    # the old lease is honoured, not stolen
         self.clock.advance(60)
         w.run_once()

@@ -6,7 +6,7 @@
 |---|---|---|
 | `migrations/postgres/0001_initial.sql` (tables, checks, indexes, append-only and TRUNCATE protection, immutable evidence metadata, sticky quarantine, chain-linkage guards) | **Verified on real PostgreSQL 16.15** | `tests/integration/test_postgres_migrations.py`, 21 tests via psql. Mutation checks: weakening three protections made 5 tests fail |
 | `scripts/pg_migrate.sh` (ordered, transactional, sha256 drift detection, rollback on failure) | **Verified on real PostgreSQL 16.15** | same file, `MigrationRunnerTests` |
-| `deploy/postgres/grants.sql` (least-privilege app role) | **Verified on real PostgreSQL 16.15** | same file, `LeastPrivilegeTests` |
+| `deploy/postgres/{roles,grants_api,grants_worker}.sql` (separate least-privilege API and worker roles) + migration `0005` job guards | **Verified on real PostgreSQL 16.15** | `tests/integration/test_postgres_roles.py` (privilege matrix, negative tests, superuser bypass noted), `tests/worker/test_worker_postgres_split_roles.py` (full lifecycle suite split across the two roles), `tests/api/test_api_postgres_split_roles.py` (real HTTP) |
 | Every SQL statement `PostgresRepository` emits | **Verified to PREPARE on real PostgreSQL** (syntax, names, typing; not executed) | `StatementsPrepareOnRealServer`; a renamed column makes it fail |
 | `PostgresRepository` Python class run through psycopg | **Verified on real PostgreSQL 16.15 through psycopg 3.3.6** (pure-Python implementation over system libpq 16.0.15; see "Driver provenance") | `PostgresContractTests` (39 contract tests incl. the whole job queue), `tests/worker/test_worker_postgres.py` (50 worker-lifecycle tests on PostgreSQL), `tests/worker/test_postgres_queue.py` (advisory lock, separate OS processes, SIGKILL, connection loss). Mutation check: removing the advisory lock makes 9 tests fail, including cross-process exclusivity |
 | Control flow (advisory-lock order, rollback, schema gate) | Unit-tested with a recording fake, **and** exercised against the real server/driver (above) | the fake proves intent; the real tests prove behaviour |
@@ -32,11 +32,10 @@ Do not treat the PostgreSQL backend as production-ready until the manual items a
 
 ## Setup
 1. Install PostgreSQL 14+ (tested on 16) and the driver: `pip install -r requirements/postgres.txt`.
-2. Create the database and two roles. Passwords come from your secret manager, never from this repository:
+2. Create the database and the owner role. Passwords come from your secret manager, never from this repository:
    ```
    CREATE ROLE argus_owner LOGIN PASSWORD '<secret>' NOSUPERUSER;      -- owns schema, runs migrations
    CREATE DATABASE argus OWNER argus_owner;
-   CREATE ROLE argus_app   LOGIN PASSWORD '<secret>' NOSUPERUSER NOCREATEDB NOCREATEROLE;  -- the service
    ```
 3. Migrate as the owner (libpq environment, no secrets on the command line):
    ```
@@ -44,8 +43,9 @@ Do not treat the PostgreSQL backend as production-ready until the manual items a
    # password via PGPASSFILE (~/.pgpass, mode 0600) or your secret mechanism
    scripts/pg_migrate.sh
    ```
-4. Grant the app role least privilege (as the owner or an admin):
-   `psql -X -v ON_ERROR_STOP=1 -v app_role=argus_app -f deploy/postgres/grants.sql`
+4. Create the group roles and grants (as the owner or an admin), then one LOGIN role per service, each a member of exactly ONE group (commands are in the header of `roles.sql`):
+   `psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/roles.sql -f deploy/postgres/grants_api.sql -f deploy/postgres/grants_worker.sql`
+   The API connects as a member of `argus_api`; the worker as a member of `argus_worker`. Never combine them, never let either own a table. Residuals: both roles can append audit/custody rows (bounded by hash-chain linkage), and the table owner or a superuser can disable triggers.
 5. Configure the service (see `.env.example`):
    ```
    ARGUS_ENV=production
@@ -81,7 +81,7 @@ Do not treat the PostgreSQL backend as production-ready until the manual items a
 
 ## Manual steps still required before relying on this backend
 1. Install psycopg (hash-pinned) and run `ARGUS_REQUIRE_POSTGRES=1 scripts/run_tests.sh` against YOUR server build (TLS, roles) until the PostgreSQL suites pass.
-2. Create real roles/passwords with your secret manager; confirm `argus_app` is not the owner (`\dt+`) and the grants test passes against your database.
+2. Create real roles/passwords with your secret manager; confirm the API and worker logins are not the owner (`\dt+`) and the role tests pass against your database.
 3. Provide TLS on the server and use `sslmode=verify-full` with a trusted CA.
 4. Decide backup/PITR policy (not in this repository).
 5. Review licenses of PostgreSQL and psycopg (see docs/LICENSE_MATRIX.md).

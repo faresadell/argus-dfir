@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support_pg import GRANTS, MIGRATIONS, get_cluster  # noqa: E402
+from support_pg import MIGRATIONS, get_cluster  # noqa: E402
 
 CASE = "11111111-1111-4111-8111-111111111111"
 EV = "22222222-2222-4222-8222-222222222222"
@@ -83,14 +83,15 @@ class MigrationRunnerTests(PgBase):
             digest = __import__("hashlib").sha256(f.read_bytes()).hexdigest()
             expected.append(f"{int(f.name[:4])}|{f.name}|{digest}")
         self.assertEqual(out.strip().splitlines(), expected)
-        self.assertEqual(len(expected), 4)
+        self.assertEqual(len(expected), 5)
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skip   0001_initial.sql", r.stdout)
         self.assertIn("skip   0002_analysis_workflow.sql", r.stdout)
         self.assertIn("skip   0003_authentication.sql", r.stdout)
         self.assertIn("skip   0004_analysis_jobs.sql", r.stdout)
-        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "4")
+        self.assertIn("skip   0005_job_event_guards.sql", r.stdout)
+        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "5")
 
     def test_modified_applied_migration_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -252,16 +253,9 @@ class LeastPrivilegeTests(PgBase):
 
     def setUp(self):
         super().setUp()
-        self.pg.psql("postgres", f"DROP ROLE IF EXISTS {self.ROLE}")
-        self.assertEqual(self.pg.psql("postgres", f"CREATE ROLE {self.ROLE} NOSUPERUSER NOCREATEDB NOCREATEROLE")
-                         .returncode, 0)
-        self.addCleanup(self._drop_role)
-        r = self.pg.psql(self.db, "", variables={"app_role": self.ROLE}, file=GRANTS)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    def _drop_role(self):
-        self.pg.psql(self.db, f"DROP OWNED BY {self.ROLE}")
-        self.pg.psql("postgres", f"DROP ROLE IF EXISTS {self.ROLE}")
+        self.pg.apply_roles_and_grants(self.db)
+        self.ROLE = self.pg.login_role(self.db, "argus_api")      # the API role: the former single "app role"
+        self.addCleanup(self.pg.drop_login_role, self.db, self.ROLE)
 
     def test_app_role_can_do_exactly_what_the_service_needs(self):
         a = self.ROLE
@@ -340,20 +334,20 @@ class Phase3SchemaTests(PgBase):
                       "VALUES ('o9','nope','x','y','k','k','v','t')", "violates foreign key")
 
     def test_app_role_may_only_select_and_insert_the_new_tables(self):
-        role = "argus_app_p3"
-        self.pg.psql("postgres", f"DROP ROLE IF EXISTS {role}")
-        self.assertEqual(self.pg.psql("postgres", f"CREATE ROLE {role} NOSUPERUSER NOCREATEDB NOCREATEROLE").returncode, 0)
-        self.addCleanup(lambda: (self.pg.psql(self.db, f"DROP OWNED BY {role}"),
-                                 self.pg.psql("postgres", f"DROP ROLE IF EXISTS {role}")))
-        r = self.pg.psql(self.db, "", variables={"app_role": role}, file=GRANTS)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.ok(P3_SEED, role=role)  # identity columns work without separate sequence grants
+        self.pg.apply_roles_and_grants(self.db)
+        role = self.pg.login_role(self.db, "argus_api")
+        self.addCleanup(self.pg.drop_login_role, self.db, role)
+        self.ok(P3_SEED)  # seeded by the administrator: the API role cannot record analysis results (see the next test)
+        self.ok(SEED_FINDING_BY_API, role=role)   # identity columns work without separate sequence grants
         for t in PHASE3_TABLES:
             self.ok(f"SELECT count(*) FROM {t}", role=role)
             self.rejected(f"UPDATE {t} SET {UPD[t]}={UPD[t]}", "permission denied", role)
             self.rejected(f"DELETE FROM {t}", "permission denied", role)
             self.rejected(f"TRUNCATE {t}", "permission denied", role)
 
+
+SEED_FINDING_BY_API = ("INSERT INTO findings(id,case_id,title,description,classification,author,created_at) "
+                       "SELECT 'f2',case_id,'t','d','hypothesis','user:u1','t' FROM evidence_items;")
 
 AUTH_SEED = (SEED_CASE + """
 INSERT INTO auth_users(subject_id,username,username_norm,created_at,created_by) VALUES ('s1','Alice','alice','t','system:bootstrap');
@@ -387,13 +381,9 @@ class AuthSchemaTests(PgBase):
             self.rejected(sql, "violates")
 
     def test_app_role_may_only_select_and_insert_auth_tables(self):
-        role = "argus_app_auth"
-        self.pg.psql("postgres", f"DROP ROLE IF EXISTS {role}")
-        self.assertEqual(self.pg.psql("postgres", f"CREATE ROLE {role} NOSUPERUSER NOCREATEDB NOCREATEROLE").returncode, 0)
-        self.addCleanup(lambda: (self.pg.psql(self.db, f"DROP OWNED BY {role}"),
-                                 self.pg.psql("postgres", f"DROP ROLE IF EXISTS {role}")))
-        r = self.pg.psql(self.db, "", variables={"app_role": role}, file=GRANTS)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.pg.apply_roles_and_grants(self.db)
+        role = self.pg.login_role(self.db, "argus_api")
+        self.addCleanup(self.pg.drop_login_role, self.db, role)
         self.ok(AUTH_SEED, role=role)
         for t in AUTH_TABLES:
             self.ok(f"SELECT count(*) FROM {t}", role=role)

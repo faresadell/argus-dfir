@@ -67,7 +67,7 @@ chains, "no verified findings is not 'clean'", isolation caveats, dev-identity c
 ## Data model
 Migration `0002_analysis_workflow.sql`: `case_access_events`, `analysis_runs`, `observations`, `findings`,
 `finding_observations`, `finding_reviews`, `reports`. All append-only (row + TRUNCATE triggers); the app role gets
-SELECT/INSERT only (`deploy/postgres/grants.sql`). Verified on PostgreSQL 16 via psql and PREPARE of every emitted
+SELECT/INSERT only (`deploy/postgres/grants_api.sql` / `grants_worker.sql`). Verified on PostgreSQL 16 via psql and PREPARE of every emitted
 statement; the Python `PostgresRepository` itself still has NOT been run with a real driver.
 
 ## Known limitations

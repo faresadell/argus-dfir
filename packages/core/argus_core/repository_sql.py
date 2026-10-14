@@ -416,6 +416,21 @@ class SqlRepositoryBase:
             raise NotFoundError("user not found")
         return self._user(r)
 
+    def user_authz_state(self, subject_id: str) -> tuple[tuple, bool]:
+        """(roles, disabled) of a user WITHOUT touching the password verifier: the analysis worker re-authorizes with
+        this and its database role has no privilege on auth_user_events.password_hash."""
+        if self._fetchone("SELECT 1 FROM auth_users WHERE subject_id=?", (subject_id,)) is None:
+            raise NotFoundError("user not found")
+        roles, disabled = (), False
+        for action, rj in self._fetchall(
+                "SELECT action,roles_json FROM auth_user_events WHERE subject_id=? AND action IN ('set_roles','disable','enable') "
+                "ORDER BY id", (subject_id,)):
+            if action == "set_roles":
+                roles = tuple(json.loads(rj))
+            else:
+                disabled = action == "disable"
+        return roles, disabled
+
     def list_users(self) -> list[UserRecord]:
         return [self._user(r) for r in self._fetchall(
             "SELECT subject_id,username,created_at FROM auth_users ORDER BY username_norm")]
