@@ -571,6 +571,25 @@ class SettingsTests(unittest.TestCase):
         from argus_worker.settings import WorkerSettings
         return lambda e=env, mode="development": WorkerSettings.from_env(Path("/tmp/x"), mode, e)
 
+    def test_userns_flag_is_strict_and_only_for_runc(self):
+        from argus_core.errors import ConfigError
+        self.assertFalse(self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r")().user_namespace)
+        self.assertTrue(self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r", ARGUS_WORKER_USERNS="1")().user_namespace)
+        for bad in ("true", "2", "yes"):
+            with self.assertRaises(ConfigError):
+                self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r", ARGUS_WORKER_USERNS=bad)()
+        with self.assertRaises(ConfigError):
+            self.cfg(ARGUS_WORKER_BACKEND="unsafe-local", ARGUS_WORKER_ALLOW_UNSAFE="1", ARGUS_WORKER_USERNS="1")()
+
+    def test_seccomp_mode_is_strict_and_only_for_runc(self):
+        from argus_core.errors import ConfigError
+        self.assertEqual(self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r")().seccomp_mode, "denylist")
+        self.assertEqual(self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r", ARGUS_WORKER_SECCOMP="allowlist")().seccomp_mode, "allowlist")
+        with self.assertRaises(ConfigError):
+            self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r", ARGUS_WORKER_SECCOMP="off")()
+        with self.assertRaises(ConfigError):
+            self.cfg(ARGUS_WORKER_BACKEND="unsafe-local", ARGUS_WORKER_ALLOW_UNSAFE="1", ARGUS_WORKER_SECCOMP="allowlist")()
+
     def test_runc_needs_a_rootfs(self):
         from argus_core.errors import ConfigError
         with self.assertRaises(ConfigError):

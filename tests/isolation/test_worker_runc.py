@@ -55,7 +55,7 @@ class RuncWorkerCase(WorkerCase):
     def setUp(self):
         self.backend = None
         super().setUp()
-        self.backend = require_runc()
+        self.backend = require_runc(user_namespace=getattr(self, "userns", False), seccomp_mode=getattr(self, "seccomp_mode", "denylist"))
         if self.adapters:
             self.svc.registry = AdapterRegistry([ExifToolAdapter(), *self.adapters])
 

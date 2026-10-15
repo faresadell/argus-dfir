@@ -5,8 +5,8 @@ This is a real isolation mechanism ONLY IF `status().ok` is true on the host, wh
 no_new_privs, seccomp filter mode, an empty network namespace and a read-only root. Otherwise `run` raises
 `SandboxUnavailable` (fail closed) and nothing is executed.
 
-NOT covered (see docs/spec/WORKER.md): user namespaces (default off: rootful runc means a container escape would be
-host root), AppArmor/SELinux, kernel/runtime vulnerabilities, side channels, a tight allow-list seccomp profile.
+NOT covered by default (see docs/spec/WORKER.md): user namespaces (opt-in, default off: rootful runc means a container escape would be
+host root), AppArmor/SELinux, kernel/runtime vulnerabilities, side channels. The allow-list seccomp profile is opt-in (seccomp_mode).
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from ..analysis.runner import Limits, RunResult
 from .backend import BackendStatus, SandboxRun, SandboxStartError, SandboxUnavailable
 from .oci import FIXED_ENV, GID, UID, build_spec
 from .rootfs import EXIFTOOL_DIR, verify_rootfs
-from .seccomp import PROFILE_ID, profile_sha256
+from .seccomp import MODES, profile_id, profile_sha256
 
 _SELFTEST_PERL = r'''
 open my $s,"<","/proc/self/status" or die; my %h;
@@ -50,7 +50,10 @@ class RuncBackend:
     uses_container_paths = True
 
     def __init__(self, *, base_dir: str, state_dir: str, runc: Optional[str] = None, cpus: float = 1.0,
-                 user_namespace: bool = False) -> None:
+                 user_namespace: bool = False, seccomp_mode: str = "denylist") -> None:
+        if seccomp_mode not in MODES:
+            raise ValueError(f"seccomp_mode must be one of {MODES}")
+        self.seccomp_mode = seccomp_mode
         self.base = Path(base_dir)              # holds MANIFEST.json and rootfs/
         self.state = Path(state_dir)            # runc --root and per-job bundles (private, root-only)
         self.runc = runc or shutil.which("runc") or ""
@@ -88,7 +91,7 @@ class RuncBackend:
         import platform
         return build_spec(argv=argv, input_dir=input_dir, rootfs=str(self.base / "rootfs"), limits=limits,
                           cgroup_path=cgroup, swap_accounting=self._swap_accounting(), cpus=self.cpus,
-                          arch=platform.machine(), user_namespace=self.user_namespace, **kw)
+                          arch=platform.machine(), user_namespace=self.user_namespace, seccomp_mode=self.seccomp_mode, **kw)
 
     # ---- fail-closed capability check -------------------------------------------------------------------------
     def status(self, *, refresh: bool = False) -> BackendStatus:
@@ -254,8 +257,8 @@ class RuncBackend:
             "capabilities": {k: v for k, v in proc["capabilities"].items()},
             "namespaces": [n["type"] for n in lin["namespaces"]],
             "user_namespace": any(n["type"] == "user" for n in lin["namespaces"]),
-            "network": "none (empty network namespace)", "seccomp": PROFILE_ID if "seccomp" in lin else "DISABLED",
-            "seccomp_sha256": profile_sha256() if "seccomp" in lin else "", "apparmor": "not configured",
+            "network": "none (empty network namespace)", "seccomp": profile_id(self.seccomp_mode) if "seccomp" in lin else "DISABLED",
+            "seccomp_sha256": profile_sha256(mode=self.seccomp_mode) if "seccomp" in lin else "", "apparmor": "not configured",
             "mounts": [{"dest": m["destination"], "type": m["type"], "options": m["options"]} for m in spec["mounts"]
                        if m["destination"] != "/input"] + [{"dest": "/input", "type": "bind", "options": ["ro"]}],
             "limits": {"rlimits": {r["type"]: r["hard"] for r in proc["rlimits"]}, "cgroup": lin["resources"]},

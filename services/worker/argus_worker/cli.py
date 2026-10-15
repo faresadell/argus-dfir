@@ -20,7 +20,8 @@ from .worker import Worker
 def make_backend(cfg: WorkerSettings):
     if cfg.backend == "runc":
         from argus_core.sandbox.runc import RuncBackend
-        return RuncBackend(base_dir=cfg.rootfs_dir, state_dir=str(cfg.state_dir), runc=cfg.runc, cpus=cfg.cpus)
+        return RuncBackend(base_dir=cfg.rootfs_dir, state_dir=str(cfg.state_dir), runc=cfg.runc, cpus=cfg.cpus,
+                           user_namespace=cfg.user_namespace, seccomp_mode=cfg.seccomp_mode)
     from argus_core.sandbox.unsafe import UnsafeLocalBackend
     return UnsafeLocalBackend()
 

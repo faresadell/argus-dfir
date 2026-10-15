@@ -8,15 +8,15 @@ Applied to every analysis container:
   * mounts: /proc, minimal /dev, tmpfs /tmp and /work (size capped, nosuid, nodev), the verified evidence COPY at
     /input read-only (nosuid, nodev, noexec). No host path other than that one directory is visible; there is no
     /sys, no container-engine socket, no home directory, no application data directory.
-  * namespaces: pid, network (empty: no interface is configured), ipc, uts, mount, cgroup. NO user namespace by
-    default (see docs/spec/WORKER.md: userns could not be verified on the development host).
+  * namespaces: pid, network (empty: no interface is configured), ipc, uts, mount, cgroup. user namespace only when
+    requested (opt-in, off by default; see docs/spec/WORKER.md).
   * cgroups: memory (+swap when accounting exists), pids, cpu quota
-  * seccomp deny-list (seccomp.py). AppArmor/SELinux: NOT configured here.
+  * seccomp deny-list by default, allow-list opt-in (seccomp.py). AppArmor/SELinux: NOT configured here.
 """
 from __future__ import annotations
 
 from ..analysis.runner import Limits
-from .seccomp import seccomp_spec
+from .seccomp import profile_for
 
 UID = GID = 65534
 CAP_SETS = ("bounding", "effective", "inheritable", "permitted", "ambient")
@@ -26,7 +26,7 @@ CPU_PERIOD = 100_000
 
 def build_spec(*, argv: list, input_dir: str, rootfs: str, limits: Limits, cgroup_path: str, hostname: str = "argus-job",
                swap_accounting: bool = False, seccomp: bool = True, arch: str = "x86_64", cpus: float = 1.0,
-               user_namespace: bool = False) -> dict:
+               user_namespace: bool = False, seccomp_mode: str = "denylist") -> dict:
     if not argv or not str(argv[0]).startswith("/") or any("\x00" in str(a) for a in argv):
         raise ValueError("argv must be absolute-path argv without NUL bytes")
     work = limits.work_bytes
@@ -80,5 +80,5 @@ def build_spec(*, argv: list, input_dir: str, rootfs: str, limits: Limits, cgrou
         spec["linux"]["uidMappings"] = [{"containerID": 0, "hostID": 100000, "size": 65536}]
         spec["linux"]["gidMappings"] = [{"containerID": 0, "hostID": 100000, "size": 65536}]
     if seccomp:
-        spec["linux"]["seccomp"] = seccomp_spec(arch)
+        spec["linux"]["seccomp"] = profile_for(seccomp_mode, arch)
     return spec

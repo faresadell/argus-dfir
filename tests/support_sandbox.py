@@ -19,10 +19,11 @@ from argus_core.sandbox.runc import RuncBackend
 _cache: dict = {}
 
 
-def runc_backend() -> tuple[Optional[RuncBackend], str]:
+def runc_backend(user_namespace: bool = False, seccomp_mode: str = "denylist") -> tuple[Optional[RuncBackend], str]:
     """(backend, "") when the container self-test passes on this host, else (None, reason)."""
-    if "r" in _cache:
-        return _cache["r"]
+    key = ("u" if user_namespace else "r", seccomp_mode)
+    if key in _cache:
+        return _cache[key]
     reason = ""
     backend = None
     if os.geteuid() != 0:
@@ -36,21 +37,22 @@ def runc_backend() -> tuple[Optional[RuncBackend], str]:
         else:
             tmp = Path(tempfile.mkdtemp(prefix="argus-test-sbx-"))
             atexit.register(shutil.rmtree, tmp, True)
+            tmp.chmod(0o755)  # a user-namespaced container's mapped root must be able to traverse to the rootfs
             base = tmp / "rootfs-base"
             base.mkdir()
             write_manifest(base, build_exiftool_rootfs(base / "rootfs", et))
-            b = RuncBackend(base_dir=str(base), state_dir=str(tmp / "state"))
+            b = RuncBackend(base_dir=str(base), state_dir=str(tmp / "state"), user_namespace=user_namespace, seccomp_mode=seccomp_mode)
             st = b.status()
             if st.ok:
                 backend = b
             else:
                 reason = "runc container self-test failed: " + "; ".join(st.reasons)
-    _cache["r"] = (backend, reason)
-    return _cache["r"]
+    _cache[key] = (backend, reason)
+    return _cache[key]
 
 
-def require_runc() -> RuncBackend:
-    b, reason = runc_backend()
+def require_runc(user_namespace: bool = False, seccomp_mode: str = "denylist") -> RuncBackend:
+    b, reason = runc_backend(user_namespace, seccomp_mode)
     if b is None:
         raise unittest.SkipTest(f"CONTAINER BOUNDARY NOT VERIFIED (not run): {reason}")
     return b

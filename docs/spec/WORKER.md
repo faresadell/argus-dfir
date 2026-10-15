@@ -101,10 +101,10 @@ development host (Firecracker VM, kernel 6.18, root, runc 1.5.1, cgroup v1). The
 | Hash verification before/after; copy-only execution; results discarded on integrity failure | **Tested** (logic with a test-double backend, and through real containers) | `Integrity`, `RealExifTool` |
 | CPU **quota** (cgroup `cpu.cfs_quota`) actually throttling | **NOT tested** (configured only) | — |
 | cgroup v2 hosts | **NOT tested** (host is cgroup v1) | — |
-| User namespaces | **NOT supported/verified**: the mapping failed on the dev host (`remount-private ... permission denied`); `user_namespace=True` exists as an off-by-default option and its spec is unit-tested only | — |
-| AppArmor / SELinux | **NOT configured** | — |
-| Allow-list seccomp | **NOT built**: the profile is a deny-list; anything not listed is allowed | — |
-| Rootless runc / rootless containers | **NOT configured or tested** | — |
+| User namespaces | **Optional, OFF by default** (`ARGUS_WORKER_USERNS=1`): verified on this host (kernel 6.18, runc 1.5.1, cgroup v1) by the full boundary suite + worker suite in real containers (`tests/isolation/test_runc_userns.py`, `test_worker_runc_userns.py`; uid_map `0 100000 65536` observed from inside). Requires a rootfs path every host uid can traverse; if it cannot work the self-test fails and the worker refuses to start. Still **rootful runc**: the runtime and the worker run as host root | host kernel/runc bugs can still reach host root; the mapping reduces, not removes, that impact |
+| AppArmor / SELinux | **NOT available on this host**: no LSM interface (`/sys/kernel/security/lsm` absent, no `apparmor_parser`). Nothing was written or claimed; the isolation report says `apparmor: not configured` | — |
+| Allow-list seccomp | **Optional, OFF by default** (`ARGUS_WORKER_SECCOMP=allowlist`, profile `argus-allowlist-1`): default ERRNO, syscalls from an `strace` of the pinned ExifTool over jpg/png/pdf/binary/text/missing inputs + runc post-filter calls + a small libc baseline. Verified: real ExifTool, the boundary suite and the worker suite run under it in real containers; an unlisted syscall returns EPERM from the kernel filter. Not proven complete: an input needing an unlisted syscall fails closed (tool error) | the default stays the deny-list (anything not listed allowed); the allow-list is an additional layer, not proof of containment |
+| Rootless runc / rootless containers | **NOT supported**: the host is cgroup v1 without delegation, and this backend's memory/pids/CPU limits depend on cgroups, so a rootless run would drop controls; the backend requires root and refuses otherwise | — |
 | Kernel/runc escape vulnerabilities, side channels | **Out of scope; cannot be tested here** | — |
 | Separate DB roles for API and worker, filesystem permissions of the rootfs/evidence store, host patching | **Deployment verification** | see §7 |
 
@@ -154,13 +154,13 @@ scripts/run_tests.sh                                                    # includ
 
 Assumed attacker: a malicious evidence file exploiting the analysis tool (code execution inside the tool), and a tool whose output is hostile.
 Mitigations are §4–§6. Residual risks, stated plainly: (1) the worker runs as **root** and the container shares the host kernel: a kernel or
-runc escape is a host-root compromise (no user namespace, no LSM, deny-list seccomp); (2) the worker has database and evidence-store access,
-so a worker-host compromise exposes them; (3) the DB roles are separated, but both can append audit/custody rows (chain-bounded) and the table owner/superuser can disable triggers; (4) the seccomp deny-list permits every syscall not listed; (5) single-node
+runc escape is a host-root compromise (user namespace and allow-list seccomp are opt-in, no LSM; default is deny-list seccomp); (2) the worker has database and evidence-store access,
+so a worker-host compromise exposes them; (3) the DB roles are separated, but both can append audit/custody rows (chain-bounded) and the table owner/superuser can disable triggers; (4) the default seccomp deny-list permits every syscall not listed (the opt-in allow-list is only validated on the ExifTool workload); (5) single-node
 claim fairness is FIFO only, no priorities/quotas per case; (6) heartbeats rely on synchronized clocks; (7) cancel latency is bounded by the
 heartbeat interval (≤ lease/3) plus the 50 ms poll of the container wait loop; (8) PostgreSQL paths now run through psycopg (pure-Python build from a pinned GitHub checkout; the PyPI/binary install and its hashes were NOT verified here); (9) only one profile/tool exists.
 
 ## 11. Deferred
 
-Allow-list seccomp and AppArmor profile, rootless/user-namespace mode, cgroup-v2 verification, CPU-quota measurement,
+AppArmor/SELinux profile (no LSM on the dev host), rootless mode, making user-namespace/allow-list the default after soak testing, cgroup-v2 verification, CPU-quota measurement,
 more tools/profiles, orphan raw-output sweeper, worker-side metrics endpoint, container-image (OCI image) distribution instead of a built rootfs,
 Docker Compose / systemd packaging.

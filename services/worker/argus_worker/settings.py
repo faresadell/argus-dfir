@@ -5,6 +5,9 @@ from the core configuration (ARGUS_DATABASE_URL[_FILE]).
   ARGUS_WORKER_BACKEND             runc (default) | unsafe-local
   ARGUS_WORKER_ALLOW_UNSAFE=1      required for unsafe-local; refused when ARGUS_ENV=production. unsafe-local is NOT a sandbox.
   ARGUS_WORKER_ROOTFS_DIR          directory holding MANIFEST.json and rootfs/ (built by `python -m argus_worker build-rootfs`)
+  ARGUS_WORKER_USERNS              0|1 (default 0): run containers in a user namespace (host ids 100000..165535). Needs a rootfs path every
+                                   host user can traverse; the container self-test fails (worker refuses to start) if it does not work
+  ARGUS_WORKER_SECCOMP             denylist (default) | allowlist (opt-in, argus-allowlist-1: ExifTool-traced syscall list; see seccomp.py caveats)
   ARGUS_WORKER_RUNC                path of the runc binary (default: runc on PATH)
   ARGUS_WORKER_STATE_DIR           runc state and per-job bundles (default <data>/worker/state; created 0700)
   ARGUS_WORKER_WORK_DIR            private per-job workspaces (default <data>/worker/work; created 0700)
@@ -43,6 +46,8 @@ class WorkerSettings:
     backoff_s: int = 15
     cpus: float = 1.0
     heartbeat_override: Optional[float] = None   # tests only; production heartbeats every lease/3
+    seccomp_mode: str = "denylist"
+    user_namespace: bool = False                 # optional runc user namespace; the backend self-test fails closed if it cannot work
 
     @property
     def heartbeat_s(self) -> float:
@@ -79,6 +84,16 @@ class WorkerSettings:
         wid = (e.get("ARGUS_WORKER_ID") or f"{socket.gethostname()}-{os.getpid()}").strip()
         if not wid or len(wid) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in wid):
             raise ConfigError("ARGUS_WORKER_ID must be 1..100 printable characters")
+        userns = e.get("ARGUS_WORKER_USERNS", "0") or "0"
+        if userns not in ("0", "1"):
+            raise ConfigError("ARGUS_WORKER_USERNS must be 0 or 1")
+        if userns == "1" and backend != "runc":
+            raise ConfigError("ARGUS_WORKER_USERNS=1 needs ARGUS_WORKER_BACKEND=runc")
+        seccomp = e.get("ARGUS_WORKER_SECCOMP", "denylist") or "denylist"
+        if seccomp not in ("denylist", "allowlist"):
+            raise ConfigError("ARGUS_WORKER_SECCOMP must be denylist or allowlist")
+        if seccomp == "allowlist" and backend != "runc":
+            raise ConfigError("ARGUS_WORKER_SECCOMP=allowlist needs ARGUS_WORKER_BACKEND=runc")
         base = Path(data_dir)
         return cls(wid, backend, rootfs, e.get("ARGUS_WORKER_RUNC") or None,
                    Path(e.get("ARGUS_WORKER_STATE_DIR") or base / "worker" / "state"),
@@ -88,4 +103,5 @@ class WorkerSettings:
                    num("ARGUS_WORKER_POLL_SECONDS", 2.0, 0.2, 60, float),
                    num("ARGUS_WORKER_STATUS_SECONDS", 30, 5, 600),
                    num("ARGUS_WORKER_BACKOFF_SECONDS", 15, 1, 3600),
-                   num("ARGUS_WORKER_CPUS", 1.0, 0.1, 64, float))
+                   num("ARGUS_WORKER_CPUS", 1.0, 0.1, 64, float),
+                   user_namespace=userns == "1", seccomp_mode=seccomp)
