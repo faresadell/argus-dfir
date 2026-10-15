@@ -1,11 +1,39 @@
 # License Matrix
 
-IMPORTANT: Licenses below are from general knowledge and were NOT verified against official
-sources in this session (no network access to project sites). Every row is OPEN until its
-license text and distribution terms are checked and recorded here with the date and reviewer.
-Nothing marked OPEN may be bundled in a distributed build.
+Verified 2026-10-15 in the Phase 7 build environment (Linux, Python 3.13). This is an engineering record of what the license
+files and package metadata SAY, not legal advice; a lawyer must confirm distribution obligations before any release is shipped.
 
-Verdict values: ALLOWED, ALLOWED-WITH-CONDITIONS, OPEN, REJECTED.
+Verdict values: ALLOWED (as used today), ALLOWED-WITH-CONDITIONS, OPEN (not verified, must not be bundled), REJECTED.
+"Source" is where the license text was read. Nothing below is vendored into this repository: every component is an external
+dependency installed by the operator, so ARGUS itself currently redistributes none of them.
+
+## A. Components ARGUS uses today (verified)
+
+| Component | Version checked | Use | License (as stated by the source) | Source read | Verdict | Conditions / notes |
+|---|---|---|---|---|---|---|
+| PostgreSQL server + libpq | 16.15 (Ubuntu 24.04 package) | database | PostgreSQL License (Debian `copyright`: "PostgreSQL", plus Tcl/regex parts) | `/usr/share/doc/postgresql-16/copyright` | ALLOWED | external service, not redistributed |
+| psycopg | 3.3.6 (git a67654d1e7afbf9b3a619557838f62de1c790e7c) | PostgreSQL driver (pure-Python over libpq) | **LGPL-3.0** | `LICENSE.txt` of the official repository checkout | ALLOWED-WITH-CONDITIONS | dynamic use as an unmodified library is the normal case; if ARGUS were ever shipped as a frozen bundle, LGPL relinking/notice obligations must be reviewed. Not modified here |
+| runc | 1.5.1 (commit 8f2685a4…, spec 1.3.0, go1.27.1) | container runtime for the worker | Apache-2.0 | `LICENSE` of tag v1.5.1 (git clone) | ALLOWED | external binary; Apache-2.0 requires the license/NOTICE if redistributed |
+| libseccomp | 2.5.5 (libseccomp2 2.5.5-1ubuntu3.1) | linked by runc | LGPL-2.1 | `/usr/share/doc/libseccomp2/copyright` | ALLOWED-WITH-CONDITIONS | shared library used by the system runc; not redistributed by ARGUS |
+| ExifTool | 13.59 (git 2200871d9cef988051d2a99d67df3bda6cbb30a8) | metadata extraction, run as a separate process in the sandbox | "same terms as Perl itself (either the Perl Artistic License or GPL)" (README); `LICENSE` file is the GPL-3.0 text | `README` and `LICENSE` of the official repository checkout | ALLOWED-WITH-CONDITIONS | not vendored; `build-rootfs` copies it into a local rootfs on the operator host. Distributing that rootfs would make the operator a distributor and requires choosing/complying with one of the offered licenses |
+| cryptography | 50.0.1 | Argon2id password hashing | Apache-2.0 OR BSD-3-Clause | package metadata + `LICENSE*` files in dist-info | ALLOWED | |
+| starlette | 1.6.0 | HTTP API | BSD-3-Clause | dist-info `LICENSE.md` | ALLOWED | |
+| uvicorn | 0.53.0 | HTTP server | BSD-3-Clause | dist-info `LICENSE.md` | ALLOWED | |
+| pydantic / pydantic-core | 2.13.5 / 2.46.5 | API validation | MIT | dist-info `LICENSE` | ALLOWED | |
+| anyio, h11, annotated-types | 4.15.1, 0.16.0, 0.8.0 | transitive (ASGI stack) | MIT | dist-info | ALLOWED | |
+| click, idna | 8.5.0, 3.20 | transitive | BSD-3-Clause | dist-info | ALLOWED | |
+| typing-extensions | 4.16.0 | transitive | PSF-2.0 | dist-info | ALLOWED | |
+| requests (test only) | 2.34.2 | API tests | Apache-2.0 | dist-info `LICENSE`, `NOTICE` | ALLOWED | not a runtime dependency; transitive urllib3 2.8.0 (MIT), charset-normalizer 3.5.1 (MIT), certifi 2026.7.22 (**MPL-2.0**, file-level copyleft, unmodified) |
+| Pillow (test only) | 12.3.0 | synthetic test images | MIT-CMU | dist-info `LICENSE` | ALLOWED | test-only; transitive cffi 2.1.1 (MIT-0) and pycparser 3.0 (BSD-3-Clause) belong to cryptography |
+| reportlab (optional) | 5.0.1 | PDF reports | BSD-style (`LICENSE`) | dist-info `LICENSE` | ALLOWED-WITH-CONDITIONS | **the wheel also ships fonts under other licenses**: `DarkGarden` is GPL-2.0-or-later and `bitstream-vera` has its own license (files `reportlab/fonts/*copying*`, `bitstream-vera-license.txt`). ARGUS never loads them (it registers system DejaVu fonts, or Helvetica). Redistributing the reportlab wheel as-is would carry those licenses; a source-built install without them avoids it |
+| DejaVu Sans (system font, optional) | system package | PDF text | "bitstream-vera" (Debian `copyright` of fonts-dejavu-core) | `/usr/share/doc/fonts-dejavu-core/copyright` | ALLOWED-WITH-CONDITIONS | only referenced by path, never redistributed by ARGUS; if an image bundles the font, the Vera license text and its naming/sale restrictions apply |
+
+Not covered by this table: the operating-system image the operator chooses, Python itself (PSF-2.0, not verified here), and any
+tool added in the future. A new dependency must be added here, with its source and version, before it is merged.
+
+## B. Planned tools (NOT used by the code yet; licenses below are unverified beliefs, every row is OPEN)
+
+Nothing marked OPEN may be bundled in a distributed build.
 
 | Tool | Use | Believed license | Verdict | Notes |
 |---|---|---|---|---|
@@ -18,8 +46,6 @@ Verdict values: ALLOWED, ALLOWED-WITH-CONDITIONS, OPEN, REJECTED.
 | Zeek | PCAP | BSD | OPEN | |
 | Suricata | PCAP/IDS | GPL-2.0 | OPEN | Optional |
 | YARA, pefile, LIEF, capa, FLOSS, oletools | Static analysis | BSD, MIT, Apache variants | OPEN | |
-| ExifTool | Metadata | Artistic/GPL | OPEN | Integrated as an external process (adapter `exiftool`), NOT vendored or redistributed; tested with 13.59 cloned from the project's GitHub repo. Verdict stays OPEN until the license text is checked. |
-| runc, libseccomp | Container runtime for the analysis worker | Apache 2.0 (runc), LGPL-2.1 (libseccomp) as far as known | OPEN | Used as external binaries on the worker host (tested: runc 1.5.1), NOT bundled or redistributed; licence texts not verified |
 | Hayabusa, Chainsaw | Sigma on EVTX | GPL-3.0 | OPEN | Alternative: pySigma plus own evaluator |
 | Velociraptor, Dissect | Collection, analysis | AGPL | OPEN | Evaluate actual obligations; import-only of their output is the fallback |
 | MemProcFS | Memory | AGPL | OPEN | Volatility is primary |
@@ -30,9 +56,3 @@ Verdict values: ALLOWED, ALLOWED-WITH-CONDITIONS, OPEN, REJECTED.
 | MinIO | Object store | AGPL | OPEN | Alternatives: any S3 service with object lock |
 | Redis | Queue | Source-available since 7.4 | OPEN | Alternatives: Valkey, RabbitMQ |
 | WeasyPrint | PDF | BSD | OPEN | Arabic shaping must be tested |
-| reportlab | PDF reports | BSD as far as known | OPEN | Used by `argus_core.reporting` (optional dependency, requirements/reporting.txt) |
-| Pillow | Test-file generation only | HPND as far as known | OPEN | Test-only (requirements/test-files.txt) |
-| cryptography | Argon2id password hashing | Apache-2.0 OR BSD-3-Clause as far as known | OPEN | Used by `argus_core.passwords` (requirements/auth.txt); tested only with 50.0.1 |
-| starlette, uvicorn | HTTP API runtime | BSD-3-Clause as far as known | OPEN | `services/api` (requirements/api.txt); tested only with the system versions |
-| pydantic | API request/response validation | MIT as far as known | OPEN | `services/api`; already present in the build environment |
-| requests | API tests only | Apache-2.0 as far as known | OPEN | Test-only (requirements/api-test.txt) |

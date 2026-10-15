@@ -105,6 +105,12 @@ class Matrix(RolesCase):
                                          f"WHERE rolname IN ('argus_api','argus_worker','{self.api}','{self.wrk}')").stdout.strip()
         self.assertEqual(flags, "f")
 
+    def test_worker_role_can_read_the_raw_output_index_but_not_change_it(self):
+        self.seed()
+        self.assertAllowed(self.wrk, "SELECT count(*) FROM run_raw_outputs")
+        for sql in ("UPDATE run_raw_outputs SET sha256=repeat('b',64)", "DELETE FROM run_raw_outputs"):
+            self.assertDenied(self.wrk, sql)
+
     def test_api_role_cannot_record_analysis_results_or_worker_state(self):
         self.seed()
         for sql in (RUN.format(status="completed"), "INSERT INTO observations(id,run_id,case_id,evidence_id,kind,key,value,created_at) "

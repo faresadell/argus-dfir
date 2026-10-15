@@ -49,7 +49,8 @@ class HappyPath(WorkerCase):
             self.assertIn(x, a)
         self.assertTrue(verify_chain(self.svc.repo.audit_chain()).ok)
         self.assertTrue(verify_chain(self.svc.repo.custody_chain(self.rec.id)).ok)
-        self.assertEqual([e["state"] for e in self.svc.repo.job_events(v.job.id)], ["queued", "running", "succeeded"])
+        self.assertEqual([e["state"] for e in self.svc.repo.job_events(v.job.id) if e["state"] != "heartbeat"],   # heartbeats depend on timing
+                         ["queued", "running", "succeeded"])
         self.assertFalse(list(w.cfg.work_dir.iterdir()))                              # workspace cleaned up
 
     def test_nothing_to_claim(self):
@@ -589,6 +590,15 @@ class SettingsTests(unittest.TestCase):
             self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r", ARGUS_WORKER_SECCOMP="off")()
         with self.assertRaises(ConfigError):
             self.cfg(ARGUS_WORKER_BACKEND="unsafe-local", ARGUS_WORKER_ALLOW_UNSAFE="1", ARGUS_WORKER_SECCOMP="allowlist")()
+
+    def test_raw_quota_and_sweep_age_are_bounded(self):
+        from argus_core.errors import ConfigError
+        c = self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r")()
+        self.assertEqual((c.raw_quota_bytes, c.sweep_min_age_s), (10240 * 1024 * 1024, 3600))
+        self.assertIsNone(self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r", ARGUS_WORKER_RAW_QUOTA_MB="0")().raw_quota_bytes)
+        for k, bad in (("ARGUS_WORKER_RAW_QUOTA_MB", "-1"), ("ARGUS_WORKER_SWEEP_MIN_AGE_SECONDS", "5"), ("ARGUS_WORKER_RAW_QUOTA_MB", "x")):
+            with self.assertRaises(ConfigError):
+                self.cfg(ARGUS_WORKER_ROOTFS_DIR="/r", **{k: bad})()
 
     def test_runc_needs_a_rootfs(self):
         from argus_core.errors import ConfigError

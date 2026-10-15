@@ -57,7 +57,7 @@ class Worker:
         self.svc, self.backend, self.cfg = svc, backend, settings
         self.repo = svc.repo
         self.actor = f"worker:{settings.worker_id}"
-        self.raw = RawStore(settings.raw_dir)
+        self.raw = RawStore(settings.raw_dir, settings.raw_quota_bytes)
         settings.work_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(settings.work_dir, 0o700)
         self.stop = threading.Event()
@@ -119,9 +119,13 @@ class Worker:
     def run_forever(self) -> None:
         log.info("worker %s starting (backend=%s sandbox=%s)", self.cfg.worker_id, self.backend.name, self.backend.is_sandbox)
         self.report_status(force=True)
+        next_sweep = 0.0
         while not self.stop.is_set():
             try:
                 self.report_status()
+                if time.monotonic() >= next_sweep:
+                    next_sweep = time.monotonic() + self.cfg.sweep_interval_s
+                    log.info("sweep: %s", self.sweep())
                 if not self.usable():
                     log.error("isolation backend not usable; not claiming jobs: %s", self.backend.status().reasons)
                     self.stop.wait(self.cfg.poll_s * 5)
@@ -209,7 +213,28 @@ class Worker:
         finally:
             hb_stop.set()
             hb.join(timeout=5)
-            shutil.rmtree(ws, ignore_errors=True)
+            self._remove_workspace(ws)
+
+    def _remove_workspace(self, ws: Path) -> None:
+        try:
+            shutil.rmtree(ws)
+        except OSError:
+            log.exception("could not remove job workspace %s; it will be swept later", ws)
+
+    def sweep(self) -> dict:
+        """Remove leftovers of crashed workers: orphan raw outputs (no database row, older than raw_sweep_min_age_s) and stale job
+        workspaces. Safe to run while jobs are in flight because both are age-gated."""
+        out = {"raw": self.raw.sweep_orphans(lambda rid: bool(self.repo.raw_outputs_for_run(rid)),
+                                             min_age_s=self.cfg.sweep_min_age_s), "workspaces": []}
+        now = time.time()
+        for d in sorted(self.cfg.work_dir.glob("job-*")):
+            try:
+                if d.is_dir() and not d.is_symlink() and now - d.lstat().st_mtime >= self.cfg.sweep_min_age_s:
+                    shutil.rmtree(d)
+                    out["workspaces"].append(d.name)
+            except OSError:
+                log.exception("could not sweep workspace %s", d)
+        return out
 
     def _heartbeat(self, v, stop, user_cancel, kill, lost) -> None:
         last_ok = time.monotonic()
@@ -343,14 +368,18 @@ class Worker:
                           error[:1000], hashlib.sha256(res.stdout).hexdigest(), len(obs), bool(use and use.truncated))
         prov = RunProvenance(run_id, job.id, self.cfg.worker_id, v.attempt, self.backend.name,
                              iso.get("rootfs_sha256", ""), job.profile, iso)
-        raws = [self.raw.write(run_id, "stdout", res.stdout, res.output_limit),
-                self.raw.write(run_id, "stderr", res.stderr, len(res.stderr) >= 64 * 1024)]
         try:
+            raws = [self.raw.write(run_id, "stdout", res.stdout, res.output_limit),
+                    self.raw.write(run_id, "stderr", res.stderr, len(res.stderr) >= 64 * 1024)]
             svc._anchor(repo.record_job_result(job.id, self.cfg.worker_id, svc.clock(), run, obs, prov, raws))
         except LeaseLostError:
             log.warning("job %s: lease lost before the result could be recorded; result discarded", job.id)
-            shutil.rmtree(self.raw.root / run_id, ignore_errors=True)
+            self.raw.discard_run(run_id)
             return
+        except BaseException:
+            # quota exhausted, disk error, database outage, ...: nothing was recorded, so nothing may stay behind
+            self.raw.discard_run(run_id)
+            raise
         log.info("job %s finished: run %s status=%s observations=%d", job.id, run_id, status, len(obs))
 
     @staticmethod

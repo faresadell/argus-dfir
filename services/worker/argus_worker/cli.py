@@ -37,6 +37,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="claim and process jobs until stopped")
     sub.add_parser("once", help="process at most one job and exit")
+    sub.add_parser("sweep", help="remove orphan raw outputs and stale job workspaces (age-gated) and exit")
     sub.add_parser("check", help="report whether the isolation backend is usable (exit 0 only if it is)")
     b = sub.add_parser("build-rootfs", help="build the minimal ExifTool rootfs into ARGUS_WORKER_ROOTFS_DIR")
     b.add_argument("--exiftool", required=True, help="path of the ExifTool Perl script (its lib/ is copied)")
@@ -61,6 +62,9 @@ def main(argv=None) -> int:
             print(json.dumps({"backend": st.backend, "ok": st.ok, "is_sandbox": st.is_sandbox, "reasons": list(st.reasons),
                               "checks": st.checks, "rootfs_sha256": st.rootfs_sha256, "runtime": st.runtime_version}, indent=1))
             return 0 if st.ok else 3
+        if a.cmd == "sweep":
+            print(json.dumps(w.sweep(), indent=1))
+            return 0
         if a.cmd == "once":
             w.report_status(force=True)
             if not w.usable():

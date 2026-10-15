@@ -1,0 +1,34 @@
+# TEMPLATE. The worker MUST run as root (rootful runc) and needs namespaces, mounts and cgroups, so almost none of the usual systemd
+# sandboxing directives can be applied to it: the isolation of analysis tools comes from the per-job runc container, not from this unit.
+# A compromise of the worker or of runc is a compromise of this host: run it on a dedicated VM/host.
+[Unit]
+Description=ARGUS DFIR analysis worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/argus
+Environment=PYTHONPATH=/opt/argus/packages/core:/opt/argus/services/worker
+EnvironmentFile=/etc/argus/worker.env
+Environment=ARGUS_DATABASE_URL_FILE=%d/database_url
+ExecStartPre=/opt/argus/venv/bin/python -m argus_worker check
+ExecStart=/opt/argus/venv/bin/python -m argus_worker run
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+KillMode=mixed
+LoadCredential=database_url:/etc/argus/secrets/worker_database_url
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+LockPersonality=yes
+UMask=0077
+# Delegate=yes is NOT set: runc uses its own cgroup tree under the memory/pids controllers; verify on your host with `argus_worker check`.
+
+[Install]
+WantedBy=multi-user.target

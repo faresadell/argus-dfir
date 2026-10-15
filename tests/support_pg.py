@@ -96,6 +96,21 @@ class PgCluster:
             raise PgUnavailable(f"pg_ctl start failed: {start.stderr.strip()[:300]}")
         self.bindir = bindir
 
+    def _ctl(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(self._as_pg([f"{self.bindir}/pg_ctl", "-D", str(self.tmp / "data"), *args]), capture_output=True, text=True)
+
+    def outage_begin(self) -> None:
+        """Real outage of the temp server (clean `fast` shutdown so no data is lost); only for temp clusters."""
+        if self.external or self.tmp is None:
+            raise PgUnavailable("outage tests need the temporary cluster")
+        r = self._ctl("-m", "fast", "-w", "stop")
+        assert r.returncode == 0, r.stderr
+
+    def outage_end(self) -> None:
+        opts = f"-c listen_addresses='' -c unix_socket_directories={self.host} -c fsync=off -c synchronous_commit=off"
+        r = self._ctl("-o", opts, "-w", "-l", str(self.tmp / "server.log"), "start")
+        assert r.returncode == 0, r.stderr
+
     def stop(self) -> None:
         if self.tmp is not None:
             bindir = getattr(self, "bindir", None)

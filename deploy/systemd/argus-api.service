@@ -1,0 +1,46 @@
+# TEMPLATE. Adjust paths/user. Directives below reduce what the process can reach IF systemd enforces them on your host; they are not a
+# substitute for the application controls and were only checked with `systemd-analyze verify/security --offline` (see docs/DEPLOYMENT.md).
+[Unit]
+Description=ARGUS DFIR API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=argus-api
+Group=argus-api
+WorkingDirectory=/opt/argus
+Environment=PYTHONPATH=/opt/argus/packages/core:/opt/argus/services/api
+EnvironmentFile=/etc/argus/api.env
+Environment=ARGUS_DATABASE_URL_FILE=%d/database_url
+ExecStart=/opt/argus/venv/bin/python -m argus_api
+Restart=on-failure
+RestartSec=5
+# credentials: files readable only by root, handed to the service (no secrets in the unit or the environment file)
+LoadCredential=database_url:/etc/argus/secrets/api_database_url
+StateDirectory=argus
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

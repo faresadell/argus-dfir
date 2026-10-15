@@ -38,13 +38,13 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
   (`services/worker`), per-job runc containers (non-root, no caps, read-only rootfs + evidence copy, no network, cgroup/rlimit limits, seccomp deny-list),
   fail-closed backend self-test, provenance + raw-output separation, API enqueues only (`/v1/jobs/{id}/cancel`, worker-reported tool status). Container
   boundaries were observed from inside real containers on the dev host (see WORKER.md §5 for exactly which). **Not production-ready**: root worker, no user
-  namespace/AppArmor/allow-list seccomp, (Phase 7 supersedes the last two: split DB roles and real-PostgreSQL tests.)
+  namespace/AppArmor/allow-list seccomp by default (Phase 7 added opt-in user namespace and allow-list, split DB roles and real-PostgreSQL tests; see below).
 - Phase 1 is NOT marked production-ready: see "Manual steps" in docs/spec/POSTGRES.md.
 - Tests: run `scripts/run_tests.sh`; results are recorded in the latest commit/report, skipped tests are listed by the runner.
 
 ## Not implemented yet (do not assume)
 MFA, SSO/OIDC, a user directory beyond local accounts, independent anchors (anchor log is a local file,
-not an independent boundary), hardening of the analyzer sandbox beyond Phase 6 (user namespaces, AppArmor, allow-list seccomp, rootless), more tool adapters, resumable upload sessions, derived-evidence creation,
+not an independent boundary), AppArmor/SELinux and rootless sandbox (not available on the dev host), more tool adapters, resumable upload sessions, derived-evidence creation,
 web UI (the API exists; no frontend), plugin SDK/test kit, Capability Registry generator.
 All 21 forensic modules: NOT STARTED.
 
@@ -66,3 +66,11 @@ All 21 forensic modules: NOT STARTED.
 
 ## Module release gates (21)
 All modules: NOT STARTED. None may be marked Supported or Partial until a test proves it.
+
+
+## Phase 7 (production hardening; branch feature/phase7-production-hardening) - NOT production-ready
+- PostgreSQL: `PostgresRepository` and the whole job queue (claim, lease, heartbeat, retry, cancel, result persistence, advisory lock, multi-process concurrency, crash recovery) verified on real PostgreSQL 16.15 through psycopg 3.3.6 (docs/spec/POSTGRES.md).
+- DB privilege separation: `argus_api` / `argus_worker` group roles, explicit grants, DB-side job-transition guard (migration 0005), negative tests per role.
+- Sandbox: opt-in user namespace and opt-in seccomp allow-list verified in real runc containers; AppArmor/rootless not available (docs/spec/WORKER.md §5).
+- Reliability: raw-output quota, orphan/workspace sweeper, cleanup on failed recording, real DB-outage test, repeated cancellation, audit integrity (WORKER.md §10a).
+- Deployment: docs/DEPLOYMENT.md (install, secrets, migrations, backup/restore tested on PG16, monitoring, recovery, exact remaining blockers), systemd templates (never started), LICENSE_MATRIX verified from license files.

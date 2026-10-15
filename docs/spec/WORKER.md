@@ -159,8 +159,28 @@ so a worker-host compromise exposes them; (3) the DB roles are separated, but bo
 claim fairness is FIFO only, no priorities/quotas per case; (6) heartbeats rely on synchronized clocks; (7) cancel latency is bounded by the
 heartbeat interval (≤ lease/3) plus the 50 ms poll of the container wait loop; (8) PostgreSQL paths now run through psycopg (pure-Python build from a pinned GitHub checkout; the PyPI/binary install and its hashes were NOT verified here); (9) only one profile/tool exists.
 
+## 10a. Artifact lifecycle and reliability (Phase 7)
+
+| Situation | Behaviour | Tested |
+|---|---|---|
+| Raw output written, DB transaction fails/aborts | the run directory is discarded; the attempt is an infrastructure failure (retried with backoff, then final); no run, observation or finding exists | unit (SQLite) + PG16 |
+| Second raw stream fails to write (disk full) | the first stream is discarded too; same retry path | unit + PG16 |
+| Raw store quota (`ARGUS_WORKER_RAW_QUOTA_MB`, default 10240, 0 = off) | a write beyond the total is refused before anything is created; infrastructure failure; no partial files | unit + PG16 |
+| Hard crash between raw write and commit | orphan run directory / `.tmp` file remains; `argus_worker sweep` (also at start and every 10 min in `run`) removes it only when no row references it AND it is older than `ARGUS_WORKER_SWEEP_MIN_AGE_SECONDS` (default 3600, must exceed the longest job) | unit + PG16 |
+| Referenced raw output | **never** deleted. No retention/expiry policy exists for recorded raw output (deleting it would break the recorded hashes); the sweeper ignores symlinks and foreign entries | unit + PG16 |
+| Workspace removal fails | logged, the recorded result is unaffected; stale `job-*` workspaces are swept by age | unit + PG16 |
+| Repeated cancellation | final job: refused, no extra event; running job: ends `cancelled`, no run, no raw output | unit + PG16 |
+| Worker shutdown mid-run | job re-queued (`worker_shutdown`) | unit + PG16 |
+| **PostgreSQL stopped while a job runs, then restarted** | nothing is recorded or left behind; the lease expires; another worker re-queues and finishes it; exactly one run; audit chain verifies | **real server stop/start** on PG16 |
+| Lease expiry / retry exhaustion / stale worker result | see §2; final `failed`, never `succeeded`, no findings | unit + PG16 |
+| Audit/custody integrity after failures, retries, cancellations | chains verify | unit + PG16 |
+
+Not implemented / not tested: per-case or per-user storage quotas, evidence-store quotas beyond the per-upload size limit, retention/legal-hold
+policy, automatic disk-full detection for the evidence store or the database, behaviour when the *raw store filesystem* is read-only
+(it fails the attempt like any write error but has no dedicated test).
+
 ## 11. Deferred
 
 AppArmor/SELinux profile (no LSM on the dev host), rootless mode, making user-namespace/allow-list the default after soak testing, cgroup-v2 verification, CPU-quota measurement,
-more tools/profiles, orphan raw-output sweeper, worker-side metrics endpoint, container-image (OCI image) distribution instead of a built rootfs,
+more tools/profiles, worker-side metrics endpoint, container-image (OCI image) distribution instead of a built rootfs,
 Docker Compose / systemd packaging.

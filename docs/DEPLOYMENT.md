@@ -1,0 +1,81 @@
+# Deployment guide (reproducible install, operation, recovery)
+
+STATUS: a procedure assembled from what was actually run in the Phase 7 environment plus clearly marked untested templates. ARGUS is
+**not production-ready**; see "Remaining blockers" at the end. Tested here = Linux x86_64 VM, kernel 6.18, Python 3.13, PostgreSQL 16.15, runc 1.5.1, cgroup v1.
+
+## 1. Topology and isolation between services
+
+| Service | Runs as | Reaches | Must NOT reach |
+|---|---|---|---|
+| PostgreSQL 16 | `postgres` | its data dir | evidence store, raw store |
+| API (`python -m argus_api`) | unprivileged `argus-api`, **DB role in group `argus_api`** | DB (enqueue/cancel/read), evidence store (upload/read), anchors | runc, rootfs, raw-output store write, `password_hash` of workers' view |
+| Worker (`python -m argus_worker run`) | **root** (rootful runc), **DB role in group `argus_worker`** | DB (claim/record), evidence store (read), raw store, work/state dirs | API sessions/password hashes (column grants exclude them), job submission/cancellation |
+
+Run the worker on a **dedicated host/VM** (a runc/kernel escape is host root). The API and the database may share a host. The separation of
+the two DB roles is verified on PostgreSQL 16 (`tests/integration/test_postgres_roles.py`, `tests/worker/test_worker_postgres_split_roles.py`).
+The OS-level separation (different Unix users and directories) is a procedure here, not something the tests can prove for your host.
+
+## 2. Install (reproducible)
+1. OS packages: PostgreSQL 16 server/client, `runc` (tested 1.5.1), libseccomp, Perl (for ExifTool inside the rootfs), Python ≥ 3.11.
+2. Python: `python3 -m venv /opt/argus/venv` and install from reviewed, **hash-pinned** lock files generated from `requirements/{core,api,auth,postgres,reporting}.txt`
+   (`pip install --require-hashes -r lock.txt`). NOT done here (PyPI was blocked in the build environment): the pins were never installed from these files, and
+   `psycopg` was only exercised as the pure-Python implementation from a pinned GitHub checkout. Re-run the whole suite on the exact installed set.
+3. Code: deploy a specific git commit of this repository (`git rev-parse HEAD` recorded with the release); no build step exists.
+4. ExifTool: obtain 13.59 (or newer after re-testing) from the official source you trust; `python -m argus_worker build-rootfs` copies it into a root-owned rootfs and writes `MANIFEST.json` (tree digest re-verified per job).
+5. `python -m argus_worker check` must exit 0 on the worker host (real container self-test). Repeat after any kernel/runc update.
+
+## 3. Configuration and secrets
+- Non-secret settings: `.env.example` documents every `ARGUS_*` variable; production requires `ARGUS_ENV=production` (refuses SQLite, `unsafe-local`, plain-HTTP bind off loopback, weak Argon2 cost, missing allowed hosts).
+- Secrets (DB URLs with passwords, TLS keys) are **files** (`ARGUS_DATABASE_URL_FILE`, TLS key file mode 0600) provisioned by your secret manager; never in git, units, env files or command lines. Each service gets only its own DB role's URL.
+- Optional sandbox hardening (default off): `ARGUS_WORKER_USERNS=1`, `ARGUS_WORKER_SECCOMP=allowlist` — see `docs/spec/WORKER.md` §5 for what is verified.
+- Worker storage limits: `ARGUS_WORKER_RAW_QUOTA_MB`, `ARGUS_WORKER_SWEEP_MIN_AGE_SECONDS` (must exceed the longest job), see WORKER.md §10a.
+
+## 4. Database setup and migrations (tested on PG16)
+```
+CREATE ROLE argus_owner LOGIN NOSUPERUSER;  CREATE DATABASE argus OWNER argus_owner;        -- passwords from your secret manager
+scripts/pg_migrate.sh                                                                          -- as argus_owner; ordered, transactional, sha256 drift detection
+psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/roles.sql -f deploy/postgres/grants_api.sql -f deploy/postgres/grants_worker.sql
+CREATE ROLE argus_api_svc LOGIN IN ROLE argus_api;   CREATE ROLE argus_worker_svc LOGIN IN ROLE argus_worker;   -- one group each, never both
+```
+Run migrations from one process at a time; never edit an applied migration. The owner (and any superuser) can disable triggers: keep the owner credential off the services and in break-glass custody; the hash chains + external anchors are what detect such tampering.
+
+## 5. systemd or Docker (evaluation, no security claim)
+- `deploy/systemd/argus-api.service` and `argus-worker.service` are **templates**. They passed `systemd-analyze verify` (only complaint: the venv path does not exist on the test machine) and
+  `systemd-analyze security --offline`: API exposure **3.0 OK**, worker **7.9 EXPOSED**. These numbers describe which directives are set, not whether an attack is stopped.
+  The units were **never started** (no ARGUS stack installed under systemd here); `ProtectSystem=strict` needs `ReadWritePaths` for your data dir, which you must add and test.
+  The worker unit can hardly be sandboxed by systemd because runc needs namespaces/mounts/cgroups and root: its isolation is the per-job container, not the unit.
+- Docker/Compose: **not provided and not tested** (the `docker` CLI exists on the build machine but no daemon). Running the worker inside a container would need a privileged/nested
+  runtime, which weakens the boundary it exists to provide; if containers are used at all, put PostgreSQL and the API in them and keep the worker on a VM. Being in a container or a unit is not a security control by itself.
+
+## 6. Backup and restore
+- Database: `pg_dump -Fc --no-owner --no-privileges -f argus.dump argus` and `pg_restore --exit-on-error --no-owner -d <new empty db> argus.dump`, then re-apply `deploy/postgres/*.sql` grants (roles are cluster-wide and are not in the dump).
+  **Tested on PG16** (`tests/integration/test_postgres_backup_restore.py`): restored data identical, hash chains verify, append-only/job-guard triggers still active, a hand-edited restore is caught by the chain check.
+- Also back up (NOT covered by any test): the evidence store (`ARGUS_DATA_DIR/store`), the anchor log directory (keep a copy on a separate system: it is the tamper evidence), the raw-output store, the rootfs `MANIFEST.json`, and your TLS/secret material through your secret manager.
+- After any restore run: `python -m argus_worker check`, the audit chain verification (`GET /v1/audit/verification` or the CLI equivalent), and evidence verification for the cases in scope; compare the head of the audit chain with the last anchor.
+- Take backups consistent with each other (database first, then file stores quiesced, or note the timestamps); evidence files referenced by the database but missing from the restored store are reported as `missing` on verification, not silently accepted.
+
+## 7. Monitoring (what exists)
+- `GET /healthz` (liveness), `GET /readyz` (DB reachable + schema present).
+- Worker freshness: `SELECT worker, max(at) FROM worker_status_events GROUP BY worker` — alert when stale or when no worker reports a tool available (the API also reports tool availability only from worker reports).
+- Queue health: jobs per latest state from `analysis_job_events`; alert on growing `queued` with no live worker, on `failed` with `reason` `worker_error:*`, and on `not_authorized_at_execution`.
+- Integrity: periodic audit/custody chain verification; alert on any failure. Disk usage of the raw store vs `ARGUS_WORKER_RAW_QUOTA_MB`.
+- No metrics endpoint, log shipping or alerting rules exist in this repository (deferred).
+
+## 8. Recovery runbook
+| Event | Action | Verified |
+|---|---|---|
+| Worker crash / host reboot | restart; leases expire and jobs are re-queued with backoff, finished exactly once | tests (PG16) |
+| PostgreSQL outage | restart the database; workers and API retry; unrecorded work is re-run after lease expiry; nothing half-written | real server stop/start test |
+| Orphan raw outputs / workspaces after a crash | `python -m argus_worker sweep` (age-gated, also automatic) | tests |
+| Evidence tamper detected | evidence is quarantined (sticky); investigate from the audit/custody chains; restore from backup into a new location and compare hashes | tests |
+| Suspected DB tampering by the owner/superuser | verify chains against the off-host anchor copy | detection tested; the anchor is a local file (not independent) |
+| Rootfs digest mismatch | worker refuses to run jobs; rebuild the rootfs from a trusted ExifTool | tests |
+
+## 9. Remaining blockers to production (exact list)
+1. Dependencies were never installed from hash-pinned lock files; psycopg verified only as pure-Python from a GitHub checkout; the `[binary]`/libpq path is unverified.
+2. The worker is rootful runc on a shared kernel; no AppArmor/SELinux (not available on the test host); user namespace and seccomp allow-list are opt-in and validated only on the ExifTool workload on one kernel/runc; rootless is unsupported.
+3. Anchors are a local file, not an independent system; both DB roles can append audit/custody rows (chain-bounded); the DB owner/superuser can disable triggers.
+4. No MFA/SSO; no TLS certificate lifecycle; no external rate-limit/WAF layer; the API has not had an external security review or penetration test.
+5. Systemd templates never started; Docker not evaluated beyond the reasoning above; no metrics/alerting; backup of the file stores untested; no retention/quota policy beyond the raw-output quota and upload size.
+6. Single tool (ExifTool) and single node; cgroup v2 and CPU-quota enforcement unverified; heartbeats rely on synchronized clocks.
+7. Licenses are recorded from license files, not legally reviewed (`docs/LICENSE_MATRIX.md`).

@@ -13,6 +13,7 @@ import support_worker  # noqa: E402
 from support_pg import get_cluster  # noqa: E402
 
 import test_worker_lifecycle as base  # noqa: E402
+import test_worker_reliability as reliability  # noqa: E402
 
 try:
     import psycopg  # noqa: F401
@@ -22,7 +23,7 @@ except ImportError:
 
 TEST_CLASSES = [base.HappyPath, base.Integrity, base.FailureSemantics, base.MaliciousOutput, base.Retries,
                 base.Cancellation, base.Authorization, base.DuplicatesAndConcurrency, base.CrashRecovery,
-                base.StatusReporting, base.ReportsReflectJobs]
+                base.StatusReporting, base.ReportsReflectJobs, reliability.Reliability]
 
 
 class PgMixin:
@@ -63,6 +64,48 @@ class RepositoryIsReallyPostgres(PgMixin, base.WorkerCase):
             self.assertTrue(conn.execute("SHOW server_version").fetchone()[0].startswith("16."))
         finally:
             conn.close()
+
+
+class DatabaseOutage(PgMixin, base.WorkerCase):
+    """A REAL outage: the PostgreSQL server is stopped while a job is running and started again afterwards."""
+    def test_outage_during_a_run_loses_nothing_and_the_job_finishes_exactly_once_after_recovery(self):
+        import threading
+        from argus_core.hashchain import verify_chain
+        w = self.worker()
+        v = self.submit()
+        outage = {"done": False}
+
+        def during_run(input_dir, cancel):
+            self.pg.outage_begin()
+            self.addCleanup(lambda: None if outage["done"] else self.pg.outage_end())
+            return None                                   # the tool "finishes" while the database is down
+        self.backend.on_run = during_run
+        try:
+            with self.assertLogs("argus.worker", level="ERROR"):
+                try:
+                    w.run_once()                          # recording and releasing both fail: nothing may be half-written
+                except Exception:                         # noqa: BLE001 - any escape is also acceptable: the loop catches it
+                    pass
+        finally:
+            self.pg.outage_end()
+            outage["done"] = True
+        # nothing was recorded and no raw output remains for an unrecorded run
+        self.assertEqual(self.svc.repo.runs_for_evidence(self.rec.id), [])
+        self.assertEqual([p for p in (self.tmp / "raw").rglob("*") if p.is_file()], [])
+        self.assertEqual(self.state(v.job.id).state, "running")        # the lease is simply left to expire
+        self.backend.on_run = None
+        self.assertFalse(w.run_once())                    # lease still valid: nobody else may run it
+        self.clock.advance(1000)
+        w2 = self.worker(wid="w2")
+        w2.run_once()                                     # lease expired: the claim path re-queues it (with backoff) ...
+        self.assertEqual(self.state(v.job.id).state, "queued")
+        self.clock.advance(1000)
+        self.assertTrue(w2.run_once())                    # ... and the other worker then finishes it
+        j = self.state(v.job.id)
+        self.assertEqual(j.state, "succeeded")
+        self.assertEqual(len(self.svc.repo.runs_for_evidence(self.rec.id)), 1)
+        self.assertTrue(verify_chain(self.svc.repo.audit_chain()).ok)
+        self.assertTrue(self.svc.verify_audit_chain(self.admin).ok)
 
 
 def _build():

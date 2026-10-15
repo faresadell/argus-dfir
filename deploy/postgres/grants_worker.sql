@@ -12,5 +12,5 @@ GRANT SELECT (id, subject_id, action, roles_json, at) ON auth_user_events TO arg
 GRANT SELECT, INSERT ON integrity_checks, custody_events, audit_log, analysis_job_events TO argus_worker;
 GRANT UPDATE (state) ON evidence_items TO argus_worker;     -- quarantine on an integrity failure
 GRANT INSERT ON analysis_runs, observations, analysis_run_provenance, run_raw_outputs, worker_status_events TO argus_worker;
-GRANT SELECT ON analysis_runs, analysis_run_provenance TO argus_worker;     -- the result transaction reads back what it wrote
+GRANT SELECT ON analysis_runs, analysis_run_provenance, run_raw_outputs TO argus_worker;     -- the result transaction reads back what it wrote; the orphan sweeper asks which runs have recorded raw output
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO argus_worker;

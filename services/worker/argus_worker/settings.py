@@ -8,6 +8,9 @@ from the core configuration (ARGUS_DATABASE_URL[_FILE]).
   ARGUS_WORKER_USERNS              0|1 (default 0): run containers in a user namespace (host ids 100000..165535). Needs a rootfs path every
                                    host user can traverse; the container self-test fails (worker refuses to start) if it does not work
   ARGUS_WORKER_SECCOMP             denylist (default) | allowlist (opt-in, argus-allowlist-1: ExifTool-traced syscall list; see seccomp.py caveats)
+  ARGUS_WORKER_RAW_QUOTA_MB        0..10000000 (default 10240; 0 = unlimited): total size of the raw-output store; a write beyond it fails the
+                                   attempt as an infrastructure failure (retried, then final) and leaves nothing behind
+  ARGUS_WORKER_SWEEP_MIN_AGE_SECONDS  60..604800 (default 3600): orphan raw outputs / stale job workspaces younger than this are never swept
   ARGUS_WORKER_RUNC                path of the runc binary (default: runc on PATH)
   ARGUS_WORKER_STATE_DIR           runc state and per-job bundles (default <data>/worker/state; created 0700)
   ARGUS_WORKER_WORK_DIR            private per-job workspaces (default <data>/worker/work; created 0700)
@@ -46,6 +49,9 @@ class WorkerSettings:
     backoff_s: int = 15
     cpus: float = 1.0
     heartbeat_override: Optional[float] = None   # tests only; production heartbeats every lease/3
+    raw_quota_bytes: Optional[int] = None
+    sweep_min_age_s: float = 3600
+    sweep_interval_s: float = 600
     seccomp_mode: str = "denylist"
     user_namespace: bool = False                 # optional runc user namespace; the backend self-test fails closed if it cannot work
 
@@ -104,4 +110,6 @@ class WorkerSettings:
                    num("ARGUS_WORKER_STATUS_SECONDS", 30, 5, 600),
                    num("ARGUS_WORKER_BACKOFF_SECONDS", 15, 1, 3600),
                    num("ARGUS_WORKER_CPUS", 1.0, 0.1, 64, float),
-                   user_namespace=userns == "1", seccomp_mode=seccomp)
+                   user_namespace=userns == "1", seccomp_mode=seccomp,
+                   raw_quota_bytes=(num("ARGUS_WORKER_RAW_QUOTA_MB", 10240, 0, 10_000_000) * 1024 * 1024) or None,
+                   sweep_min_age_s=num("ARGUS_WORKER_SWEEP_MIN_AGE_SECONDS", 3600, 60, 604800))
