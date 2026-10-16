@@ -13,4 +13,7 @@ GRANT SELECT, INSERT ON integrity_checks, custody_events, audit_log, analysis_jo
 GRANT UPDATE (state) ON evidence_items TO argus_worker;     -- quarantine on an integrity failure
 GRANT INSERT ON analysis_runs, observations, analysis_run_provenance, run_raw_outputs, worker_status_events TO argus_worker;
 GRANT SELECT ON analysis_runs, analysis_run_provenance, run_raw_outputs TO argus_worker;     -- the result transaction reads back what it wrote; the orphan sweeper asks which runs have recorded raw output
+-- Evidence graph (migration 0006): the worker reads recorded observations/requests and writes graph results (one transaction).
+GRANT SELECT ON observations, graph_requests TO argus_worker;
+GRANT SELECT, INSERT ON graph_runs, artifacts, artifact_sources, entities, entity_artifacts, relationships, relationship_support TO argus_worker;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO argus_worker;

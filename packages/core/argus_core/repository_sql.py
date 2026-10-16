@@ -19,6 +19,7 @@ from .models import (JOB_ACTIVE, JOB_TERMINAL, JOB_TRANSITIONS, AnalysisJob, Ana
                      EvidenceRecord, Finding, FindingReview, JobView, Observation, RawOutput, ReportRecord,
                      RunProvenance, SessionRecord, UserRecord, retry_delay)
 from .repository_api import Appended
+from .repository_graph import GraphRepositoryMixin
 
 
 def _dumps(obj: Any) -> str:
@@ -65,7 +66,7 @@ class _Tx:
         self.appended.append(("audit", seq, h))
 
 
-class SqlRepositoryBase:
+class SqlRepositoryBase(GraphRepositoryMixin):
     # ---- dialect hooks -----------------------------------------------------
     def _connect(self) -> Any:  # returns a connection in autocommit mode
         raise NotImplementedError
@@ -84,6 +85,9 @@ class SqlRepositoryBase:
 
     def _lock_jobs(self, conn: Any) -> None:
         """Serialize queue state changes (claim, recovery, cancel, completion)."""
+
+    def _lock_graph(self, conn: Any) -> None:
+        """Serialize graph requests and graph result writes."""
 
     # ---- transaction ----------------------------------------------------------
     @contextmanager

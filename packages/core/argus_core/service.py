@@ -24,6 +24,7 @@ from .hashchain import verify_chain
 from .models import (AnalysisJob, JobView, AnalysisRun, Case, ChainReport, CustodyEvent, EvidenceRecord, Finding, FindingReview,
                      IntegrityResult, Observation, ReportRecord, finding_status)
 from . import reporting
+from .graph.view import graph_provenance, relationship_view
 from .repository import SqliteRepository
 from .repository_api import Appended, EvidenceRepository
 from .store import EvidenceStore
@@ -68,7 +69,8 @@ class EvidenceService:
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
                  work_dir: Optional[str] = None, inprocess_analysis: bool = True, max_queued_jobs: int = 50,
-                 job_max_attempts: int = 3, worker_report_ttl_s: int = 180) -> None:
+                 job_max_attempts: int = 3, worker_report_ttl_s: int = 180,
+                 max_pending_graph: int = 20) -> None:
         if not isinstance(authenticator, Authenticator):
             raise AuthenticationError("an Authenticator is required (there is no anonymous mode)")
         self.repo, self.store, self.anchors, self.authenticator = repo, store, anchors, authenticator
@@ -77,6 +79,7 @@ class EvidenceService:
         self.work_dir = work_dir
         self.inprocess_analysis, self.max_queued_jobs = inprocess_analysis, max_queued_jobs
         self.job_max_attempts, self.worker_report_ttl_s = job_max_attempts, worker_report_ttl_s
+        self.max_pending_graph = max_pending_graph
         if hasattr(authenticator, "set_anchor"):
             authenticator.set_anchor(self._anchor)  # login/logout/user events land in the external anchor log too
 
@@ -99,7 +102,7 @@ class EvidenceService:
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
         return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
 
-    _SCOPED = ("case", "evidence", "run", "finding", "report", "job")
+    _SCOPED = ("case", "evidence", "run", "finding", "report", "job", "graph_request", "artifact", "entity", "relationship")
 
     def _case_of(self, kind: str, target: str) -> str:
         r = self.repo
@@ -115,6 +118,14 @@ class EvidenceService:
             return r.get_report(target).case_id
         if kind == "job":
             return r.get_job(target).job.case_id
+        if kind == "graph_request":
+            return r.get_graph_request(target).case_id
+        if kind == "artifact":
+            return r.get_artifact(target).case_id
+        if kind == "entity":
+            return r.get_entity(target).case_id
+        if kind == "relationship":
+            return r.get_relationship(target).case_id
         raise ValidationError(f"unknown target kind {kind!r}")
 
     def _deny(self, principal, permission: Permission, target_kind, target, reason: str) -> None:
@@ -585,6 +596,73 @@ class EvidenceService:
         return reporting.render_pdf(_json.loads(rp.content_json), rp.content_sha256)
 
 
+
+    # ---- evidence graph (Phase 8) -----------------------------------------------------------------------------------------
+    # The API process only records a REQUEST; the correlation itself runs in the worker (argus_worker.graph). Every read below is
+    # authorized per case: an artifact/entity/relationship id of another case is indistinguishable from a missing one.
+    @requires(Permission.GRAPH_REQUEST, "case", "case_id")
+    def request_graph(self, principal: Principal, case_id: str, params: Optional[dict] = None) -> dict:
+        from .graph.model import GraphRequest
+        from .graph.rules import DEFAULT_PARAMS
+        params = dict(params or {})
+        if set(params) - set(DEFAULT_PARAMS):
+            raise ValidationError(f"unknown graph parameters: {sorted(set(params) - set(DEFAULT_PARAMS))}")
+        w = params.get("peer_window_seconds", DEFAULT_PARAMS["peer_window_seconds"])
+        if isinstance(w, bool) or not isinstance(w, (int, float)) or not 0 <= w <= 3600:
+            raise ValidationError("peer_window_seconds must be a number 0..3600")
+        full = {**DEFAULT_PARAMS, **params}
+        for q in self.repo.pending_graph_requests(1000):          # one pending request per (case, parameters): no duplicate work
+            if q.case_id == case_id and q.params == full:
+                return self.repo.graph_request_state(q.id)
+        req = GraphRequest(str(uuid.uuid4()), case_id, principal.actor_id, self.clock(), full)
+        self._anchor(self.repo.request_graph(req, max_pending=self.max_pending_graph))
+        return self.repo.graph_request_state(req.id)
+
+    @requires(Permission.GRAPH_READ, "graph_request", "request_id")
+    def graph_request_status(self, principal: Principal, request_id: str) -> dict:
+        return self.repo.graph_request_state(request_id)
+
+    @requires(Permission.GRAPH_READ, "case", "case_id")
+    def list_graph_runs(self, principal: Principal, case_id: str) -> list:
+        return self.repo.graph_runs_for_case(case_id)
+
+    @requires(Permission.GRAPH_READ, "case", "case_id")
+    def list_artifacts(self, principal: Principal, case_id: str, type: Optional[str] = None, evidence_id: Optional[str] = None) -> list:
+        return self.repo.artifacts_for_case(case_id, type=type, evidence_id=evidence_id)
+
+    @requires(Permission.GRAPH_READ, "artifact", "artifact_id")
+    def get_artifact(self, principal: Principal, artifact_id: str):
+        return self.repo.get_artifact(artifact_id)
+
+    @requires(Permission.GRAPH_READ, "artifact", "artifact_id")
+    def artifact_provenance(self, principal: Principal, artifact_id: str) -> dict:
+        """Everything needed to trace an artifact back to what was recorded: evidence, run, job/worker, source observations (verbatim)."""
+        return graph_provenance(self.repo, self.repo.get_artifact(artifact_id))
+
+    @requires(Permission.GRAPH_READ, "case", "case_id")
+    def list_entities(self, principal: Principal, case_id: str, type: Optional[str] = None) -> list:
+        return self.repo.entities_for_case(case_id, type=type)
+
+    @requires(Permission.GRAPH_READ, "entity", "entity_id")
+    def get_entity(self, principal: Principal, entity_id: str) -> dict:
+        e = self.repo.get_entity(entity_id)
+        return {"entity": e, "memberships": self.repo.memberships_for_case(e.case_id, entity_id=entity_id),
+                "relationships": self.repo.relationships_for_case(e.case_id, entity_id=entity_id)}
+
+    @requires(Permission.GRAPH_READ, "case", "case_id")
+    def list_relationships(self, principal: Principal, case_id: str, rel_type: Optional[str] = None) -> list:
+        return self.repo.relationships_for_case(case_id, rel_type=rel_type)
+
+    @requires(Permission.GRAPH_READ, "relationship", "relationship_id")
+    def get_relationship(self, principal: Principal, relationship_id: str) -> dict:
+        return relationship_view(self.repo, self.repo.get_relationship(relationship_id))
+
+    @requires(Permission.GRAPH_READ, "case", "case_id")
+    def graph_timeline(self, principal: Principal, case_id: str, evidence_id: Optional[str] = None, start: Optional[str] = None,
+                       end: Optional[str] = None) -> dict:
+        from .graph.timeline import build_timeline
+        return build_timeline(self.repo.artifacts_for_case(case_id), evidence_ids={evidence_id} if evidence_id else None,
+                              start_utc=start, end_utc=end)
 
     # ---- accounts (needs the password/session authenticator) ---------------------------------------------------------
     def _accounts(self):

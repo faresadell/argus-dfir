@@ -58,6 +58,7 @@ class Worker:
         self.repo = svc.repo
         self.actor = f"worker:{settings.worker_id}"
         self.raw = RawStore(settings.raw_dir, settings.raw_quota_bytes)
+        self.graph_normalizers = None           # tests may inject extra normalizers; None = the shipped ones
         settings.work_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(settings.work_dir, 0o700)
         self.stop = threading.Event()
@@ -123,6 +124,8 @@ class Worker:
         while not self.stop.is_set():
             try:
                 self.report_status()
+                if self.run_graph_once():
+                    continue
                 if time.monotonic() >= next_sweep:
                     next_sweep = time.monotonic() + self.cfg.sweep_interval_s
                     log.info("sweep: %s", self.sweep())
@@ -136,6 +139,62 @@ class Worker:
                 log.exception("worker loop error")
                 self.stop.wait(self.cfg.poll_s)
         log.info("worker %s stopped", self.cfg.worker_id)
+
+    # ---- evidence graph (needs no sandbox: it only reads recorded data and writes the graph) -------------------------
+    def _requester_problem(self, requested_by: str, case_id: str, permission: Permission) -> Optional[str]:
+        if not requested_by.startswith("user:"):
+            return "requester_not_a_user"
+        try:
+            roles, disabled = self.repo.user_authz_state(requested_by[len("user:"):])
+        except NotFoundError:
+            return "requester_not_found"
+        if disabled:
+            return "requester_disabled"
+        perms = set()
+        for r in roles:
+            try:
+                perms |= ROLE_PERMISSIONS.get(Role(r), frozenset())
+            except ValueError:
+                continue
+        if permission not in perms:
+            return "requester_lacks_permission"
+        if not self.repo.has_case_access(case_id, requested_by):
+            return "case_access_revoked"
+        return None
+
+    def run_graph_once(self) -> bool:
+        """Process at most one pending graph request. Authorization is re-checked NOW (not at request time); a request whose requester
+        lost access is recorded as a final failure and produces nothing."""
+        from argus_core.errors import ValidationError as _VE
+        from argus_core.graph.engine import compute_case_graph, rule_versions
+        from argus_core.graph.model import GraphRun
+        for req in self.repo.pending_graph_requests(5):
+            started = self.svc.clock()
+            rid = str(uuid.uuid4())
+            zero = "0" * 64
+            why = self._requester_problem(req.requested_by, req.case_id, Permission.GRAPH_REQUEST)
+            if why:
+                self.svc._anchor(self.repo.record_graph_failure(GraphRun(rid, req.id, req.case_id, self.cfg.worker_id, "failed", started,
+                                 self.svc.clock(), req.params, zero, {}, {}, [], f"final:not_authorized_at_execution:{why}")))
+                log.warning("graph request %s rejected: %s", req.id, why)
+                return True
+            try:
+                comp = compute_case_graph(self.repo, req.case_id, params=req.params, normalizers=self.graph_normalizers)
+            except Exception as e:  # noqa: BLE001 - recorded, retried up to the attempt limit
+                log.exception("graph request %s: computation failed", req.id)
+                self.svc._anchor(self.repo.record_graph_failure(GraphRun(rid, req.id, req.case_id, self.cfg.worker_id, "failed", started,
+                                 self.svc.clock(), req.params, zero, {}, {}, [], f"computation_error:{type(e).__name__}")))
+                return True
+            run = GraphRun(rid, req.id, req.case_id, self.cfg.worker_id, "succeeded", started, self.svc.clock(), comp.params,
+                           comp.input_digest, comp.rule_versions, comp.counts(), comp.notes[:500])
+            try:
+                self.svc._anchor(self.repo.record_graph_result(run, comp.artifacts, comp.entities, comp.memberships, comp.relationships))
+            except _VE as e:
+                log.warning("graph request %s: result not recorded (%s)", req.id, e)   # e.g. another worker finished it first
+                return True
+            log.info("graph request %s done: %s", req.id, comp.counts())
+            return True
+        return False
 
     def run_once(self) -> bool:
         """Claim and fully process at most one job. Returns False when nothing was claimable. A worker whose isolation

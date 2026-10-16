@@ -16,4 +16,7 @@ GRANT UPDATE (state) ON evidence_items TO argus_api;
 -- Results written by workers: read only.
 GRANT SELECT ON analysis_runs, observations, analysis_run_provenance, run_raw_outputs, worker_status_events,
   schema_migrations TO argus_api;
+-- Evidence graph (migration 0006): the API only RECORDS a request; the worker computes and writes every graph row.
+GRANT SELECT, INSERT ON graph_requests TO argus_api;
+GRANT SELECT ON graph_runs, artifacts, artifact_sources, entities, entity_artifacts, relationships, relationship_support TO argus_api;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO argus_api;

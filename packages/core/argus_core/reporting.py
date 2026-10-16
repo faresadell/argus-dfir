@@ -23,7 +23,7 @@ from typing import Any, Optional
 from .errors import ToolUnavailableError
 from .models import finding_status
 
-REPORT_FORMAT_VERSION = 1
+REPORT_FORMAT_VERSION = 2   # 2 adds the `correlations` section (Phase 8); reports stored as version 1 stay valid and renderable
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -41,6 +41,72 @@ def _evidence_analysis_status(runs: list) -> str:
     if any(r["status"] == "completed" for r in runs):
         return "analyzed"
     return "analysis_incomplete"
+
+
+MAX_REPORT_RELATIONSHIPS = 1000
+MAX_REPORT_TIMELINE = 5000
+
+
+def build_correlations(repo, case_id: str, limitations: list) -> dict:
+    """The `correlations` section: the LATEST succeeded graph run of the case, read from persisted graph rows only (nothing is
+    recomputed here and nothing runs in the API process). Every relationship lists the artifacts that support it with their source
+    evidence, run, tool/version and observation ids. Correlations are not proof of causation."""
+    from .graph.engine import current_input_digest, duplicate_groups
+    from .graph.rules import RULES
+    from .graph.timeline import build_timeline
+    from .graph.view import ASSURANCE_MEANING
+    runs = [r for r in repo.graph_runs_for_case(case_id) if r.status == "succeeded"]
+    if not runs:
+        limitations.append("No correlation run has been computed for this case: the report contains NO correlations. This does not mean "
+                           "none exist.")
+        return {"status": "not_computed"}
+    run = sorted(runs, key=lambda r: (r.finished_at, r.id))[-1]
+    stale = current_input_digest(repo, case_id, run.params, run.rule_versions) != run.input_digest
+    if stale:
+        limitations.append(f"The correlation run {run.id} is STALE: evidence, analysis runs or evidence state changed after it was "
+                           "computed. Request a new correlation to include them.")
+    arts = {a.id: a for a in repo.artifacts_for_case(case_id)}
+    ents = {e.id: e for e in repo.entities_for_case(case_id)}
+    members: dict = {}
+    for m in repo.memberships_for_case(case_id):
+        members.setdefault(m.entity_id, []).append(m.artifact_id)
+    rels = [r for r in repo.relationships_for_case(case_id)]
+    rel_out = []
+    for r in rels[:MAX_REPORT_RELATIONSHIPS]:
+        sup = [arts[i] for i in r.supports if i in arts]
+        rel_out.append({
+            "id": r.id, "rule_id": r.rule_id, "rule_version": r.rule_version, "rel_type": r.rel_type, "assurance": r.assurance,
+            "interpretation": ASSURANCE_MEANING[r.assurance], "explanation": r.explanation,
+            "src_entity": {"id": r.src_entity_id, "type": ents[r.src_entity_id].type, "key": ents[r.src_entity_id].key},
+            "dst_entity": {"id": r.dst_entity_id, "type": ents[r.dst_entity_id].type, "key": ents[r.dst_entity_id].key},
+            "independent_sources": len({a.evidence_id for a in sup}),
+            "supporting_artifacts": [{"id": a.id, "type": a.type, "evidence_id": a.evidence_id, "run_id": a.run_id, "tool": a.tool,
+                                      "tool_version": a.tool_version, "record_ref": a.record_ref,
+                                      "observation_ids": list(a.observation_ids)} for a in sup]})
+    if len(rels) > MAX_REPORT_RELATIONSHIPS:
+        limitations.append(f"Only the first {MAX_REPORT_RELATIONSHIPS} of {len(rels)} relationships are listed; the rest are available through the API.")
+    related = {r["src_entity"]["id"] for r in rel_out} | {r["dst_entity"]["id"] for r in rel_out}
+    ent_out = [{"id": e.id, "type": e.type, "key": e.key, "artifact_ids": sorted(members.get(e.id, [])),
+                "evidence_ids": sorted({arts[a].evidence_id for a in members.get(e.id, []) if a in arts})}
+               for e in sorted(ents.values(), key=lambda e: e.id) if len(members.get(e.id, [])) > 1 or e.id in related]
+    tl = build_timeline(list(arts.values()))
+    if len(tl["entries"]) > MAX_REPORT_TIMELINE:
+        limitations.append(f"The timeline lists only the first {MAX_REPORT_TIMELINE} of {len(tl['entries'])} anchored entries.")
+        tl = {**tl, "entries": tl["entries"][:MAX_REPORT_TIMELINE]}
+    if run.counts.get("notes"):
+        limitations.append(f"The correlation run skipped or could not evaluate {run.counts['notes']} input(s) (see correlations.graph_run.notes).")
+    limitations.append("Correlations are deterministic matches under the documented rule conditions; they are not proof of causation, "
+                       "intent or ownership. Assurance 'bounded_inference' is circumstantial.")
+    return {
+        "status": "computed",
+        "graph_run": {"id": run.id, "request_id": run.request_id, "finished_at": run.finished_at, "params": run.params,
+                      "input_digest": run.input_digest, "rule_versions": run.rule_versions, "counts": run.counts,
+                      "notes": run.notes, "stale": stale},
+        "assurance_meaning": ASSURANCE_MEANING,
+        "rules": [{"id": r.id, "version": r.version, "requires": r.requires, "matching": r.matching, "limitations": r.limitations}
+                  for r in RULES.values()],
+        "relationships": rel_out, "entities": ent_out, "duplicate_artifact_groups": duplicate_groups(list(arts.values())),
+        "timeline": tl}
 
 
 def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> dict:
@@ -123,6 +189,7 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
         "Tool execution is resource-limited and network-isolated but is not a full sandbox (no seccomp/container).",
         "Observations are tool output stored verbatim; the platform does not interpret or score them.",
     ]
+    correlations = build_correlations(repo, case_id, limitations)
     if type(svc.authenticator).__name__ == "DevIdentityAuthenticator":
         limitations.append("Actors are recorded from a DEVELOPMENT identity source that asserts, but does not "
                            "authenticate, identities.")
@@ -131,7 +198,7 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
         "generated_at": generated_at, "generated_by": generated_by,
         "case": dataclasses.asdict(case), "members": repo.case_members(case_id),
         "evidence": evidence_out, "tools": sorted(tools.values(), key=lambda t: (t["tool"], t["version"])),
-        "findings": findings_out,
+        "findings": findings_out, "correlations": correlations,
         "summary": {"evidence_items": len(evidence_out),
                     "evidence_analyzed": sum(e["analysis_status"] == "analyzed" for e in evidence_out),
                     "findings": len(findings_out),
@@ -252,6 +319,24 @@ def render_pdf(content: dict, content_sha256: str, *, max_observations_per_run: 
                                                        if not o.get("missing") else f"{o['id']} (not found)"), small))
             for rv in f["reviews"]:
                 story.append(P(f"review: {rv['decision']} by {rv['reviewer']} at {rv['at']} {rv['comment']}", small))
+    cor = c.get("correlations")             # absent in version-1 reports
+    story.append(P("Correlations", h2))
+    if not cor or cor.get("status") != "computed":
+        story.append(P("No correlation run is part of this report.", small))
+    else:
+        g = cor["graph_run"]
+        story.append(P(f"Correlation run {g['id']} finished {g['finished_at']}; input digest {g['input_digest']}; "
+                       f"{'STALE (data changed since)' if g['stale'] else 'current at report time'}. Correlations are not proof of causation.", small))
+        for r in cor["relationships"][:100]:
+            story.append(P(f"{r['rel_type']} [{r['assurance']}] rule {r['rule_id']} v{r['rule_version']}: "
+                           f"{r['src_entity']['key'][:80]} -> {r['dst_entity']['key'][:80]} "
+                           f"({r['independent_sources']} independent evidence source(s))", body))
+            for a in r["supporting_artifacts"]:
+                story.append(P(f"supported by artifact {a['id'][:8]} ({a['type']}) evidence {a['evidence_id'][:8]} "
+                               f"{a['tool']} {a['tool_version']} observations {', '.join(o[:8] for o in a['observation_ids']) or '-'}", small))
+        if len(cor["relationships"]) > 100:
+            story.append(P(f"{len(cor['relationships']) - 100} more relationships are in the JSON report.", small))
+        story.append(P(f"Timeline: {len(cor['timeline']['entries'])} anchored entries, {len(cor['timeline']['unanchored'])} unanchored (see JSON).", small))
     story.append(P("Limitations", h2))
     for lim in c["limitations"]:
         story.append(P("- " + lim, body))

@@ -245,6 +245,96 @@ CREATE TRIGGER IF NOT EXISTS worker_status_events_no_update BEFORE UPDATE ON wor
   BEGIN SELECT RAISE(ABORT,'worker_status_events is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS worker_status_events_no_delete BEFORE DELETE ON worker_status_events
   BEGIN SELECT RAISE(ABORT,'worker_status_events is append-only'); END;
+
+CREATE UNIQUE INDEX IF NOT EXISTS evidence_items_id_case_uniq ON evidence_items(id, case_id);
+CREATE UNIQUE INDEX IF NOT EXISTS analysis_runs_id_case_uniq ON analysis_runs(id, case_id);
+CREATE UNIQUE INDEX IF NOT EXISTS observations_id_case_uniq ON observations(id, case_id);
+
+CREATE TABLE IF NOT EXISTS graph_requests(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), requested_by TEXT NOT NULL CHECK(length(requested_by)>0),
+  requested_at TEXT NOT NULL, params_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS graph_runs(
+  id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES graph_requests(id), case_id TEXT NOT NULL REFERENCES cases(id),
+  worker TEXT NOT NULL CHECK(length(worker)>0), status TEXT NOT NULL CHECK(status IN ('succeeded','failed')),
+  started_at TEXT NOT NULL, finished_at TEXT NOT NULL, params_json TEXT NOT NULL, input_digest TEXT NOT NULL CHECK(length(input_digest)=64),
+  rule_versions_json TEXT NOT NULL, counts_json TEXT NOT NULL, notes_json TEXT NOT NULL, error TEXT NOT NULL,
+  UNIQUE(id, case_id));
+CREATE UNIQUE INDEX IF NOT EXISTS graph_runs_one_success ON graph_runs(request_id) WHERE status='succeeded';
+CREATE TABLE IF NOT EXISTS artifacts(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), evidence_id TEXT NOT NULL, run_id TEXT,
+  source_kind TEXT NOT NULL CHECK(source_kind IN ('observation','evidence_record')), schema_version INTEGER NOT NULL CHECK(schema_version>=1),
+  type TEXT NOT NULL CHECK(length(type)>0), attrs_json TEXT NOT NULL, time_json TEXT, raw_json TEXT NOT NULL,
+  normalizer TEXT NOT NULL CHECK(length(normalizer)>0), normalizer_version TEXT NOT NULL, tool TEXT NOT NULL, tool_version TEXT NOT NULL,
+  record_ref TEXT, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), graph_run_id TEXT NOT NULL, created_at TEXT NOT NULL,
+  UNIQUE(id, case_id),
+  FOREIGN KEY(evidence_id, case_id) REFERENCES evidence_items(id, case_id),
+  FOREIGN KEY(run_id, case_id) REFERENCES analysis_runs(id, case_id),
+  FOREIGN KEY(graph_run_id, case_id) REFERENCES graph_runs(id, case_id),
+  CHECK((source_kind='observation' AND run_id IS NOT NULL) OR (source_kind='evidence_record' AND run_id IS NULL)));
+CREATE INDEX IF NOT EXISTS artifacts_case ON artifacts(case_id, type);
+CREATE TABLE IF NOT EXISTS artifact_sources(
+  artifact_id TEXT NOT NULL, observation_id TEXT NOT NULL, case_id TEXT NOT NULL, PRIMARY KEY(artifact_id, observation_id),
+  FOREIGN KEY(artifact_id, case_id) REFERENCES artifacts(id, case_id),
+  FOREIGN KEY(observation_id, case_id) REFERENCES observations(id, case_id));
+CREATE TABLE IF NOT EXISTS entities(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), type TEXT NOT NULL CHECK(length(type)>0), key TEXT NOT NULL CHECK(length(key)>0),
+  key_json TEXT NOT NULL, graph_run_id TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(id, case_id), UNIQUE(case_id, type, key),
+  FOREIGN KEY(graph_run_id, case_id) REFERENCES graph_runs(id, case_id));
+CREATE TABLE IF NOT EXISTS entity_artifacts(
+  entity_id TEXT NOT NULL, artifact_id TEXT NOT NULL, case_id TEXT NOT NULL, rule_id TEXT NOT NULL CHECK(length(rule_id)>0),
+  rule_version TEXT NOT NULL, basis TEXT NOT NULL, graph_run_id TEXT NOT NULL, PRIMARY KEY(entity_id, artifact_id, rule_id),
+  FOREIGN KEY(entity_id, case_id) REFERENCES entities(id, case_id), FOREIGN KEY(artifact_id, case_id) REFERENCES artifacts(id, case_id),
+  FOREIGN KEY(graph_run_id, case_id) REFERENCES graph_runs(id, case_id));
+CREATE TABLE IF NOT EXISTS relationships(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), graph_run_id TEXT NOT NULL, rule_id TEXT NOT NULL CHECK(length(rule_id)>0),
+  rule_version TEXT NOT NULL, rel_type TEXT NOT NULL CHECK(length(rel_type)>0), src_entity_id TEXT NOT NULL, dst_entity_id TEXT NOT NULL,
+  assurance TEXT NOT NULL CHECK(assurance IN ('exact_identity','bounded_inference','conflict')), explanation_json TEXT NOT NULL,
+  created_at TEXT NOT NULL, UNIQUE(id, case_id),
+  FOREIGN KEY(src_entity_id, case_id) REFERENCES entities(id, case_id), FOREIGN KEY(dst_entity_id, case_id) REFERENCES entities(id, case_id),
+  FOREIGN KEY(graph_run_id, case_id) REFERENCES graph_runs(id, case_id),
+  CHECK(src_entity_id<>dst_entity_id OR rel_type='conflicting_timestamps'), CHECK((assurance='conflict')=(rel_type='conflicting_timestamps')));
+CREATE TABLE IF NOT EXISTS relationship_support(
+  relationship_id TEXT NOT NULL, artifact_id TEXT NOT NULL, case_id TEXT NOT NULL, PRIMARY KEY(relationship_id, artifact_id),
+  FOREIGN KEY(relationship_id, case_id) REFERENCES relationships(id, case_id), FOREIGN KEY(artifact_id, case_id) REFERENCES artifacts(id, case_id));
+CREATE TRIGGER IF NOT EXISTS artifacts_guard BEFORE INSERT ON artifacts
+  WHEN NEW.run_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM analysis_runs r WHERE r.id=NEW.run_id AND r.case_id=NEW.case_id AND r.evidence_id=NEW.evidence_id AND r.status='completed')
+  BEGIN SELECT RAISE(ABORT,'artifact run must be a completed run of the artifact evidence item'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_sources_guard BEFORE INSERT ON artifact_sources
+  WHEN NOT EXISTS (SELECT 1 FROM artifacts a JOIN observations o ON o.id=NEW.observation_id AND o.case_id=NEW.case_id
+                   WHERE a.id=NEW.artifact_id AND a.case_id=NEW.case_id AND a.source_kind='observation' AND o.run_id=a.run_id AND o.evidence_id=a.evidence_id)
+  BEGIN SELECT RAISE(ABORT,'artifact source observation does not belong to the artifact run'); END;
+CREATE TRIGGER IF NOT EXISTS graph_requests_no_update BEFORE UPDATE ON graph_requests
+  BEGIN SELECT RAISE(ABORT,'graph_requests is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS graph_requests_no_delete BEFORE DELETE ON graph_requests
+  BEGIN SELECT RAISE(ABORT,'graph_requests is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS graph_runs_no_update BEFORE UPDATE ON graph_runs
+  BEGIN SELECT RAISE(ABORT,'graph_runs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS graph_runs_no_delete BEFORE DELETE ON graph_runs
+  BEGIN SELECT RAISE(ABORT,'graph_runs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS artifacts_no_update BEFORE UPDATE ON artifacts
+  BEGIN SELECT RAISE(ABORT,'artifacts is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS artifacts_no_delete BEFORE DELETE ON artifacts
+  BEGIN SELECT RAISE(ABORT,'artifacts is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_sources_no_update BEFORE UPDATE ON artifact_sources
+  BEGIN SELECT RAISE(ABORT,'artifact_sources is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_sources_no_delete BEFORE DELETE ON artifact_sources
+  BEGIN SELECT RAISE(ABORT,'artifact_sources is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS entities_no_update BEFORE UPDATE ON entities
+  BEGIN SELECT RAISE(ABORT,'entities is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS entities_no_delete BEFORE DELETE ON entities
+  BEGIN SELECT RAISE(ABORT,'entities is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS entity_artifacts_no_update BEFORE UPDATE ON entity_artifacts
+  BEGIN SELECT RAISE(ABORT,'entity_artifacts is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS entity_artifacts_no_delete BEFORE DELETE ON entity_artifacts
+  BEGIN SELECT RAISE(ABORT,'entity_artifacts is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS relationships_no_update BEFORE UPDATE ON relationships
+  BEGIN SELECT RAISE(ABORT,'relationships is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS relationships_no_delete BEFORE DELETE ON relationships
+  BEGIN SELECT RAISE(ABORT,'relationships is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS relationship_support_no_update BEFORE UPDATE ON relationship_support
+  BEGIN SELECT RAISE(ABORT,'relationship_support is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS relationship_support_no_delete BEFORE DELETE ON relationship_support
+  BEGIN SELECT RAISE(ABORT,'relationship_support is append-only'); END;
 """
 
 
