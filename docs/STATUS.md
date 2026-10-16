@@ -74,3 +74,8 @@ All modules: NOT STARTED. None may be marked Supported or Partial until a test p
 - Sandbox: opt-in user namespace and opt-in seccomp allow-list verified in real runc containers; AppArmor/rootless not available (docs/spec/WORKER.md §5).
 - Reliability: raw-output quota, orphan/workspace sweeper, cleanup on failed recording, real DB-outage test, repeated cancellation, audit integrity (WORKER.md §10a).
 - Deployment: docs/DEPLOYMENT.md (install, secrets, migrations, backup/restore tested on PG16, monitoring, recovery, exact remaining blockers), systemd templates (never started), LICENSE_MATRIX verified from license files.
+
+## Phase 8 (evidence graph & correlation; branch feature/phase8-evidence-graph) - NOT production-ready
+- Versioned normalized artifact model, persistent entities/relationships with per-link support, deterministic rules (file hash, process identity, record identity/conflicting timestamps, connection peers, process-connection), timeline; migration 0006; worker-side computation; 11 versioned read/request endpoints; report format v2 with correlations.
+- Tested on SQLite and real PostgreSQL 16 (including split roles, DB-level attacks, concurrency/rollback) and over real HTTP.
+- Limitation: process/network/host-event rules are validated only with a labelled test-double normalizer; no shipped tool emits that data yet (docs/spec/GRAPH.md §10).

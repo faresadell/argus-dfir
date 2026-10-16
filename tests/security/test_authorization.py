@@ -11,7 +11,7 @@ from support import CORE, ServiceTestCase, dev_auth, force_remove  # noqa: E402
 
 from argus_core.auth import Permission, Principal, UnconfiguredAuthenticator
 from argus_core.config import Config
-from argus_core.errors import AuthenticationError, AuthorizationError, ToolUnavailableError, ValidationError
+from argus_core.errors import AuthenticationError, AuthorizationError, NotFoundError, ToolUnavailableError, ValidationError
 from argus_core.service import EvidenceService
 
 # operation -> (required permission, callable(test, principal))
@@ -45,6 +45,17 @@ OPS = {
     "get_report": (Permission.REPORT_READ, lambda t, p: t.svc.get_report(p, t.report.id)),
     "list_reports": (Permission.REPORT_READ, lambda t, p: t.svc.list_reports(p, t.case.id)),
     "render_report_pdf": (Permission.REPORT_READ, lambda t, p: t.svc.render_report_pdf(p, t.report.id)),
+    "request_graph": (Permission.GRAPH_REQUEST, lambda t, p: t.svc.request_graph(p, t.case.id)),
+    "graph_request_status": (Permission.GRAPH_READ, lambda t, p: t.svc.graph_request_status(p, t.greq["request"].id)),
+    "list_graph_runs": (Permission.GRAPH_READ, lambda t, p: t.svc.list_graph_runs(p, t.case.id)),
+    "list_artifacts": (Permission.GRAPH_READ, lambda t, p: t.svc.list_artifacts(p, t.case.id)),
+    "get_artifact": (Permission.GRAPH_READ, lambda t, p: t.svc.get_artifact(p, "no-such-artifact")),
+    "artifact_provenance": (Permission.GRAPH_READ, lambda t, p: t.svc.artifact_provenance(p, "no-such-artifact")),
+    "list_entities": (Permission.GRAPH_READ, lambda t, p: t.svc.list_entities(p, t.case.id)),
+    "get_entity": (Permission.GRAPH_READ, lambda t, p: t.svc.get_entity(p, "no-such-entity")),
+    "list_relationships": (Permission.GRAPH_READ, lambda t, p: t.svc.list_relationships(p, t.case.id)),
+    "get_relationship": (Permission.GRAPH_READ, lambda t, p: t.svc.get_relationship(p, "no-such-relationship")),
+    "graph_timeline": (Permission.GRAPH_READ, lambda t, p: t.svc.graph_timeline(p, t.case.id)),
     "create_user": (Permission.USER_MANAGE, lambda t, p: t.svc.create_user(p, "someone.new", "long enough pass", "examiner")),
     "list_users": (Permission.USER_MANAGE, lambda t, p: t.svc.list_users(p)),
     "set_user_role": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_role(p, "u-other", "examiner")),
@@ -60,15 +71,18 @@ OPS = {
 # Account methods need the password/session authenticator; the dev authenticator has no accounts, so for those the
 # allowed check is that AUTHORIZATION passes (ValidationError "no account management"). Their real behaviour is
 # tested in tests/security/test_authentication.py.
+UNKNOWN_ID_OPS = {"get_artifact", "artifact_provenance", "get_entity", "get_relationship"}
 SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_user_role", "set_user_disabled",
-                "revoke_user_sessions", "reset_user_password", "change_password", "logout"}
+                "revoke_user_sessions", "reset_user_password", "change_password", "logout",
+                "get_artifact", "artifact_provenance", "get_entity", "get_relationship"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
                  "list_cases", "get_case", "list_evidence", "get_evidence", "grant_case_access", "revoke_case_access", "case_members",
                  "run_analysis", "submit_analysis", "get_job", "get_job_events", "list_jobs", "cancel_job", "list_runs", "get_observations", "create_finding", "review_finding", "list_findings",
                  "generate_report", "get_report", "list_reports", "render_report_pdf", "change_password", "logout",
-                 "whoami"},
+                 "whoami", "request_graph", "graph_request_status", "list_graph_runs", "list_artifacts", "get_artifact",
+                 "artifact_provenance", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
               "revoke_case_access", "case_members"},
@@ -93,6 +107,7 @@ class AuthzBase(ServiceTestCase):
         self.finding = self.svc.create_finding(self.examiner2, self.case.id, "authz finding", "d", "observation",
                                                ["obs-authz"])
         self.report = self.svc.generate_report(self.examiner, self.case.id)
+        self.greq = self.svc.request_graph(self.examiner, self.case.id)
         self.norole = self.auth.authenticate({"username": "norole"})
         self.who = {"examiner": self.examiner, "admin": self.admin, "norole": self.norole}
 
@@ -111,8 +126,14 @@ class AllowAndDenyMatrix(AuthzBase):
                         if op in SOFT_ALLOWED:
                             try:
                                 call(self, self.who[role])
-                            except (ValidationError, ToolUnavailableError):
+                            except (ValidationError, ToolUnavailableError, NotFoundError):
                                 pass
+                            except AuthorizationError as exc:
+                                # by-id graph reads of an id that does not exist: the examiner passes the ROLE gate and then gets the
+                                # deliberately uniform "access denied" (no oracle for unknown vs foreign ids); a role failure would say
+                                # "permission denied: ..." instead.
+                                if op not in UNKNOWN_ID_OPS or str(exc) != "access denied":
+                                    raise
                         else:
                             call(self, self.who[role])
                     else:

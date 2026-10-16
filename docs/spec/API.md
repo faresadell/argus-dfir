@@ -62,6 +62,17 @@ and send the header itself.
 | GET | `/v1/cases/{case_id}/reports` | Bearer | Reports of a case | - |
 | GET | `/v1/reports/{report_id}` | Bearer | A report with its JSON content | - |
 | GET | `/v1/reports/{report_id}/download` | Bearer | Download as JSON or PDF (attachment) | rate:sensitive |
+| POST | `/v1/cases/{case_id}/graph/requests` | Bearer | Queue a correlation of the case's recorded artifacts (computed later by a worker; never in this process) | rate:sensitive |
+| GET | `/v1/graph/requests/{request_id}` | Bearer | State of a correlation request | - |
+| GET | `/v1/cases/{case_id}/graph/runs` | Bearer | Completed and failed correlation runs (inputs digest, rule versions, skipped inputs) | - |
+| GET | `/v1/cases/{case_id}/artifacts` | Bearer | Normalized artifacts, paged | - |
+| GET | `/v1/artifacts/{artifact_id}` | Bearer | One artifact with its verbatim source records | - |
+| GET | `/v1/artifacts/{artifact_id}/provenance` | Bearer | Evidence, analysis run, tool/version and source observations behind an artifact | - |
+| GET | `/v1/cases/{case_id}/entities` | Bearer | Entities (groups of artifacts matched by a rule) | - |
+| GET | `/v1/entities/{entity_id}` | Bearer | An entity with its member artifacts and relationships | - |
+| GET | `/v1/cases/{case_id}/relationships` | Bearer | Correlations (not proof of causation); each cites its rule and supporting artifacts | - |
+| GET | `/v1/relationships/{relationship_id}` | Bearer | A relationship with supporting artifacts and sources | - |
+| GET | `/v1/cases/{case_id}/timeline` | Bearer | Deterministic timeline of anchored timestamps; unanchored ones listed apart | - |
 
 Jobs: `POST /v1/evidence/{id}/analyses` validates, authorizes and **enqueues** a durable job (`202`); it executes nothing.
 A separate worker process claims it (see `docs/spec/WORKER.md`). Poll `GET /v1/jobs/{job_id}`; status is one of `queued`,
@@ -74,6 +85,11 @@ evidence and a tool NAME from the server allowlist; unknown or planned tools are
 executables, images, profiles, paths and arguments cannot be sent. `POST /v1/jobs/{id}/cancel` cancels a queued job
 immediately and asks the worker to stop a running one. The queue is bounded (`503 queue_full`). If no worker has reported
 recently, `GET /v1/tools` shows the tool as `state: "unknown"` (never "available"): the API process does not probe tools.
+Evidence graph (Phase 8, `docs/spec/GRAPH.md`): `POST /v1/cases/{id}/graph/requests` (`202`) only records an authorized,
+bounded request (`503 queue_full` beyond the pending limit; identical pending requests are returned, not duplicated); the
+worker computes the graph. Poll `GET /v1/graph/requests/{id}` (`pending|succeeded|failed`). All graph reads are examiner-only
+and case-scoped (foreign ids look like missing ones; admin has no graph permission). Provenance responses are an allowlist:
+no worker host, rootfs digest or storage path. Timeline `start`/`end` must be UTC ISO-8601 with `Z`/offset.
 Uploads: `POST /v1/cases/{id}/evidence?filename=..&source_description=..&declared_sha256=..` with
 `Content-Type: application/octet-stream`; the body is streamed to a private spool directory with a hard size cap and
 handed to the normal ingest path (hashing, read-only storage, custody). Membership is checked **before** any byte is read.

@@ -184,3 +184,8 @@ policy, automatic disk-full detection for the evidence store or the database, be
 AppArmor/SELinux profile (no LSM on the dev host), rootless mode, making user-namespace/allow-list the default after soak testing, cgroup-v2 verification, CPU-quota measurement,
 more tools/profiles, worker-side metrics endpoint, container-image (OCI image) distribution instead of a built rootfs,
 Docker Compose / systemd packaging.
+
+## 11. Graph computation (Phase 8)
+The worker loop also calls `run_graph_once`: it claims the oldest pending graph request, re-authorizes the requester, computes the
+correlation outside the API process and records the result plus an audit entry atomically. Failures are recorded; `final:` errors
+are not retried; at most 3 attempts. The worker DB role needs the grants in `deploy/postgres/grants_worker.sql`. See GRAPH.md.

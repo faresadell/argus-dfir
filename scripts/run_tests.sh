@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 rc=0
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
-for d in unit integration security isolation worker e2e api; do
+for d in unit integration security isolation worker graph e2e api; do
   echo "=== tests/$d ==="
   python3 -I -m unittest discover -s "tests/$d" -p "test_*.py" -v >"$log.$d" 2>&1 || rc=1
   grep -E "^(Ran |OK|FAILED|FAIL:|ERROR:)" "$log.$d"

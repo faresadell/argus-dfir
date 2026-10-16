@@ -85,3 +85,10 @@ Do not treat the PostgreSQL backend as production-ready until the manual items a
 3. Provide TLS on the server and use `sslmode=verify-full` with a trusted CA.
 4. Decide backup/PITR policy (not in this repository).
 5. Review licenses of PostgreSQL and psycopg (see docs/LICENSE_MATRIX.md).
+
+## Migration 0006 - evidence graph (Phase 8)
+Adds the graph tables, append-only triggers, composite `(id, case_id)` foreign keys, artifact/source guard triggers and the
+one-succeeded-run-per-request index; adds `UNIQUE (id, case_id)` to `evidence_items`, `analysis_runs`, `observations`.
+Grants: `deploy/postgres/grants_api.sql` (SELECT graph tables, INSERT `graph_requests`) and `grants_worker.sql` (INSERT result
+tables, SELECT `observations`, `graph_requests`). Verified on real PostgreSQL 16 (`tests/graph/test_graph_postgres.py`,
+`tests/integration/test_postgres_migrations.py`). See docs/spec/GRAPH.md.
