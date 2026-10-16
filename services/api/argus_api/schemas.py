@@ -289,3 +289,129 @@ class HealthOut(BaseModel):
 
 REQUEST_MODELS = [LoginIn, PasswordChangeIn, UserCreateIn, RoleIn, ResetPasswordIn, CaseCreateIn, MemberIn, AnalysisIn,
                   FindingIn, ReviewIn, EmptyIn]
+
+
+# ---- evidence graph (Phase 8) ----------------------------------------------------------------------------------
+class GraphRequestIn(In):
+    peer_window_seconds: Optional[float] = Field(default=None, ge=0, le=3600, description="connection_peer rule time window (seconds)")
+
+
+class GraphRequestOut(BaseModel):
+    """A queued correlation. The API only records it; a worker computes it. `state`: pending | succeeded | failed."""
+    id: str
+    case_id: str
+    requested_at: str
+    params: dict[str, Any]
+    state: str
+    failed_attempts: int
+    run_id: Optional[str] = None
+
+
+class GraphRunOut(Out):
+    id: str
+    request_id: str
+    case_id: str
+    status: str
+    started_at: str
+    finished_at: str
+    params: dict[str, Any]
+    input_digest: str
+    rule_versions: dict[str, Any]
+    counts: dict[str, Any]
+    notes: list[Any]
+    error: str
+
+
+class ArtifactOut(Out):
+    """One normalized statement derived from recorded evidence (never a conclusion). `raw` is verbatim tool output."""
+    id: str
+    case_id: str
+    evidence_id: str
+    run_id: Optional[str]
+    source_kind: str
+    observation_ids: list[str]
+    schema_version: int
+    type: str
+    attrs: dict[str, Any]
+    time: Optional[dict[str, Any]]
+    raw: list[dict[str, Any]]
+    normalizer: str
+    normalizer_version: str
+    tool: str
+    tool_version: str
+    record_ref: Optional[str]
+    fingerprint: str
+
+
+class ArtifactPage(BaseModel):
+    items: list[ArtifactOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class ArtifactProvenanceOut(BaseModel):
+    artifact_id: str
+    case_id: str
+    schema_version: int
+    type: str
+    normalizer: dict[str, Any]
+    tool: dict[str, Any]
+    record_ref: Optional[str]
+    source_kind: str
+    evidence: dict[str, Any]
+    run: Optional[dict[str, Any]]
+    observations: list[dict[str, Any]]
+    raw: list[dict[str, Any]]
+    time: Optional[dict[str, Any]]
+
+
+class EntityOut(BaseModel):
+    id: str
+    case_id: str
+    type: str
+    key: str
+    components: dict[str, Any]
+
+
+class MembershipOut(Out):
+    entity_id: str
+    artifact_id: str
+    rule_id: str
+    rule_version: str
+    basis: str
+
+
+class RelationshipOut(Out):
+    """`assurance` has a fixed meaning (exact_identity | bounded_inference | conflict), see docs/spec/GRAPH.md. A relationship
+    is a correlation, never a statement of causation."""
+    id: str
+    case_id: str
+    rule_id: str
+    rule_version: str
+    rel_type: str
+    src_entity_id: str
+    dst_entity_id: str
+    assurance: str
+    explanation: dict[str, Any]
+    supports: list[str]
+
+
+class EntityDetailOut(BaseModel):
+    entity: EntityOut
+    memberships: list[MembershipOut]
+    relationships: list[RelationshipOut]
+
+
+class RelationshipDetailOut(BaseModel):
+    relationship: RelationshipOut
+    supports: list[ArtifactOut]
+    independent_sources: int
+    source_observation_ids: list[str]
+    interpretation: str
+
+
+class TimelineOut(BaseModel):
+    rule: dict[str, Any]
+    entries: list[dict[str, Any]]
+    unanchored: list[dict[str, Any]]

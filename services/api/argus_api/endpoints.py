@@ -313,6 +313,86 @@ def h_report_download(c: Ctx):
         "X-Content-SHA256-Of-Record": rp.content_sha256})
 
 
+# ---- evidence graph (Phase 8) ------------------------------------------------------------------------------------
+import json as _json  # noqa: E402
+import re as _re  # noqa: E402
+
+_UTC_Q = _re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$")
+
+
+def _greq(st):
+    req, run = st["request"], st["run"]
+    return S.GraphRequestOut(id=req.id, case_id=req.case_id, requested_at=req.requested_at, params=req.params, state=st["state"],
+                             failed_attempts=st["failed_attempts"], run_id=run.id if run else None).model_dump(mode="json")
+
+
+def _ent(e):
+    return S.EntityOut(id=e.id, case_id=e.case_id, type=e.type, key=e.key, components=_json.loads(e.key_json)).model_dump(mode="json")
+
+
+def h_graph_request(c: Ctx):
+    params = {} if c.body.peer_window_seconds is None else {"peer_window_seconds": c.body.peer_window_seconds}
+    return _greq(c.svc.request_graph(c.principal, c.params["case_id"], params))
+
+
+def h_graph_request_get(c: Ctx):
+    return _greq(c.svc.graph_request_status(c.principal, c.params["request_id"]))
+
+
+def h_graph_runs(c: Ctx):
+    return _list(S.GraphRunOut, c.svc.list_graph_runs(c.principal, c.params["case_id"]))
+
+
+def h_artifacts(c: Ctx):
+    q = c.query
+    limit, offset = int(q.get("limit", 1000)), int(q.get("offset", 0))
+    arts = c.svc.list_artifacts(c.principal, c.params["case_id"], q.get("type") or None, q.get("evidence_id") or None)
+    return S.ArtifactPage(items=[S.ArtifactOut.model_validate(a) for a in arts[offset:offset + limit]], total=len(arts), limit=limit,
+                          offset=offset).model_dump(mode="json")
+
+
+def h_artifact_get(c: Ctx):
+    return _one(S.ArtifactOut, c.svc.get_artifact(c.principal, c.params["artifact_id"]))
+
+
+def h_artifact_provenance(c: Ctx):
+    d = c.svc.artifact_provenance(c.principal, c.params["artifact_id"])
+    run = d.get("run")
+    if run and run.get("provenance"):               # infrastructure details (worker host, rootfs digest) stay out of the API
+        run = {**run, "provenance": {k: v for k, v in run["provenance"].items() if k in ("job_id", "attempt", "backend")}}
+    return S.ArtifactProvenanceOut.model_validate({**d, "run": run}).model_dump(mode="json")
+
+
+def h_entities(c: Ctx):
+    return [_ent(e) for e in c.svc.list_entities(c.principal, c.params["case_id"], c.query.get("type") or None)]
+
+
+def h_entity_get(c: Ctx):
+    d = c.svc.get_entity(c.principal, c.params["entity_id"])
+    return {"entity": _ent(d["entity"]), "memberships": _list(S.MembershipOut, d["memberships"]),
+            "relationships": _list(S.RelationshipOut, d["relationships"])}
+
+
+def h_relationships(c: Ctx):
+    return _list(S.RelationshipOut, c.svc.list_relationships(c.principal, c.params["case_id"], c.query.get("type") or None))
+
+
+def h_relationship_get(c: Ctx):
+    d = c.svc.get_relationship(c.principal, c.params["relationship_id"])
+    return {"relationship": _one(S.RelationshipOut, d["relationship"]), "supports": _list(S.ArtifactOut, d["supports"]),
+            "independent_sources": d["independent_sources"], "source_observation_ids": d["source_observation_ids"],
+            "interpretation": d["interpretation"]}
+
+
+def h_timeline(c: Ctx):
+    q = c.query
+    for k in ("start", "end"):
+        if q.get(k) and not _UTC_Q.match(q[k]):
+            raise ValidationError(f"{k} must be a UTC time like 2024-01-31T12:00:00Z")
+    t = c.svc.graph_timeline(c.principal, c.params["case_id"], q.get("evidence_id") or None, q.get("start") or None, q.get("end") or None)
+    return S.TimelineOut.model_validate(t).model_dump(mode="json")
+
+
 E = Endpoint
 P = Permission
 ENDPOINTS: list[Endpoint] = [
@@ -413,4 +493,32 @@ ENDPOINTS: list[Endpoint] = [
     E("GET", "/v1/reports/{report_id}/download", "reports_download", "Download as JSON or PDF (attachment)", "reports",
       h_report_download, rate="sensitive", query=(("format", "json (default) or pdf"),),
       download={"application/json": "JSON report", "application/pdf": "PDF report"}),
+    # evidence graph
+    E("POST", "/v1/cases/{case_id}/graph/requests", "graph_request",
+      "Queue a correlation of the case's recorded artifacts (computed later by a worker; never in this process)", "graph",
+      h_graph_request, body=S.GraphRequestIn, status=202, response=S.GraphRequestOut, rate="sensitive",
+      precheck=(P.GRAPH_REQUEST, "case", "case_id")),
+    E("GET", "/v1/graph/requests/{request_id}", "graph_request_get", "State of a correlation request", "graph",
+      h_graph_request_get, response=S.GraphRequestOut),
+    E("GET", "/v1/cases/{case_id}/graph/runs", "graph_runs", "Completed and failed correlation runs (inputs digest, rule versions, skipped inputs)",
+      "graph", h_graph_runs, response=S.GraphRunOut, is_list=True),
+    E("GET", "/v1/cases/{case_id}/artifacts", "artifacts_list", "Normalized artifacts, paged", "graph", h_artifacts, response=S.ArtifactPage,
+      query=(("type", "artifact type"), ("evidence_id", "one evidence item"), ("limit", "1-5000, default 1000"), ("offset", ">= 0"))),
+    E("GET", "/v1/artifacts/{artifact_id}", "artifacts_get", "One artifact with its verbatim source records", "graph", h_artifact_get,
+      response=S.ArtifactOut),
+    E("GET", "/v1/artifacts/{artifact_id}/provenance", "artifacts_provenance",
+      "Evidence, analysis run, tool/version and source observations behind an artifact", "graph", h_artifact_provenance,
+      response=S.ArtifactProvenanceOut),
+    E("GET", "/v1/cases/{case_id}/entities", "entities_list", "Entities (groups of artifacts matched by a rule)", "graph", h_entities,
+      response=S.EntityOut, is_list=True, query=(("type", "entity type"),)),
+    E("GET", "/v1/entities/{entity_id}", "entities_get", "An entity with its member artifacts and relationships", "graph", h_entity_get,
+      response=S.EntityDetailOut),
+    E("GET", "/v1/cases/{case_id}/relationships", "relationships_list",
+      "Correlations (not proof of causation); each cites its rule and supporting artifacts", "graph", h_relationships,
+      response=S.RelationshipOut, is_list=True, query=(("type", "relationship type"),)),
+    E("GET", "/v1/relationships/{relationship_id}", "relationships_get", "A relationship with supporting artifacts and sources", "graph",
+      h_relationship_get, response=S.RelationshipDetailOut),
+    E("GET", "/v1/cases/{case_id}/timeline", "timeline", "Deterministic timeline of anchored timestamps; unanchored ones listed apart", "graph",
+      h_timeline, response=S.TimelineOut,
+      query=(("evidence_id", "one evidence item"), ("start", "UTC lower bound, e.g. 2024-01-31T12:00:00Z"), ("end", "UTC upper bound"))),
 ]
