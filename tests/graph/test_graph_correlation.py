@@ -341,6 +341,19 @@ class Idempotence(GraphCase):
         self.assertEqual(ids1, ids2)                                                                      # no duplicate rows
         self.assertEqual(len(self.svc.repo.graph_runs_for_case(self.case.id)), 2)
 
+    def test_the_whole_computation_is_reproducible_byte_for_byte(self):
+        self.new_ev("rp.jpg", make="RP")
+        self.seed_run(self.rec, [conn("h1", "10.0.0.1", 5000, "10.0.0.2", 80, "2024-05-01T10:05:00Z"), hev("h1", 1, "2024-05-01T10:00:00Z")])
+        self.seed_run(self.new_ev("rp2.jpg", make="RP2"), [conn("h2", "10.0.0.2", 80, "10.0.0.1", 5000, "2024-05-01T10:05:02Z")])
+        from argus_core.graph.engine import compute_case_graph
+        def snap():
+            c = compute_case_graph(self.svc.repo, self.case.id, normalizers=self.graph_worker("w9").graph_normalizers)
+            return json.dumps([c.input_digest, c.rule_versions, c.counts(), [repr(x) for x in (c.artifacts, c.entities, c.memberships,
+                               c.relationships)], c.notes], sort_keys=True, default=str)
+        self.assertEqual(snap(), snap())
+        self.compute()
+        self.assertEqual(snap(), snap())                                          # storing a run does not change what a recomputation yields
+
     def test_new_evidence_changes_the_digest_and_adds_only_new_rows(self):
         a = self.compute()
         n1 = len(self.arts())
@@ -430,6 +443,62 @@ class Reports(GraphCase):
         self.assertNotIn("4242", text)
         self.assertNotIn(self.bob_case.id, text)
         self.assertNotIn(self.bob_rec.id, text)
+
+    def test_a_rule_version_change_makes_the_run_stale_and_the_new_run_supersedes_it(self):
+        import dataclasses
+        from unittest import mock
+        from argus_core.graph import rules
+        self.seed_interesting()
+        self.compute()
+        v1 = {r.id for r in self.rels()}
+        self.assertTrue(v1)
+        bumped = dict(rules.RULES)
+        bumped["connection_peer"] = dataclasses.replace(rules.RULES["connection_peer"], version="2")
+        with mock.patch.dict(rules.RULES, bumped, clear=True):
+            c = self.content(self.svc.generate_report(self.alice, self.case.id))
+            self.assertTrue(c["correlations"]["graph_run"]["stale"])
+            self.assertEqual(c["correlations"]["graph_run"]["stale_versions_changed"], ["rule connection_peer 1 -> 2"])
+            self.assertFalse(c["correlations"]["graph_run"]["stale_data_changed"])
+            self.assertTrue(any("STALE" in x and "connection_peer" in x for x in c["limitations"]))
+            self.compute(wid="w2")                                                  # recomputation under the new rule version
+            v2 = {r.id for r in self.rels() if r.rule_version == "2"}
+            self.assertTrue(v2 and not (v2 & v1))                                   # new ids: the old rows are not rewritten
+            self.assertTrue(v1 <= {r.id for r in self.rels()})                      # append-only history is kept
+            c2 = self.content(self.svc.generate_report(self.alice, self.case.id))["correlations"]
+            self.assertFalse(c2["graph_run"]["stale"])
+            shown = {r["id"] for r in c2["relationships"]}
+            self.assertEqual(shown, {r.id for r in self.rels() if r.rule_version == "2" or r.rule_id != "connection_peer"})
+            self.assertFalse(shown & {i for i in v1 if any(r.id == i and r.rule_id == "connection_peer" for r in self.rels())})
+            self.assertTrue(any("not shown" in x for x in self.content(self.svc.generate_report(self.alice, self.case.id))["limitations"]))
+
+    def test_report_leaves_out_graph_rows_of_evidence_that_was_quarantined_after_the_run(self):
+        self.seed_interesting()
+        self.compute()
+        e2 = [e for e in self.svc.repo.list_evidence(self.case.id) if e.original_filename == "r2.jpg"][0]
+        from support import tamper_byte
+        tamper_byte(self.svc.store.path_for(e2.storage_relpath), 10)
+        self.assertEqual(self.svc.verify(self.alice, e2.id).result, "mismatch")
+        c = self.content(self.svc.generate_report(self.alice, self.case.id))
+        g = c["correlations"]
+        self.assertTrue(g["graph_run"]["stale"])                                    # data changed since the run
+        for r in g["relationships"]:
+            self.assertNotIn(e2.id, {a["evidence_id"] for a in r["supporting_artifacts"]})
+        self.assertFalse(g["relationships"])                                        # every relationship needed the quarantined evidence
+        self.assertTrue(self.rels())                                                # still stored, still in the API
+
+    def test_a_rejected_record_is_a_failed_attempt_not_an_endless_silent_retry(self):
+        from unittest import mock
+        self.seed_interesting()
+        st = self.svc.request_graph(self.alice, self.case.id, None)
+        w = self.graph_worker("w1")
+        with mock.patch.object(w.repo, "record_graph_result", side_effect=ValidationError("rejected for test")):
+            for _ in range(3):
+                self.assertTrue(w.run_graph_once())
+            self.assertFalse(w.run_graph_once())                                   # attempts exhausted: nothing left to pick up
+        state = self.svc.repo.graph_request_state(st["request"].id)
+        self.assertEqual((state["state"], state["failed_attempts"], state["run"]), ("failed", 3, None))
+        self.assertEqual(self.arts(), [])
+        self.assertEqual(self.rels(), [])
 
     def test_pdf_renders_with_a_correlations_section_and_old_reports_still_render(self):
         try:

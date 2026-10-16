@@ -14,12 +14,11 @@ rule, never why two things are related.
    normalizes observations into artifacts, runs the rules, and persists the run, artifacts, entities, relationships and an audit
    entry in ONE transaction (`record_graph_result`). Failures are recorded (`record_graph_failure`); an error prefixed `final:` is not retried; at most 3 attempts.
 3. Reads (`/v1/cases/{id}/artifacts|entities|relationships|timeline|graph/runs`, `/v1/artifacts/{id}[/provenance]`, `/v1/entities/{id}`, `/v1/relationships/{id}`) serve persisted rows only.
-Recomputation is idempotent: ids are deterministic (uuid5 over case, rule, version and members); `ON CONFLICT DO NOTHING`.
+Recomputation is idempotent: ids are deterministic uuid5 values - artifacts over (case, source kind, source ids, normalizer, normalizer version, type, index), entities over (case, type, key), relationships over (case, rule, rule version, type, endpoints, supporting artifacts) - and rows are written `ON CONFLICT DO NOTHING`. A new rule or normalizer VERSION therefore yields new ids; earlier rows stay as history.
 
 ## 3. Normalized artifact model (schema v1, `graph/schema.py`)
 Types: `file`, `process`, `network_connection`, `ip_address`, `user_account`, `host`, `host_event`, `device`, `content_timestamp`.
-Each artifact keeps: case, evidence id, run id, tool and version, source observation ids (`artifact_sources`), source location/record id,
-`raw` (the verbatim source observations), the original timestamp text, its timezone basis, and a fingerprint (used only to group duplicates).
+Each artifact keeps: case, evidence id, run id (empty for evidence-record artifacts), `source_kind` (`observation` or `evidence_record`), tool and tool version, normalizer and normalizer version, source observation ids (`artifact_sources`), `record_ref` (source location/record id), `raw` (the verbatim source observations), `time` (original timestamp text, timezone basis, UTC only when justified), and a fingerprint (used only to group duplicates).
 Rules (tests: `tests/unit/test_graph_schema.py`, `tests/graph/test_graph_correlation.py::Normalization`):
 - Unknown attributes are rejected; unknown VALUES are omitted, never null, never guessed.
 - Timestamps: the original text is always kept. A UTC instant is produced only when the source states an offset (`explicit_offset`) or a companion offset field (`companion_offset`).
@@ -72,7 +71,8 @@ Tables: `graph_requests`, `graph_runs`, `artifacts`, `artifact_sources`, `entiti
 - Append-only triggers (no UPDATE/DELETE) on all graph data tables.
 - Composite foreign keys `(id, case_id)` on every parent reference, so a row can never point at another case's row. This required new `UNIQUE (id, case_id)` constraints on the EXISTING `evidence_items`, `analysis_runs` and `observations` (redundant with their primary keys; migration fails loudly if existing data violates them, which it cannot).
 - Triggers: an artifact's run must be a completed run of the same evidence and case; a source observation must belong to the artifact's run.
-- Partial unique index: one succeeded run per request. A relationship needs at least one supporting artifact (checked in code and by the repository).
+- Partial unique index: one succeeded run per request. CHECKs: `assurance='conflict'` iff `rel_type='conflicting_timestamps'`; a self-relationship is allowed only for `conflicting_timestamps`.
+- "A relationship needs at least one supporting artifact" is enforced by the repository (`_insert_relationship`) and the worker path ONLY; the database schema does not enforce it, so a superuser or a future writer that bypasses the repository could insert an unsupported relationship (tested only through the repository).
 - Roles: API role `SELECT` on graph tables and `INSERT` on `graph_requests`; worker role `INSERT` on the result tables (`deploy/postgres/grants_*.sql`). Raw-SQL attacks and role privileges are tested on real PostgreSQL.
 - Serialization: `pg_advisory_xact_lock` (`argus:graph`) around request and result writes.
 
@@ -80,15 +80,32 @@ Tables: `graph_requests`, `graph_runs`, `artifacts`, `artifact_sources`, `entiti
 `GRAPH_REQUEST` / `GRAPH_READ` are examiner-only (admin has none). Every read is case-scoped; foreign ids are indistinguishable from missing ones (tested against each endpoint). The API never returns raw evidence bytes or storage paths; provenance exposes only `job_id`, `attempt`, `backend` of the worker provenance.
 
 ## 8. Reports
-Report format v2 adds `correlations` (`not_computed` or `computed`: graph run, relationships with support, entities, duplicates, timeline, rules). Built from persisted rows only (caps: 1000 relationships, 5000 timeline entries, truncation flagged). Format v1 reports remain readable and renderable.
+Report format v2 adds `correlations` (`not_computed` or `computed`: graph run, relationships with support, entities, duplicates, timeline, rules). Built from persisted rows only (caps: 1000 relationships and 5000 timeline entries; truncation is stated in the report's top-level `limitations`, not inside `correlations`). Format v1 reports remain readable and renderable.
+The report describes the LATEST succeeded run of the case. Stored rows written under other rule/normalizer versions than that run used, rows of evidence that is no longer `available`, and relationships that lost a supporting artifact that way are left out and counted in `limitations`; they remain in the database and in the API list endpoints (which return all persisted rows of the case, each carrying its rule/normalizer version).
+
+## 8a. Staleness and versions
+A run is reported `stale` when (a) its input digest differs from the digest of the current recorded data (new/changed evidence, runs, quarantine; `stale_data_changed`), or (b) the running code has other schema, timeline, rule or installed-normalizer versions than the run recorded (`stale_versions_changed`, e.g. `rule connection_peer 1 -> 2`). Changing rule LOGIC without bumping its version is not detectable. The API does not expose a staleness flag (only reports do).
+
+## 8b. Legacy rows
+Data written before migration 0006 can contain rows inconsistent about their case (the old per-column foreign keys allowed an observation of case B on a run of case A, or a run of case A on evidence of case B). The migration does not alter or reject them. The engine EXCLUDES such runs/observations and reports each exclusion in the run's `notes`; they are never attributed to a case (tested on a restored copy, `tests/integration/test_postgres_migration_0006_upgrade.py`). A recording that the database still rejects counts as a failed attempt (max 3) instead of being retried silently.
 
 ## 9. Tests
 `tests/unit/test_graph_*.py`, `tests/graph/test_graph_correlation.py` (SQLite logic), `tests/graph/test_graph_postgres.py` (same logic on real PostgreSQL 16 and with split API/worker roles, DB-level attacks as superuser, concurrent workers, mid-record rollback, attempt exhaustion, role privileges), `tests/api/test_api_graph.py` (real HTTP, real worker, real ExifTool).
 Mutation checks performed manually: removing the support requirement or the permission check fails tests; removing the app-level cross-case or unique-success check alone does NOT (the database layer still rejects), while removing both app and database layers fails the PostgreSQL enforcement and concurrency tests.
 
+## 9a. What is real forensic-tool output and what is synthetic
+| Test | Input |
+|---|---|
+| `tests/api/test_api_graph.py` | REAL: uploaded JPEG, REAL ExifTool run through the worker, real HTTP |
+| `tests/graph/*` Exif cases (`exif_run`, `Normalization`, `Timestamps` using `ExifIFD:*`) | exiftool-shaped observation rows written by the test (not executed output); evidence-record artifacts come from real ingested files |
+| `tests/graph/*` process/network/host-event/conflict/peer tests, reports with relationships | SYNTHETIC: TEST DOUBLE normalizer `test-sys` (`tests/support_graph.py`); no shipped tool produces this data |
+| `tests/integration/test_postgres_migration_0006_upgrade.py` | SYNTHETIC rows inserted with SQL into a real PostgreSQL 16 restored from a real pg_dump |
+| `tests/unit/test_graph_*.py` | SYNTHETIC in-memory artifacts |
+Everything runs against the real service, repositories (SQLite and PostgreSQL 16), worker and rules; "synthetic" refers only to the input records.
+
 ## 10. Limitations (not hidden)
 - Only the evidence-record and ExifTool normalizers ship. No shipped tool yet emits processes, network connections or host events, so rules `process_identity`, `connection_peer`, `process_connection` and the host-event handling are validated with a clearly labelled TEST DOUBLE normalizer (`tests/support_graph.py`), NOT with real forensic tool output.
-- Staleness is detected by an input digest over the data and parameters; a change of rule CODE is not detected (rules are versioned; bump the version).
+- Staleness covers data changes and version changes (section 8a); a change of rule logic without a version bump is not detected.
 - Two workers may pick the same oldest request; the loser is rejected by the one-succeeded-run constraint (harmless, tested).
 - Whole-case computation in memory: no incremental graph and no size ceiling beyond the report caps; very large cases are untested.
 - Rules are exact-match and conservative; they will miss real relationships (fuzzy paths, renamed files, clock skew beyond the window).

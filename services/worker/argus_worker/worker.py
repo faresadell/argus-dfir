@@ -190,7 +190,12 @@ class Worker:
             try:
                 self.svc._anchor(self.repo.record_graph_result(run, comp.artifacts, comp.entities, comp.memberships, comp.relationships))
             except _VE as e:
-                log.warning("graph request %s: result not recorded (%s)", req.id, e)   # e.g. another worker finished it first
+                log.warning("graph request %s: result not recorded (%s)", req.id, e)
+                # another worker may have finished it first (then there is nothing to do); otherwise the rejection is a FAILED ATTEMPT,
+                # recorded so it counts toward the attempt limit (never an endless silent retry loop)
+                if self.repo.graph_request_state(req.id)["state"] != "succeeded":
+                    self.svc._anchor(self.repo.record_graph_failure(GraphRun(str(uuid.uuid4()), req.id, req.case_id, self.cfg.worker_id,
+                                     "failed", started, self.svc.clock(), req.params, zero, {}, {}, [], "record_rejected:ValidationError")))
                 return True
             log.info("graph request %s done: %s", req.id, comp.counts())
             return True

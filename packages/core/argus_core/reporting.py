@@ -51,7 +51,7 @@ def build_correlations(repo, case_id: str, limitations: list) -> dict:
     """The `correlations` section: the LATEST succeeded graph run of the case, read from persisted graph rows only (nothing is
     recomputed here and nothing runs in the API process). Every relationship lists the artifacts that support it with their source
     evidence, run, tool/version and observation ids. Correlations are not proof of causation."""
-    from .graph.engine import current_input_digest, duplicate_groups
+    from .graph.engine import current_input_digest, duplicate_groups, versions_outdated
     from .graph.rules import RULES
     from .graph.timeline import build_timeline
     from .graph.view import ASSURANCE_MEANING
@@ -60,17 +60,37 @@ def build_correlations(repo, case_id: str, limitations: list) -> dict:
         limitations.append("No correlation run has been computed for this case: the report contains NO correlations. This does not mean "
                            "none exist.")
         return {"status": "not_computed"}
-    run = sorted(runs, key=lambda r: (r.finished_at, r.id))[-1]
-    stale = current_input_digest(repo, case_id, run.params, run.rule_versions) != run.input_digest
-    if stale:
+    # latest = last finished; on an identical timestamp prefer the run computed with the versions this server runs, then the larger id
+    run = sorted(runs, key=lambda r: (r.finished_at, not versions_outdated(r.rule_versions), r.id))[-1]
+    data_changed = current_input_digest(repo, case_id, run.params, run.rule_versions) != run.input_digest
+    outdated = versions_outdated(run.rule_versions)
+    stale = data_changed or bool(outdated)
+    if data_changed:
         limitations.append(f"The correlation run {run.id} is STALE: evidence, analysis runs or evidence state changed after it was "
                            "computed. Request a new correlation to include them.")
-    arts = {a.id: a for a in repo.artifacts_for_case(case_id)}
+    if outdated:
+        limitations.append(f"The correlation run {run.id} is STALE: it was computed with other versions than this server runs "
+                           f"({'; '.join(outdated)}). Request a new correlation.")
+    # Graph rows are append-only history. The report shows what the LATEST run stands for: rows written under another rule or
+    # normalizer version than that run used (superseded), rows from evidence that is no longer `available`, and relationships that
+    # lost a supporting artifact that way are left out and counted in the limitations (they stay in the database and the API).
+    available = {e.id for e in repo.list_evidence(case_id) if e.state == "available"}
+    nver = run.rule_versions.get("normalizers", {})
+    rver = run.rule_versions.get("rules", {})
+    all_arts = repo.artifacts_for_case(case_id)
+    arts = {a.id: a for a in all_arts if a.evidence_id in available and nver.get(a.normalizer, a.normalizer_version) == a.normalizer_version}
     ents = {e.id: e for e in repo.entities_for_case(case_id)}
     members: dict = {}
     for m in repo.memberships_for_case(case_id):
-        members.setdefault(m.entity_id, []).append(m.artifact_id)
-    rels = [r for r in repo.relationships_for_case(case_id)]
+        if m.artifact_id in arts and rver.get(m.rule_id, m.rule_version) == m.rule_version:
+            members.setdefault(m.entity_id, []).append(m.artifact_id)
+    all_rels = repo.relationships_for_case(case_id)
+    rels = [r for r in all_rels if rver.get(r.rule_id, r.rule_version) == r.rule_version and all(i in arts for i in r.supports)]
+    left_out = (len(all_arts) - len(arts)) + (len(all_rels) - len(rels))
+    if left_out:
+        limitations.append(f"{left_out} stored graph row(s) (artifacts/relationships) are not shown: they were written under other rule or "
+                           "normalizer versions than the latest correlation run used, or come from evidence that is no longer available. "
+                           "They remain in the database and the API.")
     rel_out = []
     for r in rels[:MAX_REPORT_RELATIONSHIPS]:
         sup = [arts[i] for i in r.supports if i in arts]
@@ -101,7 +121,8 @@ def build_correlations(repo, case_id: str, limitations: list) -> dict:
         "status": "computed",
         "graph_run": {"id": run.id, "request_id": run.request_id, "finished_at": run.finished_at, "params": run.params,
                       "input_digest": run.input_digest, "rule_versions": run.rule_versions, "counts": run.counts,
-                      "notes": run.notes, "stale": stale},
+                      "notes": run.notes, "stale": stale, "stale_data_changed": data_changed,
+                      "stale_versions_changed": outdated},
         "assurance_meaning": ASSURANCE_MEANING,
         "rules": [{"id": r.id, "version": r.version, "requires": r.requires, "matching": r.matching, "limitations": r.limitations}
                   for r in RULES.values()],
@@ -326,7 +347,7 @@ def render_pdf(content: dict, content_sha256: str, *, max_observations_per_run: 
     else:
         g = cor["graph_run"]
         story.append(P(f"Correlation run {g['id']} finished {g['finished_at']}; input digest {g['input_digest']}; "
-                       f"{'STALE (data changed since)' if g['stale'] else 'current at report time'}. Correlations are not proof of causation.", small))
+                       f"{'STALE (data or versions changed since; see limitations)' if g['stale'] else 'current at report time'}. Correlations are not proof of causation.", small))
         for r in cor["relationships"][:100]:
             story.append(P(f"{r['rel_type']} [{r['assurance']}] rule {r['rule_id']} v{r['rule_version']}: "
                            f"{r['src_entity']['key'][:80]} -> {r['dst_entity']['key'][:80]} "

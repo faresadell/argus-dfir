@@ -184,10 +184,14 @@ class Concurrency(AdminSql, pgw.PgMixin, GraphCase):
         finally:
             repo._insert_relationship = real
         self.assertEqual(calls["n"], 1)
-        for table in ("graph_runs", "artifacts", "entities", "entity_artifacts", "relationships", "relationship_support", "artifact_sources"):
+        for table in ("artifacts", "entities", "entity_artifacts", "relationships", "relationship_support", "artifact_sources"):
             self.assertEqual(self.pg.psql(self.db, f"SELECT count(*) FROM {table} WHERE case_id='{self.case.id}'").stdout.strip(), "0", table)
+        # the rejected recording is itself recorded, as ONE failed attempt (no succeeded run, no partial rows)
+        self.assertEqual(self.pg.psql(self.db, f"SELECT status||':'||error FROM graph_runs WHERE case_id='{self.case.id}'").stdout.strip(),
+                         "failed:record_rejected:ValidationError")
         self.assertNotIn("graph_run_recorded", self.audit_actions())
-        self.assertEqual(self.svc.repo.graph_request_state(st["request"].id)["state"], "pending")        # nothing half-written, still retryable
+        fs = self.svc.repo.graph_request_state(st["request"].id)
+        self.assertEqual((fs["state"], fs["failed_attempts"]), ("pending", 1))                           # still retryable
         self.assertTrue(w.run_graph_once())
         self.assertEqual(self.svc.repo.graph_request_state(st["request"].id)["state"], "succeeded")
 

@@ -41,19 +41,63 @@ def rule_versions(normalizers: Optional[list] = None) -> dict:
             "normalizers": {n.name: n.version for n in nz}}
 
 
+def usable_runs(repo, rec, notes: list) -> list:
+    """[(run, observations)] of one evidence item that may feed the graph. Rows that are inconsistent about their case or evidence
+    (possible in data written before migration 0006 added composite keys: an observation of case B attached to a run of case A, a run
+    of case A on evidence of case B) are EXCLUDED and reported in `notes`; they are never silently attributed to a case."""
+    out = []
+    for run in repo.runs_for_evidence(rec.id):
+        if run.case_id != rec.case_id or run.evidence_id != rec.id:
+            notes.append({"rule": "input", "reason": f"run {run.id} belongs to case {run.case_id} / evidence {run.evidence_id}, not to "
+                          f"evidence {rec.id} of case {rec.case_id}: excluded (inconsistent legacy row)", "artifact_ids": []})
+            continue
+        if run.status != "completed":
+            notes.append({"rule": "input", "reason": f"run {run.id} ended '{run.status}': not used", "artifact_ids": []})
+            continue
+        obs = []
+        for o in repo.observations_for_run(run.id):
+            if o.case_id != run.case_id or o.evidence_id != run.evidence_id or o.run_id != run.id:
+                notes.append({"rule": "input", "reason": f"observation {o.id} claims case {o.case_id} / evidence {o.evidence_id} but its run "
+                              f"{run.id} is of case {run.case_id} / evidence {run.evidence_id}: excluded (inconsistent legacy row)",
+                              "artifact_ids": []})
+                continue
+            obs.append(o)
+        out.append((run, tuple(obs)))
+    return out
+
+
+def versions_outdated(run_versions: dict, normalizers: Optional[list] = None) -> list:
+    """Reasons why a stored run was computed with other schema/rule/timeline/normalizer versions than the code that is running now
+    (empty list = same versions). A normalizer the run used that is not installed now is not a difference (e.g. a test-only one)."""
+    now = rule_versions(normalizers)
+    why = []
+    if run_versions.get("schema") != now["schema"]:
+        why.append(f"artifact schema {run_versions.get('schema')} -> {now['schema']}")
+    if run_versions.get("timeline") != now["timeline"]:
+        why.append(f"timeline {run_versions.get('timeline')} -> {now['timeline']}")
+    old_r = run_versions.get("rules", {})
+    for rid in sorted(set(old_r) | set(now["rules"])):
+        if old_r.get(rid) != now["rules"].get(rid):
+            why.append(f"rule {rid} {old_r.get(rid)} -> {now['rules'].get(rid)}")
+    old_n = run_versions.get("normalizers", {})
+    for name, ver in sorted(now["normalizers"].items()):
+        if name in old_n and old_n[name] != ver:
+            why.append(f"normalizer {name} {old_n[name]} -> {ver}")
+    return why
+
+
 def current_input_digest(repo, case_id: str, params: dict, versions: dict) -> str:
-    """The digest a computation over the CURRENT recorded data would have, with the parameters and rule/normalizer versions of an
-    existing run (reads ids only). A stored graph run whose digest differs was computed from data that has since changed (new
-    evidence/runs, quarantine): reports flag it as stale. A change of rule code is NOT detected here (the run records its versions)."""
+    """The digest a computation over the CURRENT recorded data would have, with the parameters and versions of an existing run (reads
+    ids only). A stored graph run whose digest differs was computed from data that has since changed (new evidence/runs, quarantine).
+    A change of rule/schema/normalizer CODE is detected separately by `versions_outdated`."""
     p = {**DEFAULT_PARAMS, **(params or {})}
     items: list = []
     for rec in repo.list_evidence(case_id):
         items.append(["evidence", rec.id, rec.sha256, rec.state])
         if rec.state != "available":
             continue
-        for run in repo.runs_for_evidence(rec.id):
-            if run.status == "completed":
-                items.append(["run", run.id, run.tool, run.tool_version, [o.id for o in repo.observations_for_run(run.id)]])
+        for run, obs in usable_runs(repo, rec, []):
+            items.append(["run", run.id, run.tool, run.tool_version, [o.id for o in obs]])
     return hashlib.sha256(canonical([sorted(items, key=canonical), p, versions]).encode()).hexdigest()
 
 
@@ -75,11 +119,7 @@ def compute_case_graph(repo, case_id: str, *, normalizers: Optional[list] = None
             arts, nn = n.normalize(RunInput(None, rec, ()))   # type: ignore[arg-type]
             artifacts += arts
             notes += _norm_notes(nn)
-        for run in repo.runs_for_evidence(rec.id):
-            if run.status != "completed":
-                notes.append({"rule": "input", "reason": f"run {run.id} ended '{run.status}': not used", "artifact_ids": []})
-                continue
-            obs = tuple(repo.observations_for_run(run.id))
+        for run, obs in usable_runs(repo, rec, notes):
             digest_items.append(["run", run.id, run.tool, run.tool_version, [o.id for o in obs]])
             for n in by_tool.get(run.tool, []):
                 arts, nn = n.normalize(RunInput(run, rec, obs))
