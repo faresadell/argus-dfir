@@ -440,7 +440,8 @@ class Reports(GraphCase):
         self.seed_run(self.bob_rec, [hev("hB", 4242, "2024-05-01T10:00:00Z")])
         self.compute(case=self.bob_case, who=self.bob)
         text = self.svc.generate_report(self.alice, self.case.id).content_json
-        self.assertNotIn("4242", text)
+        self.assertNotIn('"record_id":4242', text)                      # NOT the bare digits: a random uuid can contain them
+        self.assertNotIn('"host":"hB"', text)
         self.assertNotIn(self.bob_case.id, text)
         self.assertNotIn(self.bob_rec.id, text)
 

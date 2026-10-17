@@ -35,7 +35,7 @@ with a read-only root and its own filesystem view. Do not run this on a host hol
 
 ## Tool framework
 `analysis/adapter.ToolAdapter`: `probe()`, `build_argv()`, `parse()`, supported kinds, limits. A tool is "integrated" only
-if an adapter is registered in `analysis/registry.py`. Integrated: **exiftool** (jpeg, png, gif, tiff, webp, pdf).
+if an adapter is registered in `analysis/registry.py`. Integrated: **exiftool** (jpeg, png, gif, tiff, webp, pdf) and **qpdf** (pdf; Phase 9).
 Planned, NOT integrated (no execution, parsing or tests): Volatility 3, YARA, TShark, Sleuth Kit, Autopsy, Plaso, KAPE,
 FTK Imager. `tools` (CLI) / `tool_status()` report this; asking to run a planned tool is refused.
 Platform notes (unverified): KAPE and FTK Imager are Windows-only proprietary tools and cannot be bundled; Autopsy is a
@@ -48,6 +48,9 @@ with a reason). Admins keep oversight of integrity (verify, custody read/verify,
 every case but cannot open evidence, run analysis, read findings/observations or generate reports without being members.
 Limits: the grantee is not checked against any user directory (none exists); only the case creator or an admin can
 change membership; the creator cannot be revoked.
+
+## qpdf adapter (Phase 9)
+Command inside the sandbox: `/opt/qpdf/qpdf --json --json-key=qpdf <input>`; version probe `qpdf --version` (first line `qpdf version X.Y.Z`). Profile `qpdf-structure`, limits 60 s wall, 60 s CPU, 2 GiB, 32 MiB output. Exit 0 = ok; 3 = warnings (JSON still printed; warnings kept as one `tool_message` observation `qpdf:warnings`); 2 = error (encrypted without password, unrecoverable damage) = run `failed`, no observations, error text kept. Observations (verbatim JSON values): `qpdf:pdfversion`, `qpdf:maxobjectid`, `Trailer:<Key>` for every trailer key, `Info:<Key>` for every key of the Info dictionary the trailer references; caps 2000 observations / 8192 chars per value. The raw JSON is kept as the run's raw output. Located via `ARGUS_QPDF_PATH` or `PATH`; never vendored. Tested with qpdf 11.9.0 (Ubuntu 11.9.0-1build1) on real runc in both seccomp modes. Other versions are untested (fixture drift test warns when the format changes).
 
 ## ExifTool adapter
 Command: `exiftool -j -G1 -a -struct <private copy>` (family-1 group names, duplicates kept, structures kept). Values are

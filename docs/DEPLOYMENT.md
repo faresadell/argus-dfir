@@ -21,7 +21,8 @@ The OS-level separation (different Unix users and directories) is a procedure he
    (`pip install --require-hashes -r lock.txt`). NOT done here (PyPI was blocked in the build environment): the pins were never installed from these files, and
    `psycopg` was only exercised as the pure-Python implementation from a pinned GitHub checkout. Re-run the whole suite on the exact installed set.
 3. Code: deploy a specific git commit of this repository (`git rev-parse HEAD` recorded with the release); no build step exists.
-4. ExifTool: obtain 13.59 (or newer after re-testing) from the official source you trust; `python -m argus_worker build-rootfs` copies it into a root-owned rootfs and writes `MANIFEST.json` (tree digest re-verified per job).
+4. qpdf (optional, Phase 9): install qpdf >= 11 from your distribution and pass `--qpdf` to `build-rootfs`. A rootfs built before Phase 9 has no qpdf: the worker then reports qpdf `unavailable` (jobs are refused, not faked); rebuild the rootfs (new directory, new digest) to enable it. Migration order: apply `0007_graph_relationship_support.sql` before starting Phase 9 API/worker code (adds `graph_runs.seq` and the relationship-support trigger). After deploying, existing graph runs show `stale` (`version_changed`) until recomputed.
+4a. ExifTool: obtain 13.59 (or newer after re-testing) from the official source you trust; `python -m argus_worker build-rootfs` copies it into a root-owned rootfs and writes `MANIFEST.json` (tree digest re-verified per job).
 5. `python -m argus_worker check` must exit 0 on the worker host (real container self-test). Repeat after any kernel/runc update.
 
 ## 3. Configuration and secrets

@@ -92,3 +92,7 @@ one-succeeded-run-per-request index; adds `UNIQUE (id, case_id)` to `evidence_it
 Grants: `deploy/postgres/grants_api.sql` (SELECT graph tables, INSERT `graph_requests`) and `grants_worker.sql` (INSERT result
 tables, SELECT `observations`, `graph_requests`). Verified on real PostgreSQL 16 (`tests/graph/test_graph_postgres.py`,
 `tests/integration/test_postgres_migrations.py`). See docs/spec/GRAPH.md.
+
+
+## Migration 0007 - graph integrity (Phase 9)
+`argus_relationship_needs_support()` + DEFERRABLE INITIALLY DEFERRED constraint trigger `relationships_need_support` (a relationship must have a `relationship_support` row by COMMIT); `graph_runs.seq bigint` (backfilled by `(finished_at, id)` with the append-only trigger lifted only for that one-time backfill, then NOT NULL and UNIQUE). Pre-existing relationships are not revalidated. Superuser/table owner can disable the trigger; application roles cannot. Tests: `tests/graph/test_graph_postgres.py` (`DatabaseEnforcement`, `Concurrency`), `tests/integration/test_postgres_migrations.py`, `test_postgres_migration_0006_upgrade.py` (upgrade from a 0006 schema).

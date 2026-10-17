@@ -21,7 +21,7 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
   case membership + scoped authorization; migration `0002` (append-only tables, grants; verified on real PostgreSQL 16);
   analysis framework (file identification, isolated runner, adapter contract/registry); **ExifTool 13.59 adapter, tested against the real tool**;
   `run_analysis` with pre/post hash verification; observations; findings with independent review; JSON + PDF reports; CLI for the whole flow.
-  Only ExifTool is integrated. Volatility 3, YARA, TShark, Sleuth Kit, Autopsy, Plaso, KAPE, FTK Imager are PLANNED, not integrated.
+  Only ExifTool and (Phase 9) qpdf are integrated. Volatility 3, YARA, TShark, Sleuth Kit, Autopsy, Plaso, KAPE, FTK Imager are PLANNED, not integrated.
   Isolation is rlimits + timeout + process-group kill + no-network namespace: NOT a full sandbox (see ANALYSIS.md).
 - Phase 4 (branch `feature/phase4-authentication`, based on Phase 3 head `2edffd8`; not merged; spec: docs/spec/AUTHENTICATION.md):
   Argon2id password verification (`cryptography`), opaque server-side sessions (hash stored, expiry, logout/revocation, lockout),
@@ -79,3 +79,10 @@ All modules: NOT STARTED. None may be marked Supported or Partial until a test p
 - Versioned normalized artifact model, persistent entities/relationships with per-link support, deterministic rules (file hash, process identity, record identity/conflicting timestamps, connection peers, process-connection), timeline; migration 0006; worker-side computation; 11 versioned read/request endpoints; report format v2 with correlations.
 - Tested on SQLite and real PostgreSQL 16 (including split roles, DB-level attacks, concurrency/rollback) and over real HTTP.
 - Limitation: process/network/host-event rules are validated only with a labelled test-double normalizer; no shipped tool emits that data yet (docs/spec/GRAPH.md §10).
+
+## Phase 9 (graph integrity & real-tool validation; branch feature/phase9-graph-integrity-tool-validation) - NOT production-ready
+- Freshness: every graph row and run carries `current|stale|superseded|source_unavailable` with reasons and versions; lists hide history unless `include_history=true`; `GET .../graph/status`; reports consistent; latest run chosen by commit-order `seq`.
+- DB integrity: migration 0007 (deferred trigger "relationship needs support", `graph_runs.seq`); remaining boundary documented and tested (superuser/owner can disable; pre-existing rows not revalidated; SQLite repository-only).
+- Atomic request de-duplication; concurrency, retry, failed-write, rule-version and stale-selection regression tests on SQLite and real PostgreSQL (incl. split roles).
+- New tool: qpdf 11.9.0, executed in the real runc worker (both seccomp modes), output persisted with raw output and provenance; normalization rules and `claimed_time_match` documented and tested with real output (docs/spec/GRAPH.md §8c, §9a).
+- Limits: only embedded PDF dates become graph artifacts; one tool version tested; a rule-logic change without version bump is not detected; the recorded fixtures are from one qpdf version.

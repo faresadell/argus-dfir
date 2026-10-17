@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "graph"))
 import support  # noqa: E402,F401
 import test_graph_correlation as base  # noqa: E402
+import test_graph_freshness as fresh  # noqa: E402
 import test_worker_postgres as pgw  # noqa: E402
 import test_worker_postgres_split_roles as split  # noqa: E402
 from support_graph import GraphCase, hev  # noqa: E402
@@ -24,7 +25,7 @@ except ImportError:  # the mixins skip loudly
     psycopg = None
 
 LOGIC = [base.FileHashes, base.Network, base.Conflicts, base.Timestamps, base.Normalization, base.Provenance, base.Authorization,
-         base.Idempotence, base.Reports]
+         base.Idempotence, base.Reports, fresh.FreshnessLogic]
 
 
 class AdminSql:
@@ -110,9 +111,51 @@ class DatabaseEnforcement(AdminSql, pgw.PgMixin, GraphCase):
 
     def test_a_request_has_at_most_one_succeeded_run(self):
         run = self.svc.repo.graph_runs_for_case(self.case.id)[0]
-        self.refused("INSERT INTO graph_runs(id,request_id,case_id,worker,status,started_at,finished_at,params_json,input_digest,rule_versions_json,counts_json,notes_json,error) "
-                     f"SELECT 'second-ok',request_id,case_id,worker,status,started_at,finished_at,params_json,input_digest,rule_versions_json,counts_json,notes_json,error FROM graph_runs WHERE id='{run.id}'",
+        self.refused("INSERT INTO graph_runs(id,request_id,case_id,worker,status,started_at,finished_at,params_json,input_digest,rule_versions_json,counts_json,notes_json,error,seq) "
+                     f"SELECT 'second-ok',request_id,case_id,worker,status,started_at,finished_at,params_json,input_digest,rule_versions_json,counts_json,notes_json,error,seq+1000 FROM graph_runs WHERE id='{run.id}'",
                      "duplicate key|unique")
+
+    REL_COPY = ("INSERT INTO relationships(id,case_id,graph_run_id,rule_id,rule_version,rel_type,src_entity_id,dst_entity_id,assurance,explanation_json,created_at) "
+                "SELECT '{new}',case_id,graph_run_id,rule_id,rule_version,rel_type,src_entity_id,dst_entity_id,assurance,explanation_json,created_at "
+                "FROM relationships WHERE id='{old}';")
+
+    def test_a_relationship_without_support_is_refused_at_commit(self):
+        r = self.pg.psql(self.db, "BEGIN;" + self.REL_COPY.format(new="unsupported-1", old=self.rel.id) + "COMMIT;")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertRegex(r.stderr, "no supporting artifact")
+        self.assertEqual(self.pg.psql(self.db, "SELECT count(*) FROM relationships WHERE id='unsupported-1'").stdout.strip(), "0")
+        # inside ONE transaction the support may follow the relationship (that is how the repository writes): the rule is checked at COMMIT
+        ok = self.pg.psql(self.db, "BEGIN;" + self.REL_COPY.format(new="supported-1", old=self.rel.id)
+                          + f"INSERT INTO relationship_support VALUES ('supported-1','{self.rel.supports[0]}','{self.case.id}');COMMIT;")
+        self.assertEqual(ok.returncode, 0, ok.stderr)                       # positive control: the trigger is not a blanket refusal
+        self.assertEqual(self.pg.psql(self.db, "SELECT count(*) FROM relationships WHERE id='supported-1'").stdout.strip(), "1")
+
+    def test_support_in_a_later_transaction_does_not_rescue_an_unsupported_relationship(self):
+        self.assertNotEqual(self.pg.psql(self.db, self.REL_COPY.format(new="unsupported-2", old=self.rel.id)).returncode, 0)   # autocommit: fails at once
+        self.assertEqual(self.pg.psql(self.db, "SELECT count(*) FROM relationships WHERE id='unsupported-2'").stdout.strip(), "0")
+
+    def test_boundary_a_superuser_who_disables_the_trigger_can_still_write_an_unsupported_relationship(self):
+        """DOCUMENTED boundary (docs/spec/GRAPH.md): in-database constraints cannot defend against the table owner / a superuser, who may disable
+        or drop them. The application roles cannot: they own nothing (RolePrivileges tests)."""
+        r = self.pg.psql(self.db, "ALTER TABLE relationships DISABLE TRIGGER relationships_need_support;"
+                         + self.REL_COPY.format(new="bypass-1", old=self.rel.id) + "ALTER TABLE relationships ENABLE TRIGGER relationships_need_support;")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.pg.psql(self.db, "SELECT count(*) FROM relationships WHERE id='bypass-1'").stdout.strip(), "1")
+
+    def test_application_roles_cannot_disable_the_support_trigger(self):
+        self.pg.apply_roles_and_grants(self.db)
+        for group in ("argus_api", "argus_worker"):
+            r = self.pg.psql(self.db, "ALTER TABLE relationships DISABLE TRIGGER relationships_need_support", role=group)
+            self.assertNotEqual(r.returncode, 0, group)
+            self.assertRegex(r.stderr, "must be owner|permission denied")
+
+    def test_run_recording_order_is_unique_and_not_null(self):
+        self.refused("INSERT INTO graph_runs(id,request_id,case_id,worker,status,started_at,finished_at,params_json,input_digest,rule_versions_json,"
+                     "counts_json,notes_json,error,seq) SELECT 'dup-seq',request_id,case_id,worker,'failed',started_at,finished_at,params_json,input_digest,"
+                     "rule_versions_json,counts_json,notes_json,'x',seq FROM graph_runs LIMIT 1", "duplicate key|unique")
+        self.refused("INSERT INTO graph_runs(id,request_id,case_id,worker,status,started_at,finished_at,params_json,input_digest,rule_versions_json,"
+                     "counts_json,notes_json,error) SELECT 'null-seq',request_id,case_id,worker,'failed',started_at,finished_at,params_json,input_digest,"
+                     "rule_versions_json,counts_json,notes_json,'x' FROM graph_runs LIMIT 1", "null value|not-null")
 
     def test_graph_tables_are_append_only_and_truncate_protected_in_postgres(self):
         for sql in ("UPDATE artifacts SET type='x'", "DELETE FROM entities", "TRUNCATE artifacts CASCADE", "UPDATE relationships SET assurance='conflict'",
@@ -125,6 +168,62 @@ class Concurrency(AdminSql, pgw.PgMixin, GraphCase):
         e2 = self.new_ev("cc2.jpg", make="CC2")
         self.seed_run(self.rec, [hev("h1", 1, "2024-05-01T10:00:00Z")])
         self.seed_run(e2, [hev("h1", 1, "2024-05-01T10:00:05Z")])
+
+    def test_concurrent_identical_requests_share_one_pending_request_and_different_params_do_not(self):
+        self.seed_pair()
+        n, barrier, ids, errors = 8, threading.Barrier(8), [], []
+
+        def go(i):
+            try:
+                barrier.wait(10)
+                ids.append(self.svc.request_graph(self.alice, self.case.id, {})["request"].id)
+                ids.append(("p", i, self.svc.request_graph(self.alice, self.case.id, {"peer_window_seconds": 10 + i % 2})["request"].id))
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+        ts = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+        [t.start() for t in ts]
+        [t.join(60) for t in ts]
+        self.assertEqual(errors, [])
+        same = {x for x in ids if isinstance(x, str)}
+        self.assertEqual(len(same), 1)                                                   # 8 identical requests -> ONE request
+        other = {x[2] for x in ids if isinstance(x, tuple)}
+        self.assertEqual(len(other), 2)                                                  # two distinct parameter sets -> two requests
+        self.assertEqual(self.pg.psql(self.db, f"SELECT count(*) FROM graph_requests WHERE case_id='{self.case.id}'").stdout.strip(), "3")
+        self.assertEqual(self.audit_actions().count("graph_requested"), 3)               # the audit trail shows only the real insertions
+
+    def test_requests_made_while_a_worker_computes_are_all_served_and_the_state_stays_consistent(self):
+        self.seed_pair()
+        first = self.svc.request_graph(self.alice, self.case.id, {})
+        errors = []
+
+        def work():
+            try:
+                w = self.graph_worker("cw")
+                for _ in range(4):
+                    w.run_graph_once()
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+
+        def ask(i):
+            try:
+                self.svc.request_graph(self.alice, self.case.id, {"peer_window_seconds": 20 + i})
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+        ts = [threading.Thread(target=work)] + [threading.Thread(target=ask, args=(i,)) for i in range(3)]
+        [t.start() for t in ts]
+        [t.join(90) for t in ts]
+        self.assertEqual(errors, [])
+        w = self.graph_worker("cw2")
+        for _ in range(6):
+            w.run_graph_once()
+        runs = self.svc.repo.graph_runs_for_case(self.case.id)
+        ok = [r for r in runs if r.status == "succeeded"]
+        self.assertEqual(len(ok), 4)                                                     # 1 default + 3 different parameter sets
+        self.assertEqual(len({r.request_id for r in ok}), 4)
+        self.assertEqual(sorted(r.seq for r in runs), list(range(1, len(runs) + 1)))     # gapless, unique recording order
+        self.assertEqual(self.svc.repo.graph_request_state(first["request"].id)["state"], "succeeded")
+        # identical inputs -> the same artifacts/entities, whichever run wrote them: no duplicates
+        self.assertEqual(len(self.svc.repo.artifacts_for_case(self.case.id)), len({a.id for a in self.svc.repo.artifacts_for_case(self.case.id)}))
 
     def test_two_workers_on_one_request_record_exactly_one_succeeded_run(self):
         self.seed_pair()

@@ -30,11 +30,20 @@ _ART_COLS = ("id,case_id,evidence_id,run_id,source_kind,schema_version,type,attr
 
 class GraphRepositoryMixin:
     # ---- requests (the API's only write) ----------------------------------------------------------------------------
-    def request_graph(self, req: GraphRequest, *, max_pending: int) -> Appended:
+    def request_graph(self, req: GraphRequest, *, max_pending: int) -> tuple:
+        """(Appended, request id): the id of an identical PENDING request when there is one (nothing is written then), else req.id."""
         with self._tx() as tx:
             self._lock_graph(tx.conn)
             if tx.execute("SELECT 1 FROM cases WHERE id=?", (req.case_id,)).fetchone() is None:
                 raise NotFoundError("case not found")
+            # one pending request per (case, parameters), decided INSIDE the lock: concurrent identical requests share one request
+            for q in tx.execute(
+                    "SELECT q.id,q.params_json FROM graph_requests q WHERE q.case_id=? AND NOT EXISTS (SELECT 1 FROM graph_runs r WHERE "
+                    "r.request_id=q.id AND r.status='succeeded') AND (SELECT COUNT(*) FROM graph_runs r WHERE r.request_id=q.id AND "
+                    "r.status='failed')<? AND NOT EXISTS (SELECT 1 FROM graph_runs r WHERE r.request_id=q.id AND substr(r.error,1,6)='final:')"
+                    " ORDER BY q.requested_at,q.id", (req.case_id, MAX_GRAPH_ATTEMPTS)).fetchall():
+                if json.loads(q[1]) == req.params:
+                    return tx.appended, q[0]
             pending = tx.execute(
                 "SELECT COUNT(*) FROM graph_requests q WHERE NOT EXISTS (SELECT 1 FROM graph_runs r WHERE r.request_id=q.id AND r.status='succeeded')"
                 " AND (SELECT COUNT(*) FROM graph_runs r WHERE r.request_id=q.id AND r.status='failed')<?"
@@ -44,7 +53,7 @@ class GraphRepositoryMixin:
             tx.execute("INSERT INTO graph_requests(id,case_id,requested_by,requested_at,params_json) VALUES (?,?,?,?,?)",
                        (req.id, req.case_id, req.requested_by, req.requested_at, _d(req.params)))
             tx.audit(req.requested_at, req.requested_by, "graph_requested", "case", req.case_id, {"request_id": req.id, "params": req.params})
-        return tx.appended
+        return tx.appended, req.id
 
     def get_graph_request(self, request_id: str) -> GraphRequest:
         r = self._fetchone("SELECT id,case_id,requested_by,requested_at,params_json FROM graph_requests WHERE id=?", (request_id,))
@@ -82,10 +91,12 @@ class GraphRepositoryMixin:
         req = tx.execute("SELECT case_id FROM graph_requests WHERE id=?", (run.request_id,)).fetchone()
         if req is None or req[0] != run.case_id:
             raise ValidationError("graph request does not exist in this case")
+        # recording order: assigned here, inside the graph lock, so it is the COMMIT order (clock skew between workers cannot reorder runs)
+        seq = tx.execute("SELECT COALESCE(MAX(seq),0)+1 FROM graph_runs").fetchone()[0]
         tx.execute("INSERT INTO graph_runs(id,request_id,case_id,worker,status,started_at,finished_at,params_json,input_digest,"
-                   "rule_versions_json,counts_json,notes_json,error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   "rule_versions_json,counts_json,notes_json,error,seq) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (run.id, run.request_id, run.case_id, run.worker, run.status, run.started_at, run.finished_at, _d(run.params),
-                    run.input_digest, _d(run.rule_versions), _d(run.counts), _d(run.notes), run.error))
+                    run.input_digest, _d(run.rule_versions), _d(run.counts), _d(run.notes), run.error, seq))
 
     def record_graph_result(self, run: GraphRun, artifacts: list, entities: list, memberships: list, relationships: list) -> Appended:
         if run.status != "succeeded":
@@ -180,15 +191,15 @@ class GraphRepositoryMixin:
 
     # ---- reads (always filtered by case_id: callers pass the authorized case) ---------------------------------------------
     _GRUN_SQL = ("SELECT id,request_id,case_id,worker,status,started_at,finished_at,params_json,input_digest,rule_versions_json,counts_json,"
-                 "notes_json,error FROM graph_runs")
+                 "notes_json,error,seq FROM graph_runs")
 
     @staticmethod
     def _graph_run(r) -> GraphRun:
         return GraphRun(r[0], r[1], r[2], r[3], r[4], r[5], r[6], json.loads(r[7]), r[8], json.loads(r[9]), json.loads(r[10]),
-                        json.loads(r[11]), r[12])
+                        json.loads(r[11]), r[12], r[13])
 
     def graph_runs_for_case(self, case_id: str) -> list:
-        return [self._graph_run(r) for r in self._fetchall(self._GRUN_SQL + " WHERE case_id=? ORDER BY finished_at,id", (case_id,))]
+        return [self._graph_run(r) for r in self._fetchall(self._GRUN_SQL + " WHERE case_id=? ORDER BY seq,finished_at,id", (case_id,))]
 
     def get_graph_run(self, run_id: str) -> GraphRun:
         r = self._fetchone(self._GRUN_SQL + " WHERE id=?", (run_id,))

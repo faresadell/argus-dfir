@@ -68,7 +68,7 @@ class Upgrade(unittest.TestCase):
         old = self.tmp / "old"
         old.mkdir()
         for f in sorted(MIGRATIONS.glob("*.sql")):
-            if not f.name.startswith("0006"):
+            if f.name[:4] < "0006":
                 shutil.copy(f, old)
         self.old_dir = old
         src = self.pg.create_db()
@@ -94,13 +94,13 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.versions(), "1,2,3,4,5")
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.versions(), "1,2,3,4,5,6")
+        self.assertEqual(self.versions(), "1,2,3,4,5,6,7")
         self.assertEqual(digest(self.pg, self.db), self.before)           # not a single pre-existing row changed
         for t in ("graph_requests", "graph_runs", "artifacts", "entities", "relationships"):
             self.assertEqual(self.pg.psql(self.db, f"SELECT count(*) FROM {t}").stdout.strip(), "0", t)
         again = self.pg.migrate(self.db)                                    # second run: no-op, still exit 0
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertEqual(self.versions(), "1,2,3,4,5,6")
+        self.assertEqual(self.versions(), "1,2,3,4,5,6,7")
 
     def test_failing_upgrade_leaves_no_partial_state(self):
         bad = self.tmp / "bad"

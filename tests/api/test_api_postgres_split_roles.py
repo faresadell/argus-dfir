@@ -10,6 +10,8 @@ import support  # noqa: E402,F401
 from support_pg import get_cluster, skip_or_fail  # noqa: E402
 
 import test_api_workflow as wf  # noqa: E402
+import test_api_graph as gr  # noqa: E402
+import test_api_graph_freshness as gf  # noqa: E402
 
 try:
     import psycopg  # noqa: F401
@@ -72,6 +74,14 @@ class SplitPgWorkflow(SplitPgMixin, wf.Workflow):
         self.assertEqual(who(self.wsvc), self.worker_role)
 
 
-del wf
+class SplitPgGraph(SplitPgMixin, gr.GraphApi):
+    """Graph request -> worker -> reads over real HTTP with API and worker as different least-privilege database roles."""
+
+
+class SplitPgGraphFreshness(SplitPgMixin, gf.GraphFreshnessApi):
+    """Freshness (current/stale/superseded/source_unavailable) over real HTTP with split roles on PostgreSQL 16."""
+
+
+del wf, gr, gf
 if __name__ == "__main__":
     unittest.main()

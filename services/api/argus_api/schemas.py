@@ -320,6 +320,8 @@ class GraphRunOut(Out):
     counts: dict[str, Any]
     notes: list[Any]
     error: str
+    seq: int = 0                                  # recording order of runs (commit order); higher = recorded later
+    freshness: Optional[dict[str, Any]] = None   # run status: current | stale | superseded (failed runs: status "failed"), reasons, versions
 
 
 class ArtifactOut(Out):
@@ -341,6 +343,7 @@ class ArtifactOut(Out):
     tool_version: str
     record_ref: Optional[str]
     fingerprint: str
+    freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
 
 
 class ArtifactPage(BaseModel):
@@ -364,6 +367,7 @@ class ArtifactProvenanceOut(BaseModel):
     observations: list[dict[str, Any]]
     raw: list[dict[str, Any]]
     time: Optional[dict[str, Any]]
+    freshness: Optional[dict[str, Any]] = None
 
 
 class EntityOut(BaseModel):
@@ -372,6 +376,7 @@ class EntityOut(BaseModel):
     type: str
     key: str
     components: dict[str, Any]
+    freshness: Optional[dict[str, Any]] = None
 
 
 class MembershipOut(Out):
@@ -380,6 +385,7 @@ class MembershipOut(Out):
     rule_id: str
     rule_version: str
     basis: str
+    freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
 
 
 class RelationshipOut(Out):
@@ -395,6 +401,7 @@ class RelationshipOut(Out):
     assurance: str
     explanation: dict[str, Any]
     supports: list[str]
+    freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
 
 
 class EntityDetailOut(BaseModel):
@@ -415,3 +422,15 @@ class TimelineOut(BaseModel):
     rule: dict[str, Any]
     entries: list[dict[str, Any]]
     unanchored: list[dict[str, Any]]
+    freshness: Optional[dict[str, Any]] = None   # the latest run's freshness
+    history_omitted: int = 0                      # artifacts left out as superseded / source_unavailable (include_history=true shows them)
+
+
+class GraphStatusOut(BaseModel):
+    """Is the stored graph of this case current? `state`: not_computed | current | stale. Rows of earlier runs or of other rule versions
+    are history: counted here per freshness status, hidden from list endpoints unless include_history=true."""
+    case_id: str
+    state: str
+    latest_run: Optional[GraphRunOut]
+    freshness: Optional[dict[str, Any]]
+    row_counts: dict[str, Any]

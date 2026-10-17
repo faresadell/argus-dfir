@@ -611,16 +611,20 @@ class EvidenceService:
         if isinstance(w, bool) or not isinstance(w, (int, float)) or not 0 <= w <= 3600:
             raise ValidationError("peer_window_seconds must be a number 0..3600")
         full = {**DEFAULT_PARAMS, **params}
-        for q in self.repo.pending_graph_requests(1000):          # one pending request per (case, parameters): no duplicate work
-            if q.case_id == case_id and q.params == full:
-                return self.repo.graph_request_state(q.id)
         req = GraphRequest(str(uuid.uuid4()), case_id, principal.actor_id, self.clock(), full)
-        self._anchor(self.repo.request_graph(req, max_pending=self.max_pending_graph))
-        return self.repo.graph_request_state(req.id)
+        appended, rid = self.repo.request_graph(req, max_pending=self.max_pending_graph)   # dedupe is atomic, inside the repository
+        self._anchor(appended)
+        return self.repo.graph_request_state(rid)
 
     @requires(Permission.GRAPH_READ, "graph_request", "request_id")
     def graph_request_status(self, principal: Principal, request_id: str) -> dict:
         return self.repo.graph_request_state(request_id)
+
+    @requires(Permission.GRAPH_READ, "case", "case_id")
+    def graph_freshness(self, principal: Principal, case_id: str):
+        """Read-side judgement of which stored graph rows are current / stale / superseded / source_unavailable (graph/freshness.py)."""
+        from .graph.freshness import Freshness
+        return Freshness(self.repo, case_id)
 
     @requires(Permission.GRAPH_READ, "case", "case_id")
     def list_graph_runs(self, principal: Principal, case_id: str) -> list:
@@ -650,6 +654,10 @@ class EvidenceService:
                 "relationships": self.repo.relationships_for_case(e.case_id, entity_id=entity_id)}
 
     @requires(Permission.GRAPH_READ, "case", "case_id")
+    def get_memberships(self, principal: Principal, case_id: str) -> list:
+        return self.repo.memberships_for_case(case_id)
+
+    @requires(Permission.GRAPH_READ, "case", "case_id")
     def list_relationships(self, principal: Principal, case_id: str, rel_type: Optional[str] = None) -> list:
         return self.repo.relationships_for_case(case_id, rel_type=rel_type)
 
@@ -659,10 +667,24 @@ class EvidenceService:
 
     @requires(Permission.GRAPH_READ, "case", "case_id")
     def graph_timeline(self, principal: Principal, case_id: str, evidence_id: Optional[str] = None, start: Optional[str] = None,
-                       end: Optional[str] = None) -> dict:
+                       end: Optional[str] = None, include_history: bool = False) -> dict:
+        """Timeline over artifacts. Unless `include_history`, artifacts whose freshness is `superseded` or `source_unavailable` are left
+        out (counted in `history_omitted`); every entry carries its `freshness` status and the latest run's freshness is attached."""
+        from .graph.freshness import VISIBLE_BY_DEFAULT, Freshness
         from .graph.timeline import build_timeline
-        return build_timeline(self.repo.artifacts_for_case(case_id), evidence_ids={evidence_id} if evidence_id else None,
-                              start_utc=start, end_utc=end)
+        fr = Freshness(self.repo, case_id)
+        arts, status, omitted = [], {}, 0
+        for a in self.repo.artifacts_for_case(case_id):
+            st = fr.artifact(a)["status"]
+            if st not in VISIBLE_BY_DEFAULT and not include_history:
+                omitted += 1
+                continue
+            status[a.id] = st
+            arts.append(a)
+        t = build_timeline(arts, evidence_ids={evidence_id} if evidence_id else None, start_utc=start, end_utc=end)
+        for e in t["entries"] + t["unanchored"]:
+            e["freshness"] = status[e["artifact_id"]]
+        return {**t, "freshness": fr.latest_status, "history_omitted": omitted}
 
     # ---- accounts (needs the password/session authenticator) ---------------------------------------------------------
     def _accounts(self):

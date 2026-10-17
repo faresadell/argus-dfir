@@ -82,7 +82,7 @@ class GraphApi(ApiTestCase):
         self.assertEqual(len(d["memberships"]), 2)
         self.assertEqual(self.call("GET", f"/v1/cases/{case}/relationships", "alice").json(), [])     # honest: nothing else to correlate
         tl = self.call("GET", f"/v1/cases/{case}/timeline", "alice").json()
-        self.assertEqual(set(tl), {"rule", "entries", "unanchored"})
+        self.assertEqual(set(tl), {"rule", "entries", "unanchored", "freshness", "history_omitted"})
         self.assertEqual(self.call("GET", f"/v1/cases/{case}/timeline", "alice", params={"start": "yesterday"}).status_code, 422)
         runs = self.call("GET", f"/v1/cases/{case}/graph/runs", "alice").json()
         self.assertEqual([r["id"] for r in runs], [st["run_id"]])

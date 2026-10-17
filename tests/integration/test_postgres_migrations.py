@@ -85,7 +85,7 @@ class MigrationRunnerTests(PgBase):
             digest = __import__("hashlib").sha256(f.read_bytes()).hexdigest()
             expected.append(f"{int(f.name[:4])}|{f.name}|{digest}")
         self.assertEqual(out.strip().splitlines(), expected)
-        self.assertEqual(len(expected), 6)
+        self.assertEqual(len(expected), 7)
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skip   0001_initial.sql", r.stdout)
@@ -94,7 +94,8 @@ class MigrationRunnerTests(PgBase):
         self.assertIn("skip   0004_analysis_jobs.sql", r.stdout)
         self.assertIn("skip   0005_job_event_guards.sql", r.stdout)
         self.assertIn("skip   0006_evidence_graph.sql", r.stdout)
-        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "6")
+        self.assertIn("skip   0007_graph_relationship_support.sql", r.stdout)
+        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "7")
 
     def test_modified_applied_migration_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

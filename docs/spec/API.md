@@ -65,6 +65,7 @@ and send the header itself.
 | POST | `/v1/cases/{case_id}/graph/requests` | Bearer | Queue a correlation of the case's recorded artifacts (computed later by a worker; never in this process) | rate:sensitive |
 | GET | `/v1/graph/requests/{request_id}` | Bearer | State of a correlation request | - |
 | GET | `/v1/cases/{case_id}/graph/runs` | Bearer | Completed and failed correlation runs (inputs digest, rule versions, skipped inputs) | - |
+| GET | `/v1/cases/{case_id}/graph/status` | Bearer | Freshness of the case graph: `not_computed`/`current`/`stale`, latest run, row counts per freshness status | - |
 | GET | `/v1/cases/{case_id}/artifacts` | Bearer | Normalized artifacts, paged | - |
 | GET | `/v1/artifacts/{artifact_id}` | Bearer | One artifact with its verbatim source records | - |
 | GET | `/v1/artifacts/{artifact_id}/provenance` | Bearer | Evidence, analysis run, tool/version and source observations behind an artifact | - |
@@ -89,7 +90,7 @@ Evidence graph (Phase 8, `docs/spec/GRAPH.md`): `POST /v1/cases/{id}/graph/reque
 bounded request (`503 queue_full` beyond the pending limit; identical pending requests are returned, not duplicated); the
 worker computes the graph. Poll `GET /v1/graph/requests/{id}` (`pending|succeeded|failed`). All graph reads are examiner-only
 and case-scoped (foreign ids look like missing ones; admin has no graph permission). Provenance responses are an allowlist:
-no worker host, rootfs digest or storage path. Timeline `start`/`end` must be UTC ISO-8601 with `Z`/offset.
+no worker host, rootfs digest or storage path. Phase 9: every graph row carries a `freshness` object (`current|stale|superseded|source_unavailable` with reasons and the latest run id); list endpoints (artifacts, entities, relationships, timeline) omit `superseded` and `source_unavailable` rows unless `include_history=true`; rows fetched by id are always returned with their status. Timeline `start`/`end` must be UTC ISO-8601 with `Z`/offset.
 Uploads: `POST /v1/cases/{id}/evidence?filename=..&source_description=..&declared_sha256=..` with
 `Content-Type: application/octet-stream`; the body is streamed to a private spool directory with a hard size cap and
 handed to the normal ingest path (hashing, read-only storage, custody). Membership is checked **before** any byte is read.

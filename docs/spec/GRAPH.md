@@ -72,7 +72,7 @@ Tables: `graph_requests`, `graph_runs`, `artifacts`, `artifact_sources`, `entiti
 - Composite foreign keys `(id, case_id)` on every parent reference, so a row can never point at another case's row. This required new `UNIQUE (id, case_id)` constraints on the EXISTING `evidence_items`, `analysis_runs` and `observations` (redundant with their primary keys; migration fails loudly if existing data violates them, which it cannot).
 - Triggers: an artifact's run must be a completed run of the same evidence and case; a source observation must belong to the artifact's run.
 - Partial unique index: one succeeded run per request. CHECKs: `assurance='conflict'` iff `rel_type='conflicting_timestamps'`; a self-relationship is allowed only for `conflicting_timestamps`.
-- "A relationship needs at least one supporting artifact" is enforced by the repository (`_insert_relationship`) and the worker path ONLY; the database schema does not enforce it, so a superuser or a future writer that bypasses the repository could insert an unsupported relationship (tested only through the repository).
+- "A relationship needs at least one supporting artifact" is enforced by the repository AND, on PostgreSQL, by migration `0007_graph_relationship_support.sql`: a DEFERRABLE INITIALLY DEFERRED constraint trigger `relationships_need_support` raises `check_violation` at COMMIT when a relationship row has no `relationship_support` row in the same transaction (support added in a later transaction does not rescue it; tested with a positive control). Threat model / remaining boundary (negative tests in `DatabaseEnforcement`): rows that existed before 0007 are not revalidated; a superuser or the table owner can disable or drop the trigger and then write an unsupported relationship (demonstrated by a test); the application roles (`argus_api`, `argus_worker`) cannot disable it (tested). SQLite has no deferred triggers, so there enforcement is the repository only.
 - Roles: API role `SELECT` on graph tables and `INSERT` on `graph_requests`; worker role `INSERT` on the result tables (`deploy/postgres/grants_*.sql`). Raw-SQL attacks and role privileges are tested on real PostgreSQL.
 - Serialization: `pg_advisory_xact_lock` (`argus:graph`) around request and result writes.
 
@@ -83,8 +83,15 @@ Tables: `graph_requests`, `graph_runs`, `artifacts`, `artifact_sources`, `entiti
 Report format v2 adds `correlations` (`not_computed` or `computed`: graph run, relationships with support, entities, duplicates, timeline, rules). Built from persisted rows only (caps: 1000 relationships and 5000 timeline entries; truncation is stated in the report's top-level `limitations`, not inside `correlations`). Format v1 reports remain readable and renderable.
 The report describes the LATEST succeeded run of the case. Stored rows written under other rule/normalizer versions than that run used, rows of evidence that is no longer `available`, and relationships that lost a supporting artifact that way are left out and counted in `limitations`; they remain in the database and in the API list endpoints (which return all persisted rows of the case, each carrying its rule/normalizer version).
 
-## 8a. Staleness and versions
-A run is reported `stale` when (a) its input digest differs from the digest of the current recorded data (new/changed evidence, runs, quarantine; `stale_data_changed`), or (b) the running code has other schema, timeline, rule or installed-normalizer versions than the run recorded (`stale_versions_changed`, e.g. `rule connection_peer 1 -> 2`). Changing rule LOGIC without bumping its version is not detectable. The API does not expose a staleness flag (only reports do).
+## 8a. Freshness, staleness and versions (Phase 9)
+Every graph row in an API response (run, artifact, entity, membership, relationship, timeline entry) carries a `freshness` object `{status, reasons:[{code,detail}], latest_run_id, ...}`.
+- **Run status:** `current` (latest run, input digest equals the digest of the current recorded data, and schema/rule/timeline/normalizer versions equal those of the running code); `stale` (latest run, but reasons `input_data_changed` and/or `version_changed`, with the evidence ids or the exact version change, e.g. `rule connection_peer 1 -> 2`); `superseded` (any earlier run, reason `newer_run_exists`). "Latest" is the highest `seq` (graph_runs.seq, assigned max+1 under the graph advisory lock, i.e. COMMIT ORDER, not wall clock; UNIQUE and NOT NULL in 0007).
+- **Row status**, judged against the latest run, precedence `source_unavailable` (its evidence is quarantined or otherwise not `available`) > `superseded` (written under other rule/normalizer/schema versions than the latest run used) > `stale` (the latest run itself is stale) > `current`.
+- **Lists hide history by default:** artifacts, entities, relationships and timeline return only `current` and `stale` rows; `?include_history=true` returns `superseded` and `source_unavailable` rows too (timeline reports `history_omitted`). A row fetched by id is always returned with its status. Nothing is deleted: history and provenance stay in the database.
+- `GET /v1/cases/{id}/graph/status` returns `state` (`not_computed` | `current` | `stale`), the latest run with its freshness, and row counts per status.
+- Reports use the same rules: stale reasons go into `limitations`, `superseded`/`source_unavailable` rows are left out and counted.
+- Not detectable: changing rule LOGIC without bumping its version. A deployment that adds a rule or normalizer makes every earlier run `stale` (`version_changed`) until the graph is recomputed; this is intended.
+- Identical pending requests are de-duplicated atomically inside the advisory lock (`request_graph` returns the existing request id); tested with 8 concurrent threads on PostgreSQL.
 
 ## 8b. Legacy rows
 Data written before migration 0006 can contain rows inconsistent about their case (the old per-column foreign keys allowed an observation of case B on a run of case A, or a run of case A on evidence of case B). The migration does not alter or reject them. The engine EXCLUDES such runs/observations and reports each exclusion in the run's `notes`; they are never attributed to a case (tested on a restored copy, `tests/integration/test_postgres_migration_0006_upgrade.py`). A recording that the database still rejects counts as a failed attempt (max 3) instead of being retried silently.
@@ -93,10 +100,25 @@ Data written before migration 0006 can contain rows inconsistent about their cas
 `tests/unit/test_graph_*.py`, `tests/graph/test_graph_correlation.py` (SQLite logic), `tests/graph/test_graph_postgres.py` (same logic on real PostgreSQL 16 and with split API/worker roles, DB-level attacks as superuser, concurrent workers, mid-record rollback, attempt exhaustion, role privileges), `tests/api/test_api_graph.py` (real HTTP, real worker, real ExifTool).
 Mutation checks performed manually: removing the support requirement or the permission check fails tests; removing the app-level cross-case or unique-success check alone does NOT (the database layer still rejects), while removing both app and database layers fails the PostgreSQL enforcement and concurrency tests.
 
+## 8c. qpdf normalization (Phase 9)
+Normalizer `qpdf-structure` v1 reads the persisted qpdf observations and emits ONLY `content_timestamp` artifacts for `Info:CreationDate` and `Info:ModDate` (meanings identical to ExifTool's PDF meanings, so the same claim from either tool compares equal). Rules:
+- qpdf's `u:` text-string prefix is stripped; any other prefix (binary `b:`) is skipped with a note.
+- `time.original` is the raw PDF date string. Only a COMPLETE `D:YYYYMMDDHHMMSS` date-time is accepted; a truncated date (`D:202405`) is `unparseable` (no default is filled in). A date without a zone is `no_timezone` with `utc` empty: UTC is never assumed. A stated zone (`Z`, `+02'00'`, `+02'`, `+02`, `+0200`) gives `explicit_offset` and a UTC value; offsets beyond +-14:00 or minutes above 59 are `unparseable`.
+- Creator/Producer and other fields are NOT artifacts (that would need a new artifact type, i.e. a schema version bump); they stay as observations and raw output.
+- Why qpdf: `pdfinfo -isodates` was tested and rejected (prints a date with no zone as `...Z` and drops minutes of offsets); `qpdf --json` returns the raw strings.
+
+Rule `claimed_time_match` v1: groups anchored `content_timestamp` artifacts by `(meaning, utc)`; an entity `claimed_time` (key `meaning|utc`) is created only when at least TWO DISTINCT evidence items make the same claim (two tools on one file are not corroboration). Memberships only, no relationship; assurance `bounded_inference`; it says that two files CLAIM the same instant, not that either claim is true or that the files are related. Unanchored timestamps are not evaluated and are listed in the run notes.
+`duplicate_groups` fix: for time-bearing types the grouping key now includes the original time text (two files with the same field but different dates were previously grouped as duplicates).
+
 ## 9a. What is real forensic-tool output and what is synthetic
 | Test | Input |
 |---|---|
 | `tests/api/test_api_graph.py` | REAL: uploaded JPEG, REAL ExifTool run through the worker, real HTTP |
+| `tests/graph/test_graph_qpdf.py` (RealQpdfGraph) | REAL: hand-built reproducible PDFs, REAL qpdf (and ExifTool) executed, real adapter, real recording and worker computation |
+| `tests/graph/test_graph_qpdf.py` (ClaimedTimeRuleSynthetic) | SYNTHETIC ExifTool-shaped observation rows for rule branches |
+| `tests/unit/test_qpdf_adapter.py` | REAL recorded qpdf 11.9.0 output (`tests/fixtures/qpdf`) for most cases; inputs labelled SYNTHETIC inline |
+| `tests/integration/test_qpdf_real.py` | REAL qpdf run live; also re-generates and compares the recorded fixtures (drift detection) |
+| `tests/isolation/test_worker_qpdf.py` | REAL worker + REAL runc + REAL qpdf, denylist and allowlist seccomp, persisted run/observations/raw output/provenance |
 | `tests/graph/*` Exif cases (`exif_run`, `Normalization`, `Timestamps` using `ExifIFD:*`) | exiftool-shaped observation rows written by the test (not executed output); evidence-record artifacts come from real ingested files |
 | `tests/graph/*` process/network/host-event/conflict/peer tests, reports with relationships | SYNTHETIC: TEST DOUBLE normalizer `test-sys` (`tests/support_graph.py`); no shipped tool produces this data |
 | `tests/integration/test_postgres_migration_0006_upgrade.py` | SYNTHETIC rows inserted with SQL into a real PostgreSQL 16 restored from a real pg_dump |
@@ -104,7 +126,8 @@ Mutation checks performed manually: removing the support requirement or the perm
 Everything runs against the real service, repositories (SQLite and PostgreSQL 16), worker and rules; "synthetic" refers only to the input records.
 
 ## 10. Limitations (not hidden)
-- Only the evidence-record and ExifTool normalizers ship. No shipped tool yet emits processes, network connections or host events, so rules `process_identity`, `connection_peer`, `process_connection` and the host-event handling are validated with a clearly labelled TEST DOUBLE normalizer (`tests/support_graph.py`), NOT with real forensic tool output.
+- Only the evidence-record, ExifTool and qpdf normalizers ship. qpdf contributes embedded-date claims only; it produces no processes, connections or host events.
+- (Phase 8 statement, still true for those rules:) No shipped tool yet emits processes, network connections or host events, so rules `process_identity`, `connection_peer`, `process_connection` and the host-event handling are validated with a clearly labelled TEST DOUBLE normalizer (`tests/support_graph.py`), NOT with real forensic tool output.
 - Staleness covers data changes and version changes (section 8a); a change of rule logic without a version bump is not detected.
 - Two workers may pick the same oldest request; the loser is rejected by the one-succeeded-run constraint (harmless, tested).
 - Whole-case computation in memory: no incremental graph and no size ceiling beyond the report caps; very large cases are untested.

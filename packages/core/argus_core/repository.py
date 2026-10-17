@@ -258,6 +258,7 @@ CREATE TABLE IF NOT EXISTS graph_runs(
   worker TEXT NOT NULL CHECK(length(worker)>0), status TEXT NOT NULL CHECK(status IN ('succeeded','failed')),
   started_at TEXT NOT NULL, finished_at TEXT NOT NULL, params_json TEXT NOT NULL, input_digest TEXT NOT NULL CHECK(length(input_digest)=64),
   rule_versions_json TEXT NOT NULL, counts_json TEXT NOT NULL, notes_json TEXT NOT NULL, error TEXT NOT NULL,
+  seq INTEGER NOT NULL DEFAULT 0,
   UNIQUE(id, case_id));
 CREATE UNIQUE INDEX IF NOT EXISTS graph_runs_one_success ON graph_runs(request_id) WHERE status='succeeded';
 CREATE TABLE IF NOT EXISTS artifacts(
@@ -345,6 +346,8 @@ class SqliteRepository(SqlRepositoryBase):
         try:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
+            if "seq" not in [r[1] for r in c.execute("PRAGMA table_info(graph_runs)")]:   # database created by an earlier Phase 8 build
+                c.execute("ALTER TABLE graph_runs ADD COLUMN seq INTEGER NOT NULL DEFAULT 0")   # old rows keep 0: ordered by finished_at, id
         finally:
             c.close()
 

@@ -12,7 +12,7 @@ from typing import Optional
 
 from .normalize import NormalizationNote, RunInput, default_normalizers
 from .rules import DEFAULT_PARAMS, RULES, run_rules
-from .schema import SCHEMA_VERSION, Artifact, canonical
+from .schema import SCHEMA_VERSION, TIME_REQUIRED, Artifact, canonical
 from ..models import AnalysisRun, EvidenceRecord
 
 
@@ -139,6 +139,9 @@ def duplicate_groups(artifacts: list) -> list:
     """Artifacts with the same type and fingerprint (same identity attributes) from DIFFERENT sources: duplicates are kept, only grouped."""
     groups: dict = {}
     for a in artifacts:
-        groups.setdefault((a.type, a.fingerprint), []).append(a)
+        # a timestamp claim is identified by its field AND its value: two files that both have a "creation date" field are not duplicates
+        # unless they state the same date text
+        value = a.time["original"] if a.type in TIME_REQUIRED and a.time else ""
+        groups.setdefault((a.type, a.fingerprint, value), []).append(a)
     return [{"type": t, "fingerprint": f, "artifact_ids": sorted(x.id for x in g), "evidence_ids": sorted({x.evidence_id for x in g})}
-            for (t, f), g in sorted(groups.items()) if len(g) > 1]
+            for (t, f, _v), g in sorted(groups.items()) if len(g) > 1]

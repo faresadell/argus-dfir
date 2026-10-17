@@ -94,3 +94,4 @@ class GraphRun:
     counts: dict
     notes: list
     error: str = ""
+    seq: int = 0                 # recording order (assigned by the repository under the graph lock; 0 = not recorded / pre-Phase-9 row)
