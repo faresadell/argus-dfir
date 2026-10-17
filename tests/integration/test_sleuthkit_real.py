@@ -92,6 +92,28 @@ class SleuthKitReal(unittest.TestCase):
         self.run_on(img)
         self.assertEqual(hashlib.sha256(img.read_bytes()).hexdigest(), before)
 
+    def test_a_filesystem_with_more_entries_than_the_cap_is_flagged_truncated_by_the_real_tool_output(self):
+        from argus_core.analysis.sleuthkit import MAX_ENTRIES
+        n = MAX_ENTRIES + 200
+        files = {f"d/f{i:05d}": (b"", 1714557600) for i in range(n)}
+        img = support_files.make_ext_image(self.d / "many.img", files, size="16M", inodes=n + 64)
+        r, p = self.run_on(img)
+        self.assertEqual(r.exit_code, 0)
+        self.assertFalse(p.failed, p.error)
+        self.assertTrue(p.truncated)
+        self.assertEqual(len([o for o in p.observations if o.key.startswith("fls:entry:")]), MAX_ENTRIES)
+        summ = json.loads([o for o in p.observations if o.key == "fls:summary"][0].value_json)
+        self.assertEqual((summ["entries_recorded"], summ["truncated"]), (MAX_ENTRIES, True))
+
+    def test_output_over_the_limit_is_cut_by_the_runner_and_the_run_does_not_pass_as_complete(self):
+        from dataclasses import replace
+        img = support_files.make_ext_image(self.d / "o.img")
+        tiny = replace(self.ad.limits, max_output_bytes=200)
+        r = run_isolated(self.ad.build_argv(self.info, str(img)), cwd=str(self.d), limits=tiny)
+        self.assertTrue(r.output_limit or r.exit_code != 0 or r.signal is not None, "an output-limit breach must be visible")
+        p = self.ad.parse(r)
+        self.assertTrue(p.failed)
+
     def test_hostile_inputs_fail_honestly(self):
         junk = self.d / "junk.img"
         junk.write_bytes(fx.junk())
