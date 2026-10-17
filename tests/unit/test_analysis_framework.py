@@ -175,8 +175,9 @@ class RegistryTests(unittest.TestCase):
             self.assertIn("NOT integrated", str(cm.exception))
         with self.assertRaises(ValidationError):
             reg.get("not-a-tool")
-        self.assertEqual(set(PLANNED), {"volatility3", "yara", "tshark", "sleuthkit", "autopsy", "plaso", "kape",
-                                        "ftk-imager"})
+        # Phase 10: sleuthkit moved from planned to integrated (real execution is tested in tests/isolation/test_worker_sleuthkit.py)
+        self.assertEqual(set(PLANNED), {"volatility3", "yara", "tshark", "autopsy", "plaso", "kape", "ftk-imager"})
+        self.assertEqual({"exiftool", "qpdf", "sleuthkit"}, set(reg.names()))
 
     def test_status_never_marks_planned_tools_integrated(self):
         rows = {r["tool"]: r for r in default_registry().status()}
