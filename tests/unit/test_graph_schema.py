@@ -100,7 +100,18 @@ class Schema(unittest.TestCase):
         self.assertEqual(a.fingerprint, fingerprint("device", {"make": "X"}))
         self.assertNotEqual(a.id, build_artifact(**{**kw, "case_id": "other"}).id)           # ids never collide across cases
         self.assertNotEqual(a.fingerprint, fingerprint("device", {"make": "Y"}))
-        self.assertEqual(a.schema_version, SCHEMA_VERSION)
+        self.assertEqual(a.schema_version, 1)                                                 # a type keeps the version that introduced it
+
+    def test_bumping_the_global_schema_version_does_not_change_ids_or_fingerprints_of_existing_types(self):
+        """Phase 10 regression: SCHEMA_VERSION went 1 -> 2 for a NEW type. Rows written under version 1 must stay byte-identical, otherwise a
+        recompute fails with 'artifact id exists with different content'. The golden values were computed with the Phase 9 code."""
+        self.assertEqual(SCHEMA_VERSION, 2)
+        self.assertEqual(fingerprint("device", {"make": "X"}), "7e2f2a1f3ed07a15cdb3f3e482abdeca0afc9a144e73eb6d1d9148718b2dbbd4")
+        a = build_artifact(case_id="c", evidence_id="e", run_id="r", source_kind="observation", observation_ids=("o1",), type_="device",
+                           attrs={"make": "X"}, time=None, raw=(), normalizer="n", normalizer_version="1", tool="t", tool_version="1")
+        self.assertEqual((a.id, a.schema_version), ("6677c6fe-a668-554f-83e2-41c079849b4e", 1))
+        from argus_core.graph.schema import type_version
+        self.assertEqual({t: type_version(t) for t in TYPES}, {**{t: 1 for t in TYPES}, "filesystem_timestamp": 2})
 
     def test_source_kind_consistency(self):
         base = dict(case_id=CASE, evidence_id=EV, type_="device", attrs={"make": "X"}, time=None, raw=(), normalizer="n",

@@ -8,13 +8,13 @@ from ..errors import ToolUnavailableError, ValidationError
 from .adapter import ToolAdapter
 from .exiftool import ExifToolAdapter
 from .qpdf import QpdfAdapter
+from .sleuthkit import SleuthKitFlsAdapter
 
 # Planned, NOT integrated: no execution, parsing or tests exist for them. Platform/licence notes are unverified.
 PLANNED = {
     "volatility3": "memory dumps; needs symbol tables per OS build; licence (Volatility Software License) to be reviewed",
     "yara": "pattern matching; BSD-3 as far as known; rules governance needed",
     "tshark": "pcap dissection; GPL; dissectors have a history of vulnerabilities, needs strong isolation",
-    "sleuthkit": "disk image / file system analysis; mixed licences, to be reviewed",
     "autopsy": "GUI platform on top of Sleuth Kit; Java; not a library, integration route to be decided",
     "plaso": "timeline generation (log2timeline); Apache-2.0 as far as known",
     "kape": "Windows triage collector; proprietary, Windows-only, licence terms to be reviewed",
@@ -61,4 +61,4 @@ class AdapterRegistry:
 
 
 def default_registry() -> AdapterRegistry:
-    return AdapterRegistry([ExifToolAdapter(), QpdfAdapter()])
+    return AdapterRegistry([ExifToolAdapter(), QpdfAdapter(), SleuthKitFlsAdapter()])

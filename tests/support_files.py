@@ -103,3 +103,98 @@ def require_qpdf() -> str:
     if not network_isolation_available():
         raise unittest.SkipTest("network isolation (unshare --net) NOT available: runner tests were NOT run")
     return p
+
+
+# ---- Sleuth Kit (Phase 10) -------------------------------------------------------------------------------------------------------------
+THIRD_PARTY_FLS = Path("/home/claude/thirdparty/tsk/bin/fls")
+
+
+def fls_path():
+    p = os.environ.get("ARGUS_FLS_PATH")
+    if p and os.path.isfile(p):
+        return p
+    if shutil.which("fls"):
+        return shutil.which("fls")
+    if THIRD_PARTY_FLS.is_file():
+        return str(THIRD_PARTY_FLS)
+    return None
+
+
+def require_fls() -> str:
+    """The path of the real `fls` (Sleuth Kit). Skips LOUDLY when missing, unless ARGUS_REQUIRE_FLS=1 (CI) which turns the skip into a failure."""
+    p = fls_path()
+    if p is None:
+        msg = "fls (The Sleuth Kit) is NOT installed (set ARGUS_FLS_PATH): tests of the real Sleuth Kit integration were NOT run"
+        if os.environ.get("ARGUS_REQUIRE_FLS") == "1":
+            raise AssertionError(msg)
+        raise unittest.SkipTest(msg)
+    os.environ["ARGUS_FLS_PATH"] = p
+    from argus_core.analysis.runner import network_isolation_available
+    if not network_isolation_available():
+        raise unittest.SkipTest("network isolation (unshare --net) NOT available: runner tests were NOT run")
+    return p
+
+
+def require_ext_tools() -> None:
+    for t in ("mke2fs", "debugfs"):
+        if shutil.which(t) is None and not os.path.exists(f"/usr/sbin/{t}"):
+            msg = f"{t} (e2fsprogs) is NOT installed: real ext4 images cannot be built, tests were NOT run"
+            if os.environ.get("ARGUS_REQUIRE_FLS") == "1":
+                raise AssertionError(msg)
+            raise unittest.SkipTest(msg)
+
+
+EXT_FAKE_TIME = 1714600000          # 2024-05-01T22:26:40Z: every inode/superblock time that mke2fs/debugfs would take from the clock
+BASE_FILES = {                       # path -> (content, mtime/atime epoch)
+    "docs/a.txt": (b"hello\n", 1714557600),
+    "big.bin": (b"x" * 5000, 1714557600),
+    "odd|name dir/b.txt": (b"world\n", 1714557600),
+}
+
+
+def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M") -> Path:
+    """A REAL ext4 image built by the system mke2fs/debugfs (no journal, 1 KiB blocks, fixed UUID and hash seed, E2FSPROGS_FAKE_TIME), so the
+    same inputs give the same bytes. `files`: {relative path: (content, epoch seconds used as atime and mtime)}; `delete`: paths removed with
+    debugfs after creation (their inodes stay, unallocated); `links`: {name: target}. ctime is set explicitly with debugfs because mke2fs -d
+    stamps it with the real clock (observed), which would make the image non-reproducible."""
+    import subprocess
+    import tempfile
+    require_ext_tools()
+    files = BASE_FILES if files is None else files
+    env = {**os.environ, "E2FSPROGS_FAKE_TIME": str(EXT_FAKE_TIME), "PATH": os.environ.get("PATH", "") + ":/usr/sbin:/sbin"}
+    with tempfile.TemporaryDirectory(prefix="argus-ext-src-") as d:
+        src = Path(d) / "src"
+        src.mkdir()
+        paths = []
+        for rel, (content, ts) in files.items():
+            p = src / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(content)
+            paths.append((p, ts, rel))
+        for name, target in (links or {}).items():
+            os.symlink(target, src / name)
+        for p, ts, rel in paths:
+            os.utime(p, (ts, ts))
+        for name in (links or {}):
+            os.utime(src / name, (EXT_FAKE_TIME - 3600, EXT_FAKE_TIME - 3600), follow_symlinks=False)
+        for dirpath, _dirs, _f in os.walk(src):
+            os.utime(dirpath, (EXT_FAKE_TIME - 7200, EXT_FAKE_TIME - 7200))
+        if path.exists():
+            path.unlink()
+        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "1024", "-U", "11111111-2222-3333-4444-555555555555",
+                        "-E", "hash_seed=11111111-2222-3333-4444-555555555555", "-O", "^has_journal", "-d", str(src), str(path), size],
+                       check=True, env=env, capture_output=True)
+        cmds = []
+        every = [rel for _p, _t, rel in paths] + list((links or {}))
+        dirs = {str(Path(r).parent) for r in every if str(Path(r).parent) != "."}
+        # inodes are allocated 11 (lost+found), 12, 13, ... in a fixed order; addressing by number also works for names debugfs cannot quote
+        for n in range(11, 11 + 1 + len(every) + len(dirs)):
+            cmds.append(f"sif <{n}> ctime @{EXT_FAKE_TIME}")
+        for name in (links or {}):        # reading a symlink moves its atime on the host (observed), so pin it
+            cmds.append(f'sif "/{name}" atime @{EXT_FAKE_TIME - 3600}')
+        for rel in delete:
+            cmds.append(f'rm "/{rel}"')
+        script = Path(d) / "cmds"
+        script.write_text("\n".join(cmds) + "\n")
+        subprocess.run(["debugfs", "-w", "-f", str(script), str(path)], check=True, env=env, capture_output=True)
+    return path

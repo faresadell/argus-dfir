@@ -47,6 +47,17 @@ RULES = {
         "date) and by design when someone copies metadata, so a match is circumstantial. Timestamps without a stated offset are not "
         "evaluated (never assumed UTC). Claims with different meanings (creation vs modification) never match each other.",
         ("bounded_inference",)),
+    "fs_entry_match": RuleInfo(
+        "fs_entry_match", "1", "Same file path, size and modification time in different disk images",
+        "`filesystem_timestamp` artifacts with meaning mtime, entry type file, state `listed` (no deletion marker), an anchored UTC value and a "
+        "size, from any tool.",
+        "Identical path text, identical size and identical mtime instant in artifacts of at least TWO different evidence items of the case; they "
+        "become members of one `fs_entry_state` entity. One evidence item alone never forms an entity.",
+        "Says only that the two filesystems list an entry with the same path, size and mtime: typical of an unchanged file seen in two images, "
+        "but equally of any two systems installed from the same media, and the content is NOT compared (no hash). Names containing `^` may have "
+        "had control characters replaced by TSK. Entries with a deletion marker, other entry types and entries without a recorded mtime are not "
+        "evaluated.",
+        ("bounded_inference",)),
     "process_identity": RuleInfo(
         "process_identity", "1", "Same process instance",
         "`process` artifacts with host, pid and a start time whose UTC value is anchored (the source stated the offset).",
@@ -151,6 +162,26 @@ def rule_claimed_time_match(arts: list, acc: _Acc) -> None:
             acc.member(eid, a, rule, "same meaning and same stated UTC instant")
     if not_anchored:
         acc.note(rule, "content timestamps without a stated offset not evaluated", not_anchored)
+
+
+def rule_fs_entry_match(arts: list, acc: _Acc) -> None:
+    rule = RULES["fs_entry_match"]
+    groups: dict = {}
+    for a in arts:
+        if a.type != "filesystem_timestamp" or a.attrs.get("meaning") != "filesystem modification time (mtime)":
+            continue
+        if a.attrs.get("entry_type") != "file" or a.attrs.get("state") != "listed" or "size_bytes" not in a.attrs:
+            continue
+        utc = _utc(a)
+        if utc is None:
+            continue
+        groups.setdefault((a.attrs["path"], a.attrs["size_bytes"], utc), []).append(a)
+    for (path, size, utc), g in sorted(groups.items()):
+        if len({a.evidence_id for a in g}) < 2:
+            continue
+        eid = acc.entity("fs_entry_state", canonical([path, size, utc]), {"path": path, "size_bytes": size, "mtime_utc": utc})
+        for a in g:
+            acc.member(eid, a, rule, "same path, size and mtime")
 
 
 def rule_process_identity(arts: list, acc: _Acc) -> None:
@@ -267,6 +298,7 @@ def run_rules(case_id: str, arts: list, params: Optional[dict] = None) -> GraphR
     acc = _Acc(case_id)
     rule_file_hash_match(arts, acc)
     rule_claimed_time_match(arts, acc)
+    rule_fs_entry_match(arts, acc)
     rule_process_identity(arts, acc)
     rule_record_identity(arts, acc)
     rule_connection_peer(arts, acc, p)

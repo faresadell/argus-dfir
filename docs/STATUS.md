@@ -21,7 +21,7 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
   case membership + scoped authorization; migration `0002` (append-only tables, grants; verified on real PostgreSQL 16);
   analysis framework (file identification, isolated runner, adapter contract/registry); **ExifTool 13.59 adapter, tested against the real tool**;
   `run_analysis` with pre/post hash verification; observations; findings with independent review; JSON + PDF reports; CLI for the whole flow.
-  Only ExifTool and (Phase 9) qpdf are integrated. Volatility 3, YARA, TShark, Sleuth Kit, Autopsy, Plaso, KAPE, FTK Imager are PLANNED, not integrated.
+  ExifTool, (Phase 9) qpdf and (Phase 10) the Sleuth Kit `fls` are integrated. Volatility 3, YARA, TShark, Sleuth Kit, Autopsy, Plaso, KAPE, FTK Imager are PLANNED, not integrated.
   Isolation is rlimits + timeout + process-group kill + no-network namespace: NOT a full sandbox (see ANALYSIS.md).
 - Phase 4 (branch `feature/phase4-authentication`, based on Phase 3 head `2edffd8`; not merged; spec: docs/spec/AUTHENTICATION.md):
   Argon2id password verification (`cryptography`), opaque server-side sessions (hash stored, expiry, logout/revocation, lockout),
@@ -86,3 +86,9 @@ All modules: NOT STARTED. None may be marked Supported or Partial until a test p
 - Atomic request de-duplication; concurrency, retry, failed-write, rule-version and stale-selection regression tests on SQLite and real PostgreSQL (incl. split roles).
 - New tool: qpdf 11.9.0, executed in the real runc worker (both seccomp modes), output persisted with raw output and provenance; normalization rules and `claimed_time_match` documented and tested with real output (docs/spec/GRAPH.md §8c, §9a).
 - Limits: only embedded PDF dates become graph artifacts; one tool version tested; a rule-logic change without version bump is not detected; the recorded fixtures are from one qpdf version.
+
+## Phase 10 (first real forensic integration after ExifTool/qpdf; branch feature/phase10-real-forensic-integrations) - NOT production-ready
+- Design and tool selection with environment evidence: docs/spec/PHASE10_DESIGN.md (Volatility 3, TShark and Plaso could not be installed or fed genuine input here; Sleuth Kit could).
+- Implemented and tested: The Sleuth Kit 4.14.0 `fls` for raw ext2/3/4 images, executed in the real runc worker (both seccomp modes), raw output and provenance persisted; filesystem timestamps in the Evidence Graph (schema 2, type `filesystem_timestamp`, basis `epoch_utc`, rule `fs_entry_match`), timeline, freshness, report.
+- Foundational defect fixed with regression tests: a global schema bump must not change ids/fingerprints or demote rows of older artifact types.
+- NOT implemented: partitioned images (`mmls`), E01/AFF containers, NTFS/FAT, file content hashing, deleted-file recovery, Volatility/TShark/Plaso. The listing of a truncated image can look successful (tool limitation).

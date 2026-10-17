@@ -110,10 +110,20 @@ Normalizer `qpdf-structure` v1 reads the persisted qpdf observations and emits O
 Rule `claimed_time_match` v1: groups anchored `content_timestamp` artifacts by `(meaning, utc)`; an entity `claimed_time` (key `meaning|utc`) is created only when at least TWO DISTINCT evidence items make the same claim (two tools on one file are not corroboration). Memberships only, no relationship; assurance `bounded_inference`; it says that two files CLAIM the same instant, not that either claim is true or that the files are related. Unanchored timestamps are not evaluated and are listed in the run notes.
 `duplicate_groups` fix: for time-bearing types the grouping key now includes the original time text (two files with the same field but different dates were previously grouped as duplicates).
 
+## 8d. Sleuth Kit normalization and `fs_entry_match` (Phase 10)
+Schema version is now 2: new artifact type `filesystem_timestamp` (attrs `path`, `inode`, `entry_type`, `meaning`, `size_bytes`, `fs_type`, `state`) and new time basis `epoch_utc` (a POSIX-epoch count IS an absolute instant by the definition of the ext inode format; text without an offset still never gets it). **Each type records the schema version that introduced it** (`since`): `artifact.schema_version`, fingerprints and therefore ids of the 9 older types are byte-identical to Phase 9 (golden test `test_bumping_the_global_schema_version_...`), otherwise a recompute would fail with "artifact id exists with different content". Freshness judges a row against the version of ITS type (a first draft compared with the global version and demoted every old row to `superseded`; found by the existing freshness tests and covered by a named regression test).
+Normalizer `sleuthkit-fls` v1: per entry, one artifact for each of atime/mtime/ctime/crtime that the tool printed (0 = nothing); meanings "filesystem access time (atime)", "... modification time (mtime)", "... inode change time (ctime)", "... creation time (crtime)"; `$OrphanFiles` (virtual) and invalid-UTF-8 names yield nothing (note recorded); `state` is `deleted_marker` only if TSK appended its suffix. Values are copied, never derived; no timezone is involved (epoch).
+Rule `fs_entry_match` v1: same path text + same size + same mtime instant, entry type file, state `listed`, in at least TWO distinct evidence items of the case -> membership in an `fs_entry_state` entity (key = canonical JSON of path, size, mtime), assurance `bounded_inference`, no relationship. It means "the two filesystems list an entry with equal path/size/mtime" (e.g. unchanged between two snapshots, or two installs from the same media); content is NOT compared. The timeline shows the timestamps automatically.
+
 ## 9a. What is real forensic-tool output and what is synthetic
 | Test | Input |
 |---|---|
 | `tests/api/test_api_graph.py` | REAL: uploaded JPEG, REAL ExifTool run through the worker, real HTTP |
+| `tests/graph/test_graph_sleuthkit.py` (RealFlsGraph) | REAL: ext4 images built by mke2fs/debugfs, REAL `fls` 4.14.0 executed, real adapter, recording and worker graph computation; also on PostgreSQL 16 with one and with split roles |
+| `tests/unit/test_sleuthkit_adapter.py` | REAL recorded `fls` output (`tests/fixtures/sleuthkit`) for the format facts; malformed inputs marked SYNTHETIC inline |
+| `tests/integration/test_sleuthkit_real.py` | REAL `fls` live + fixture/image-hash drift detection |
+| `tests/isolation/test_worker_sleuthkit.py` | REAL worker + REAL runc + REAL `fls`, both seccomp modes |
+| `tests/api/test_api_sleuthkit.py` | REAL over HTTP (also split-role PostgreSQL): upload, analysis, graph, artifacts, timeline, report, access control, quarantine |
 | `tests/graph/test_graph_qpdf.py` (RealQpdfGraph) | REAL: hand-built reproducible PDFs, REAL qpdf (and ExifTool) executed, real adapter, real recording and worker computation |
 | `tests/graph/test_graph_qpdf.py` (ClaimedTimeRuleSynthetic) | SYNTHETIC ExifTool-shaped observation rows for rule branches |
 | `tests/unit/test_qpdf_adapter.py` | REAL recorded qpdf 11.9.0 output (`tests/fixtures/qpdf`) for most cases; inputs labelled SYNTHETIC inline |
@@ -126,7 +136,7 @@ Rule `claimed_time_match` v1: groups anchored `content_timestamp` artifacts by `
 Everything runs against the real service, repositories (SQLite and PostgreSQL 16), worker and rules; "synthetic" refers only to the input records.
 
 ## 10. Limitations (not hidden)
-- Only the evidence-record, ExifTool and qpdf normalizers ship. qpdf contributes embedded-date claims only; it produces no processes, connections or host events.
+- Only the evidence-record, ExifTool, qpdf and Sleuth Kit normalizers ship. Sleuth Kit contributes filesystem timestamps only (no hashes, no deleted-file recovery, no partitions). qpdf contributes embedded-date claims only; it produces no processes, connections or host events.
 - (Phase 8 statement, still true for those rules:) No shipped tool yet emits processes, network connections or host events, so rules `process_identity`, `connection_peer`, `process_connection` and the host-event handling are validated with a clearly labelled TEST DOUBLE normalizer (`tests/support_graph.py`), NOT with real forensic tool output.
 - Staleness covers data changes and version changes (section 8a); a change of rule logic without a version bump is not detected.
 - Two workers may pick the same oldest request; the loser is rejected by the one-succeeded-run constraint (harmless, tested).

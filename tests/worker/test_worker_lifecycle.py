@@ -532,8 +532,9 @@ class StatusReporting(WorkerCase):
     def test_planned_tools_are_never_available(self):
         self.worker()
         rows = {r["tool"]: r for r in self.svc.tool_status()}
-        for n in ("volatility3", "yara", "tshark", "sleuthkit"):
+        for n in ("volatility3", "yara", "tshark", "autopsy", "plaso"):
             self.assertEqual((rows[n]["integrated"], rows[n]["available"]), (False, False))
+        self.assertTrue(rows["sleuthkit"]["integrated"])               # Phase 10: no longer planned (real runs are tested in tests/isolation)
 
 
 class ReportsReflectJobs(WorkerCase):

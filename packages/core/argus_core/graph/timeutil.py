@@ -5,6 +5,8 @@
     record states it (basis "companion_offset", e.g. EXIF OffsetTimeOriginal for DateTimeOriginal).
   * A timestamp without any offset is local time of UNKNOWN zone: utc is None, basis "no_timezone". It is never assumed to be UTC or
     to be the examiner's/host's zone.
+  * basis "epoch_utc" (schema 2): the source value is a count of seconds since the POSIX epoch, which IS an absolute instant by the definition
+    of the format (ext2/3/4 inode times). It is used only by normalizers whose format defines the value that way; text without an offset never gets it.
   * Anything that is not a valid calendar date-time (EXIF writes 0000:00:00 00:00:00 for "unknown") is "unparseable": utc None.
 """
 from __future__ import annotations
@@ -14,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-BASES = ("explicit_offset", "companion_offset", "no_timezone", "unparseable")
+BASES = ("explicit_offset", "companion_offset", "epoch_utc", "no_timezone", "unparseable")
 _TS = re.compile(r"^(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6})\d*)?\s*(Z|[+-]\d{2}:?\d{2})?$")
 _OFF = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 

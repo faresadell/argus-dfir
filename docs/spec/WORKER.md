@@ -54,6 +54,7 @@ Unknown or planned names are refused with `422` at submission, not queued. Suppo
 
 | Profile | Tool | File types | Limits (server-side) |
 |---|---|---|---|
+| `sleuthkit-fls` | The Sleuth Kit 4.14.0 `fls` (binary at `/opt/fls/fls` plus its `ldd` libraries in the pinned rootfs, no shell, no other TSK tool) | `ext_fs` (raw ext2/3/4 image) | 120 s wall, 120 s CPU, 2 GiB memory, 64 MiB output, same pids/disk limits |
 | `qpdf-structure` | qpdf 11.9.0 (binary at `/opt/qpdf/qpdf` plus its `ldd` libraries in the pinned rootfs, no shell) | pdf | 60 s wall, 60 s CPU, 2 GiB memory, 32 MiB output, same pids/disk limits |
 | `exiftool-metadata` | ExifTool (pinned rootfs, perl + ExifTool tree only) | jpeg, png, gif, tiff, webp, pdf | 60 s wall, 60 s CPU, 2 GiB memory, 16 MiB output, 64 pids, 256 MiB `/work`+`/tmp` each |
 
@@ -143,7 +144,7 @@ variables (database, data dir, auth). Invalid values fail at startup.
 ```
 export PYTHONPATH=packages/core:services/api:services/worker
 export ARGUS_WORKER_ROOTFS_DIR=/var/lib/argus/rootfs-exiftool          # must not exist yet
-python -m argus_worker build-rootfs --exiftool /path/to/exiftool/exiftool [--qpdf /usr/bin/qpdf]   # --qpdf is optional; without it the worker reports qpdf unavailable
+python -m argus_worker build-rootfs --exiftool /path/to/exiftool/exiftool [--qpdf /usr/bin/qpdf] [--fls /opt/tsk/bin/fls]   # --qpdf and --fls are optional; without it the worker reports qpdf unavailable
 python -m argus_worker check                                            # exit 0 only if secure execution is possible
 python -m argus_api &                                                   # enqueues only
 python -m argus_worker run                                              # executes

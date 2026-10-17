@@ -1,0 +1,18 @@
+{
+ "basic": {
+  "image_sha256": "5cc35f90246983dcbcc48ce4f8612bcfb528e466f09868eafdc7b1686755c9c3",
+  "image_size": 2097152
+ },
+ "junk": {
+  "image_sha256": "2bfce1e8da3c81d52cd0ab942793cef1bdf5388376b84144bbdbfe4fdd739515",
+  "image_size": 4096
+ },
+ "truncated": {
+  "image_sha256": "b2ab7a0c0f53343bfe3180394e310ec2896bd17f7d1de5c71b3e129ac74eac94",
+  "image_size": 100000
+ },
+ "weird": {
+  "image_sha256": "20a316b810c85ca47017bcc9e54009f5814c3fb859000e3d6724416a8b44de28",
+  "image_size": 2097152
+ }
+}

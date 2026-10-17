@@ -12,6 +12,7 @@ from support_pg import get_cluster, skip_or_fail  # noqa: E402
 import test_api_workflow as wf  # noqa: E402
 import test_api_graph as gr  # noqa: E402
 import test_api_graph_freshness as gf  # noqa: E402
+import test_api_sleuthkit as sk  # noqa: E402
 
 try:
     import psycopg  # noqa: F401
@@ -82,6 +83,10 @@ class SplitPgGraphFreshness(SplitPgMixin, gf.GraphFreshnessApi):
     """Freshness (current/stale/superseded/source_unavailable) over real HTTP with split roles on PostgreSQL 16."""
 
 
-del wf, gr, gf
+class SplitPgSleuthKit(SplitPgMixin, sk.SleuthKitApi):
+    """Real Sleuth Kit images -> worker -> graph -> API over real HTTP with split API/worker roles on PostgreSQL 16."""
+
+
+del wf, gr, gf, sk
 if __name__ == "__main__":
     unittest.main()

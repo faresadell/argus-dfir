@@ -28,11 +28,11 @@ class FileType:
 
 _EXT = {"jpeg": {".jpg", ".jpeg", ".jpe"}, "png": {".png"}, "gif": {".gif"}, "tiff": {".tif", ".tiff"},
         "webp": {".webp"}, "pdf": {".pdf"}, "zip": {".zip", ".docx", ".xlsx", ".pptx", ".jar", ".apk"},
-        "gzip": {".gz", ".tgz"}, "elf": {".elf", ".so", ".bin", ".o"}, "pe": {".exe", ".dll", ".sys"}}
+        "gzip": {".gz", ".tgz"}, "ext_fs": {".img", ".dd", ".raw", ".ext2", ".ext3", ".ext4", ".bin"}, "elf": {".elf", ".so", ".bin", ".o"}, "pe": {".exe", ".dll", ".sys"}}
 KIND_EXT = {"jpeg": ".jpg", "png": ".png", "gif": ".gif", "tiff": ".tif", "webp": ".webp", "pdf": ".pdf",
-            "zip": ".zip", "gzip": ".gz", "elf": ".bin", "pe": ".bin", "unknown": ".bin"}
+            "zip": ".zip", "gzip": ".gz", "ext_fs": ".img", "elf": ".bin", "pe": ".bin", "unknown": ".bin"}
 _MIME = {"jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "tiff": "image/tiff", "webp": "image/webp",
-         "pdf": "application/pdf", "zip": "application/zip", "gzip": "application/gzip",
+         "pdf": "application/pdf", "zip": "application/zip", "gzip": "application/gzip", "ext_fs": "application/x-raw-disk-image",
          "elf": "application/x-executable", "pe": "application/vnd.microsoft.portable-executable",
          "unknown": "application/octet-stream"}
 
@@ -58,6 +58,8 @@ def _kind(head: bytes) -> str:
         return "elf"
     if head[:2] == b"MZ":
         return "pe"
+    if len(head) >= 1082 and head[1080:1082] == b"\x53\xef":
+        return "ext_fs"                      # raw ext2/3/4 filesystem starting at byte 0: superblock magic 0xEF53 at offset 1080
     return "unknown"
 
 

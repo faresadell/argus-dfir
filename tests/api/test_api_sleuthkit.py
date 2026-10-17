@@ -1,0 +1,122 @@
+"""Sleuth Kit over REAL HTTP, end to end: two REAL ext4 images are uploaded, `sleuthkit` jobs run through the worker (real runc when available),
+observations/raw output/provenance are persisted, the graph is computed by the worker, and artifacts, entities, timeline, freshness and the report
+are read back through the API. Skips loudly without fls / e2fsprogs. Split-role PostgreSQL variant: test_api_postgres_split_roles.py."""
+import sys
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from support_api import ApiTestCase  # noqa: E402
+import support_files  # noqa: E402
+
+H = {"Content-Type": "application/octet-stream"}
+A = {"docs/a.txt": (b"hello\n", 1714557600), "chg.txt": (b"v1", 1714557800)}
+B = {"docs/a.txt": (b"hello\n", 1714557600), "chg.txt": (b"v2-longer", 1714557900)}
+
+
+class SleuthKitApi(ApiTestCase):
+    with_worker = True
+
+    def upload(self, who, case, name, data):
+        r = self.call("POST", f"/v1/cases/{case}/evidence", who, data=data, headers=H, params={"filename": name})
+        self.assertEqual(r.status_code, 201, r.text)
+        return r.json()
+
+    def wait_job(self, job, who="alice"):
+        for _ in range(300):
+            job = self.call("GET", f"/v1/jobs/{job['id']}", who).json()
+            if job["status"] in ("succeeded", "failed", "cancelled"):
+                return job
+            time.sleep(0.1)
+        self.fail("job did not finish")
+
+    def analyse(self, ev, tool="sleuthkit", who="alice"):
+        r = self.call("POST", f"/v1/evidence/{ev['id']}/analyses", who, json={"tool": tool})
+        self.assertEqual(r.status_code, 202, r.text)
+        return self.wait_job(r.json(), who)
+
+    def graph(self, case, who="alice"):
+        r = self.call("POST", f"/v1/cases/{case}/graph/requests", who, json={})
+        self.assertEqual(r.status_code, 202, r.text)
+        for _ in range(300):
+            st = self.call("GET", f"/v1/graph/requests/{r.json()['id']}", who).json()
+            if st["state"] != "pending":
+                self.assertEqual(st["state"], "succeeded", st)
+                return st
+            time.sleep(0.1)
+        self.fail("graph request did not finish")
+
+    def test_real_images_through_worker_graph_api_and_report(self):
+        support_files.require_fls()
+        support_files.require_ext_tools()
+        import os
+        os.environ["ARGUS_FLS_PATH"] = support_files.fls_path()
+        ia = support_files.make_ext_image(self.tmp / "a.img", A, delete=("chg.txt",)).read_bytes()
+        ib = support_files.make_ext_image(self.tmp / "b.img", B).read_bytes()
+        case = self.call("POST", "/v1/cases", "alice", json={"name": "FS", "description": ""}).json()["id"]
+        ea, eb = self.upload("alice", case, "a.img", ia), self.upload("alice", case, "b.img", ib)
+
+        tools = {t["tool"]: t for t in self.call("GET", "/v1/tools", "alice").json()}
+        self.assertTrue(tools["sleuthkit"]["integrated"])
+        self.assertNotIn("sleuthkit", {t["tool"] for t in self.call("GET", "/v1/tools", "alice").json() if not t.get("integrated")})
+
+        ja, jb = self.analyse(ea), self.analyse(eb)
+        self.assertEqual((ja["status"], jb["status"]), ("succeeded", "succeeded"), (ja, jb))
+        runs = self.call("GET", f"/v1/evidence/{ea['id']}/analyses", "alice").json()
+        runs = runs["items"] if isinstance(runs, dict) else runs
+        self.assertEqual([(r["tool"], r["status"]) for r in runs], [("sleuthkit", "completed")])
+        self.assertRegex(runs[0]["tool_version"], r"^\d+\.\d+\.\d+$")
+        obs = self.call("GET", f"/v1/analyses/{runs[0]['id']}/observations", "alice", params={"limit": 500}).json()
+        obs = obs["items"] if isinstance(obs, dict) else obs
+        self.assertTrue([o for o in obs if o["key"].startswith("fls:entry:")])
+        self.assertIn("fls:summary", {o["key"] for o in obs})
+
+        st = self.graph(case)
+        arts = self.call("GET", f"/v1/cases/{case}/artifacts", "alice", params={"type": "filesystem_timestamp", "limit": 500}).json()["items"]
+        self.assertTrue(arts)
+        self.assertEqual({a["freshness"]["status"] for a in arts}, {"current"})
+        m = [a for a in arts if a["attrs"]["path"] == "/docs/a.txt" and a["time"]["field"] == "mtime"]
+        self.assertEqual(len(m), 2)                                                                  # one per image
+        self.assertEqual({(a["time"]["utc"], a["time"]["basis"], a["schema_version"]) for a in m},
+                         {("2024-05-01T10:00:00.000000Z", "epoch_utc", 2)})
+        prov = self.call("GET", f"/v1/artifacts/{m[0]['id']}/provenance", "alice").json()
+        self.assertEqual(prov["tool"], {"name": "sleuthkit", "version": runs[0]["tool_version"]})
+        self.assertNotIn("rootfs", str(prov).lower())                                                # provenance stays an allowlist
+
+        ents = self.call("GET", f"/v1/cases/{case}/entities", "alice", params={"type": "fs_entry_state"}).json()
+        self.assertEqual(len(ents), 1)                                                               # docs/a.txt only (chg.txt differs / is deleted in a)
+        self.assertIn("/docs/a.txt", ents[0]["key"])
+        tl = self.call("GET", f"/v1/cases/{case}/timeline", "alice").json()
+        self.assertTrue([e for e in tl["entries"] if e["type"] == "filesystem_timestamp"])
+
+        status = self.call("GET", f"/v1/cases/{case}/graph/status", "alice").json()
+        self.assertEqual(status["state"], "current")
+        rp = self.call("POST", f"/v1/cases/{case}/reports", "alice").json()
+        c = self.call("GET", f"/v1/reports/{rp['id']}", "alice").json()["content"]["correlations"]
+        self.assertEqual((c["status"], c["graph_run"]["freshness"]["status"]), ("computed", "current"))
+        self.assertIn("fs_entry_state", str(c["entities"]))
+
+        # access control and cross-case
+        for who in ("bob", "root.admin"):
+            self.assertEqual(self.call("GET", f"/v1/artifacts/{m[0]['id']}", who).status_code, 403, who)
+        self.assertEqual(self.call("GET", f"/v1/artifacts/{m[0]['id']}").status_code, 401)
+        r = self.call("POST", f"/v1/evidence/{ea['id']}/analyses", "bob", json={"tool": "sleuthkit"})
+        self.assertIn(r.status_code, (403, 404))
+
+        # an unsupported kind is refused by the worker, not guessed
+        jpg = self.upload("alice", case, "p.jpg", support_files.make_jpeg(self.tmp / "p.jpg", make="X").read_bytes())
+        jj = self.analyse(jpg)
+        self.assertEqual(jj["status"], "failed")
+
+        # quarantine: the image's rows disappear from default reads and are labelled
+        from support import tamper_byte
+        tamper_byte(self.svc.store.path_for(self.svc.repo.get_evidence(eb["id"]).storage_relpath), 5000)
+        self.assertEqual(self.call("POST", f"/v1/evidence/{eb['id']}/verify", "alice").json()["result"], "mismatch")
+        shown = self.call("GET", f"/v1/cases/{case}/artifacts", "alice", params={"type": "filesystem_timestamp", "limit": 500}).json()["items"]
+        self.assertNotIn(eb["id"], {a["evidence_id"] for a in shown})
+        self.assertEqual(self.call("GET", f"/v1/cases/{case}/graph/status", "alice").json()["state"], "stale")
+
+
+if __name__ == "__main__":
+    unittest.main()

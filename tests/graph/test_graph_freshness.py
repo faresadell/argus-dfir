@@ -32,6 +32,23 @@ class FreshnessLogic(GraphCase):
         return {"rels": sorted({(r.rule_id, r.rule_version, fr.relationship(r)["status"]) for r in self.rels()}),
                 "arts": sorted({fr.artifact(a)["status"] for a in self.arts()})}
 
+    def test_a_global_schema_bump_for_a_new_type_does_not_demote_rows_of_older_types(self):
+        """Phase 10 regression (found by the first integration that needed a new type): comparing every row with the GLOBAL schema version made
+        all existing artifacts `superseded` as soon as SCHEMA_VERSION went 1 -> 2. A row is judged against the version that introduced its type."""
+        from unittest import mock
+        from argus_core.graph import schema
+        self.seed()
+        self.compute()
+        self.assertEqual(self.statuses(self.fr())["arts"], ["current"])
+        self.assertTrue(all(a.schema_version == 1 for a in self.arts()))
+        self.assertEqual(schema.SCHEMA_VERSION, 2)
+        # the opposite direction still works: if a type's own version changes, rows written under the old one are superseded
+        patched = {**schema.TYPES, "file": {**schema.TYPES["file"], "since": 3}}
+        with mock.patch.dict(schema.TYPES, patched, clear=True):
+            fr = self.fr()
+            st = {a.type: fr.artifact(a)["status"] for a in self.arts()}
+            self.assertEqual(st["file"], "superseded")
+
     def test_no_run_means_no_latest_and_no_rows(self):
         fr = self.fr()
         self.assertIsNone(fr.latest)

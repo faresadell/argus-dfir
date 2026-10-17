@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from typing import Optional, Protocol
 
 from ..errors import ValidationError
@@ -197,5 +198,72 @@ class QpdfNormalizer:
         return arts, notes
 
 
+# (observation field, meaning). ext2/3/4 inode times are POSIX epoch seconds = absolute instants by the format's definition (basis epoch_utc).
+FLS_TIME_FIELDS = (
+    ("atime", "filesystem access time (atime)"),
+    ("mtime", "filesystem modification time (mtime)"),
+    ("ctime", "filesystem inode change time (ctime)"),
+    ("crtime", "filesystem creation time (crtime)"),
+)
+_FLS_TYPES = ("file", "directory", "symlink", "other")
+
+
+def epoch_time(seconds: int, field: str) -> Optional[TimeValue]:
+    """Seconds since the POSIX epoch -> TimeValue(basis epoch_utc); None when the value is not representable (year outside 1..9999)."""
+    try:
+        dt = datetime.fromtimestamp(seconds, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return TimeValue(str(seconds), dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "epoch_utc", field)
+
+
+class SleuthKitFlsNormalizer:
+    """Turns persisted `fls:entry:*` observations into `filesystem_timestamp` artifacts (one per time the filesystem actually recorded).
+    Rules (docs/spec/GRAPH.md 8d): a time field that is absent in the observation (TSK printed 0) yields NOTHING; entries of type `virtual`
+    ($OrphanFiles) are not files and yield nothing; entries whose name was not valid UTF-8 yield nothing (the escaped text is not the
+    path); `state` is `deleted_marker` only when TSK appended its deletion suffix (see the adapter for the ambiguity); the entry type, size
+    and inode are copied, never derived."""
+    name, version, tool = "sleuthkit-fls", "1", "sleuthkit"
+
+    def normalize(self, item: RunInput):
+        run = item.run
+        arts: list[Artifact] = []
+        notes: list[NormalizationNote] = []
+        for o in item.observations:
+            if o.kind != "metadata" or not o.key.startswith("fls:entry:"):
+                continue
+            try:
+                e = json.loads(o.value)
+            except ValueError:
+                notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: not JSON"))
+                continue
+            if not isinstance(e, dict) or e.get("type") == "virtual":
+                continue
+            if e.get("name_encoding") != "utf-8":
+                notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: name is not valid UTF-8; no timestamps emitted for it"))
+                continue
+            for i, (field, meaning) in enumerate(FLS_TIME_FIELDS):
+                if field not in e:
+                    continue
+                v = e[field]
+                tv = epoch_time(v, field) if isinstance(v, int) and not isinstance(v, bool) else None
+                if tv is None:
+                    notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: {field} is not a representable time"))
+                    continue
+                attrs = {"path": e.get("path"), "inode": e.get("inode"), "entry_type": e.get("type") if e.get("type") in _FLS_TYPES else "other",
+                         "meaning": meaning, "size_bytes": e.get("size"), "fs_type": "ext",
+                         "state": "deleted_marker" if e.get("deleted_marker") else "listed"}
+                attrs = {k: x for k, x in attrs.items() if x is not None}
+                try:
+                    arts.append(build_artifact(
+                        case_id=run.case_id, evidence_id=run.evidence_id, run_id=run.id, source_kind="observation",
+                        observation_ids=(o.id,), type_="filesystem_timestamp", attrs=attrs, time=tv.as_dict(),
+                        raw=({"key": o.key, "value": e},), normalizer=self.name, normalizer_version=self.version, tool=run.tool,
+                        tool_version=run.tool_version, record_ref=f"fls:inode:{e.get('inode')}", index=i))
+                except ValidationError as err:
+                    notes.append(NormalizationNote(run.id, (o.id,), f"filesystem_timestamp: {err}"))
+        return arts, notes
+
+
 def default_normalizers() -> list:
-    return [EvidenceRecordNormalizer(), ExifToolNormalizer(), QpdfNormalizer()]
+    return [EvidenceRecordNormalizer(), ExifToolNormalizer(), QpdfNormalizer(), SleuthKitFlsNormalizer()]

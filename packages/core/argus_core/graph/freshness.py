@@ -24,6 +24,7 @@ from __future__ import annotations
 from typing import Optional
 
 from .engine import current_input_digest, rule_versions, versions_outdated
+from .schema import TYPES, type_version
 
 STATUSES = ("current", "stale", "superseded", "source_unavailable")
 VISIBLE_BY_DEFAULT = ("current", "stale")
@@ -102,9 +103,12 @@ class Freshness:
             return self._row("source_unavailable", [{"code": "evidence_not_available", "detail": f"evidence {a.evidence_id} is not available"}],
                              normalizer_version=a.normalizer_version)
         used = self.nver.get(a.normalizer, a.normalizer_version)
-        if used != a.normalizer_version or (self.schema is not None and a.schema_version != self.schema):
+        # a row is judged against the schema version that introduced ITS type (a global bump for a new type must not demote old types' rows)
+        expected = type_version(a.type) if a.type in TYPES else self.schema
+        if used != a.normalizer_version or (expected is not None and a.schema_version != expected):
             return self._row("superseded", [{"code": "version_superseded", "detail": f"normalizer {a.normalizer} {a.normalizer_version}, schema "
-                             f"{a.schema_version}; latest run used {used}, schema {self.schema}"}], normalizer_version=a.normalizer_version)
+                             f"{a.schema_version}; latest run used {used}, schema of type {a.type} is {expected}"}],
+                             normalizer_version=a.normalizer_version)
         st, why = self._inherit([])
         return self._row(st, why, normalizer_version=a.normalizer_version)
 

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 import support  # noqa: F401
-from support_files import exiftool_path  # noqa: E402
+from support_files import exiftool_path, fls_path  # noqa: E402
 
 from argus_core.sandbox.rootfs import build_exiftool_rootfs, write_manifest
 from argus_core.sandbox.runc import RuncBackend
@@ -40,7 +40,7 @@ def runc_backend(user_namespace: bool = False, seccomp_mode: str = "denylist") -
             tmp.chmod(0o755)  # a user-namespaced container's mapped root must be able to traverse to the rootfs
             base = tmp / "rootfs-base"
             base.mkdir()
-            write_manifest(base, build_exiftool_rootfs(base / "rootfs", et, {"qpdf": shutil.which("qpdf")} if shutil.which("qpdf") else None))
+            write_manifest(base, build_exiftool_rootfs(base / "rootfs", et, {k: v for k, v in (("qpdf", shutil.which("qpdf")), ("fls", fls_path())) if v} or None))
             b = RuncBackend(base_dir=str(base), state_dir=str(tmp / "state"), user_namespace=user_namespace, seccomp_mode=seccomp_mode)
             st = b.status()
             if st.ok:

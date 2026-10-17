@@ -37,7 +37,8 @@ class Workflow(ApiTestCase):
         r = self.call("GET", "/v1/tools", "alice")
         rows = {t["tool"]: t for t in r.json()}
         self.assertTrue(rows["exiftool"]["integrated"])
-        for name in ("volatility3", "yara", "tshark", "sleuthkit", "autopsy", "plaso", "kape", "ftk-imager"):
+        self.assertTrue(rows["sleuthkit"]["integrated"])               # Phase 10: integrated (real runs: tests/api/test_api_sleuthkit.py)
+        for name in ("volatility3", "yara", "tshark", "autopsy", "plaso", "kape", "ftk-imager"):
             self.assertFalse(rows[name]["integrated"])
             self.assertFalse(rows[name]["available"])
         self.assertEqual((rows["exiftool"]["state"], rows["exiftool"]["available"]), ("available", True))  # worker-reported

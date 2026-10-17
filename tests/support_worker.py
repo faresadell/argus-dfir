@@ -79,6 +79,8 @@ class FakeBackend:
     def run(self, *, run_id, argv, input_dir, limits: Limits, cancel=None) -> SandboxRun:
         if argv[-1] == "--version" and argv[0].endswith("qpdf"):
             return SandboxRun(RunResult(argv, 0, None, b"qpdf version 11.9.0\n", b"", False, False, 0.0, True), {})
+        if argv[-1] == "-V" and argv[0].endswith("fls"):
+            return SandboxRun(RunResult(argv, 0, None, b"The Sleuth Kit ver 4.14.0\n", b"", False, False, 0.0, True), {})
         if argv[-1] == "-ver":
             return SandboxRun(RunResult(argv, 0, None, b"13.59\n", b"", False, False, 0.0, True), {})
         self.calls.append((run_id, input_dir))

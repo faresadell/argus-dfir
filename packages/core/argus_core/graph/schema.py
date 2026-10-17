@@ -1,4 +1,4 @@
-"""Normalized artifact model, schema version 1.
+"""Normalized artifact model, schema version 2 (version 2 added the type `filesystem_timestamp` and the time basis `epoch_utc`).
 
 An artifact is ONE normalized statement derived from recorded evidence ("this record says X"), never a conclusion. Rules:
   * Only the attribute names listed per type exist; unknown names are refused (no invented fields). A value that is not known is
@@ -8,7 +8,9 @@ An artifact is ONE normalized statement derived from recorded evidence ("this re
   * `raw` keeps the verbatim source observations (key + JSON value). `time` keeps the original timestamp text, the UTC value only
     when the source states the offset, and the basis (see timeutil).
   * `fingerprint` hashes (type, identity attributes) so duplicates are detectable; it is NOT an identity claim across cases.
-Adding a type or attribute = new `SCHEMA_VERSION`; old rows keep the version they were written with.
+Adding a type or attribute = new `SCHEMA_VERSION`; old rows keep the version they were written with. Each type records the version that
+introduced it (`since`); `schema_version` of a row, its fingerprint and therefore the ids of EXISTING types do not change when the global
+version is bumped (otherwise a recompute would collide with the stored rows: "artifact id exists with different content").
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from typing import Any, Callable, Optional
 from ..errors import ValidationError
 from .timeutil import BASES
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _NS = uuid.UUID("6b1d1e8e-5a8c-4b0e-9a55-0a4c1e6f8d11")   # fixed: ids are reproducible across runs and hosts
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _HEX = {"sha256": re.compile(r"^[0-9a-f]{64}$"), "sha1": re.compile(r"^[0-9a-f]{40}$"), "md5": re.compile(r"^[0-9a-f]{32}$")}
@@ -91,9 +93,19 @@ TYPES: dict[str, dict] = {
     "device": {"attrs": {"make": _text(255), "model": _text(255), "serial_number": _text(255)},
                "identity": ("make", "model", "serial_number"), "required": ()},
     "content_timestamp": {"attrs": {"field": _text(255), "meaning": _text(255)}, "identity": ("field",), "required": ("field", "meaning")},
+    # a timestamp recorded by a FILESYSTEM for an entry inside a disk image (not a claim written into a file's own content)
+    "filesystem_timestamp": {"attrs": {"path": _text(4096), "inode": _int(0, 2**63 - 1), "entry_type": _enum("file", "directory", "symlink", "other"),
+                                        "meaning": _text(255), "size_bytes": _int(0, 2**63 - 1), "fs_type": _enum("ext"),
+                                        "state": _enum("listed", "deleted_marker")},
+                             "identity": ("path", "inode", "meaning"), "required": ("path", "inode", "meaning"), "since": 2},
 }
 # types for which a `time` block is mandatory (the record IS a time statement) / optional for the rest
-TIME_REQUIRED = frozenset({"content_timestamp"})
+TIME_REQUIRED = frozenset({"content_timestamp", "filesystem_timestamp"})
+
+
+def type_version(type_: str) -> int:
+    """Schema version that introduced `type_` (1 unless the type says otherwise)."""
+    return TYPES[type_].get("since", 1)
 
 
 @dataclass(frozen=True)
@@ -156,7 +168,7 @@ def validate_time(time: Optional[dict]) -> Optional[dict]:
         raise ValidationError("malformed time block")
     if time["basis"] not in BASES:
         raise ValidationError("unknown time basis")
-    anchored = time["basis"] in ("explicit_offset", "companion_offset")
+    anchored = time["basis"] in ("explicit_offset", "companion_offset", "epoch_utc")
     if anchored != (time.get("utc") is not None):
         raise ValidationError("a UTC value is allowed exactly when the offset was stated by the source")
     if not isinstance(time["original"], str):
@@ -166,7 +178,7 @@ def validate_time(time: Optional[dict]) -> Optional[dict]:
 
 def fingerprint(type_: str, attrs: dict) -> str:
     ident = {k: attrs[k] for k in TYPES[type_]["identity"] if k in attrs}
-    return hashlib.sha256(canonical([SCHEMA_VERSION, type_, ident]).encode()).hexdigest()
+    return hashlib.sha256(canonical([type_version(type_), type_, ident]).encode()).hexdigest()
 
 
 def artifact_id(case_id: str, source_kind: str, sources: tuple, normalizer: str, version: str, type_: str, index: int) -> str:
@@ -191,5 +203,5 @@ def build_artifact(*, case_id: str, evidence_id: str, run_id: Optional[str], sou
     obs = tuple(sorted(set(observation_ids or ())))
     src = obs if source_kind == "observation" else (evidence_id,)
     return Artifact(artifact_id(case_id, source_kind, src, normalizer, normalizer_version, type_, index), case_id, evidence_id,
-                    run_id, source_kind, obs, SCHEMA_VERSION, type_, attrs, time, tuple(raw), normalizer, normalizer_version,
+                    run_id, source_kind, obs, type_version(type_), type_, attrs, time, tuple(raw), normalizer, normalizer_version,
                     tool, tool_version, record_ref, fingerprint(type_, attrs))

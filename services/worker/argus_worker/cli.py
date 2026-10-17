@@ -43,6 +43,8 @@ def main(argv=None) -> int:
     b.add_argument("--exiftool", required=True, help="path of the ExifTool Perl script (its lib/ is copied)")
     b.add_argument("--qpdf", default=None, help="path of the qpdf binary to include (its shared libraries are copied); omit to build a rootfs "
                                                  "WITHOUT qpdf (the worker then reports qpdf as unavailable)")
+    b.add_argument("--fls", default=None, help="path of The Sleuth Kit `fls` binary to include (its shared libraries are copied); omit to build a "
+                                               "rootfs WITHOUT it (the worker then reports sleuthkit as unavailable)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
@@ -54,7 +56,7 @@ def main(argv=None) -> int:
                 raise ConfigError("set ARGUS_WORKER_ROOTFS_DIR")
             base = Path(ws.rootfs_dir)
             base.mkdir(parents=True, exist_ok=False)
-            m = build_exiftool_rootfs(base / "rootfs", a.exiftool, {"qpdf": a.qpdf} if a.qpdf else None)
+            m = build_exiftool_rootfs(base / "rootfs", a.exiftool, {k: v for k, v in (("qpdf", a.qpdf), ("fls", a.fls)) if v} or None)
             write_manifest(base, m)
             print(json.dumps(m, indent=1))
             return 0
