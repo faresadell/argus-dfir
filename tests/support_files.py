@@ -61,3 +61,45 @@ def make_pdf(path: Path, title="Synthetic PDF", author="Synthetic Author") -> Pa
     c.drawString(72, 720, "ARGUS-SYNTHETIC-TEST-DATA")
     c.save()
     return path
+
+
+def make_info_pdf(path: Path, info: dict) -> Path:
+    """A minimal, valid, byte-for-byte REPRODUCIBLE PDF whose Info dictionary holds exactly `info` (raw PDF string text, e.g.
+    {"CreationDate": "D:20240501100000+02'00'"}). Written by hand so the date strings reach the tool exactly as given."""
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>"]
+    objs.append(("<< " + " ".join(f"/{k} ({v})" for k, v in info.items()) + " >>").encode("latin-1"))
+    out = bytearray(b"%PDF-1.4\n")
+    offs = []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n".encode() + b"0000000000 65535 f \n"
+    for o in offs:
+        out += f"{o:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R /Info 4 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(bytes(out))
+    return path
+
+
+def qpdf_path():
+    p = os.environ.get("ARGUS_QPDF_PATH")
+    if p and os.path.isfile(p):
+        return p
+    return shutil.which("qpdf")
+
+
+def require_qpdf() -> str:
+    """The path of the real qpdf. Skips LOUDLY when it is missing, unless ARGUS_REQUIRE_QPDF=1 (CI), which turns the skip into a failure."""
+    p = qpdf_path()
+    if p is None:
+        msg = "qpdf is NOT installed (set ARGUS_QPDF_PATH): tests of the real qpdf integration were NOT run"
+        if os.environ.get("ARGUS_REQUIRE_QPDF") == "1":
+            raise AssertionError(msg)
+        raise unittest.SkipTest(msg)
+    os.environ["ARGUS_QPDF_PATH"] = p
+    from argus_core.analysis.runner import network_isolation_available
+    if not network_isolation_available():
+        raise unittest.SkipTest("network isolation (unshare --net) NOT available: runner tests were NOT run")
+    return p

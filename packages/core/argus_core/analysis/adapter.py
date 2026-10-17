@@ -44,6 +44,12 @@ class ToolAdapter(abc.ABC):
     def accepts(self, ft: FileType) -> bool:
         return ft.kind in self.supported_kinds
 
+    @staticmethod
+    def parse_version(stdout: bytes) -> str:
+        """Version text from the tool's version command output ('' when it is not a plausible version). Default: the whole output."""
+        v = stdout.decode("utf-8", "replace").strip()
+        return v if v and len(v) <= 32 and v.replace(".", "").isdigit() else ""
+
     @abc.abstractmethod
     def probe(self) -> ToolInfo:
         """Locate the real tool and read its version. Raise ToolUnavailableError if it is not there."""

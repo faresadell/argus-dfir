@@ -92,8 +92,8 @@ class Worker:
                 r = self.backend.run(run_id="version", argv=adapter.container_version_argv(), input_dir=d,
                                      limits=type(adapter.limits)(timeout_s=20, cpu_s=20, memory_bytes=256 * 1024**2,
                                                                  max_output_bytes=4096, pids=16, work_bytes=1024**2))
-            version = r.result.stdout.decode("utf-8", "replace").strip()
-            if r.result.exit_code != 0 or not version or len(version) > 32 or not version.replace(".", "").isdigit():
+            version = adapter.parse_version(r.result.stdout)
+            if r.result.exit_code != 0 or not version:
                 raise ToolUnavailableError(f"{adapter.name} did not report a version inside the sandbox "
                                            f"(exit={r.result.exit_code})")
         else:

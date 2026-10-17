@@ -18,6 +18,7 @@ import shutil
 import stat
 import subprocess
 from pathlib import Path
+from typing import Optional
 
 from ..errors import ToolUnavailableError, ValidationError
 
@@ -93,7 +94,7 @@ def _perl_inc(perl: str) -> list[str]:
     return [d for d in out.stdout.splitlines() if d.startswith("/") and os.path.isdir(d)]
 
 
-def build_exiftool_rootfs(dest: Path, exiftool_script: str) -> dict:
+def build_exiftool_rootfs(dest: Path, exiftool_script: str, extra_tools: Optional[dict] = None) -> dict:
     """Build `dest` (must not exist). `exiftool_script` is the ExifTool Perl script; its sibling `lib/` is copied.
     Returns the manifest (also written to dest/../MANIFEST.json is NOT done: it is written to dest.parent/MANIFEST.json
     by the caller via `write_manifest`)."""
@@ -130,6 +131,21 @@ def build_exiftool_rootfs(dest: Path, exiftool_script: str) -> dict:
         # distribution package: the Image::ExifTool modules live in perl's @INC and were copied above
         if not any((dest / d.lstrip("/") / "Image" / "ExifTool.pm").exists() for d in inc):
             raise ToolUnavailableError("Image::ExifTool modules not found next to the script or in perl's @INC")
+    tools = {}
+    for tname, tpath in sorted((extra_tools or {}).items()):
+        # additional native tools (e.g. qpdf): the binary goes to /opt/<name>/<name>, its shared libraries to their usual absolute paths
+        if not tname.isidentifier() or tname == "exiftool":
+            raise ValidationError(f"bad tool name for the rootfs: {tname!r}")
+        real = os.path.realpath(tpath)
+        if not os.path.isfile(real) or not os.access(real, os.X_OK):
+            raise ToolUnavailableError(f"{tname} is not an executable file: {tpath}")
+        (dest / "opt" / tname).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(real, dest / "opt" / tname / tname)
+        os.chmod(dest / "opt" / tname / tname, 0o755)
+        for lib_path in _ldd(real):
+            _copy(lib_path, dest, seen)
+        with open(real, "rb") as f:
+            tools[tname] = {"source_binary_sha256": hashlib.sha256(f.read()).hexdigest()}
     for root, dirs, files in os.walk(dest):
         os.chmod(root, 0o755)
         for f in files:
@@ -148,7 +164,7 @@ def build_exiftool_rootfs(dest: Path, exiftool_script: str) -> dict:
     digest, n = tree_digest(dest)
     ver = subprocess.run([real_perl, "-e", 'print $^V'], capture_output=True, text=True).stdout
     return {"format": FORMAT, "profile": "exiftool", "rootfs_sha256": digest, "entries": n, "perl": ver,
-            "contains_shell": False}
+            "contains_shell": False, "extra_tools": tools}
 
 
 def write_manifest(base: Path, manifest: dict) -> None:

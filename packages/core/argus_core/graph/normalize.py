@@ -7,6 +7,8 @@ reinterpreted; ambiguous values are preserved as they are or skipped.
 Shipped normalizers:
   * EvidenceRecordNormalizer (v1): one `file` artifact from the immutable evidence record (hashes computed at ingest, size, original
     filename). Source kind 'evidence_record'; no tool run is involved.
+  * QpdfNormalizer (v1): `content_timestamp` for the PDF Info dictionary's CreationDate/ModDate as qpdf reports them RAW (see parse_pdf_date:
+    a date without a stated zone is no_timezone, an incomplete date is unparseable; nothing is completed or assumed).
   * ExifToolNormalizer (v1): `device` (IFD0:Make, IFD0:Model, ExifIFD:BodySerialNumber) and `content_timestamp` for the embedded date
     fields in EXIFTOOL_TIME_FIELDS. These are CLAIMS written into the file, not forensic facts about when anything happened.
     Explicitly IGNORED: File:FileModifyDate/FileAccessDate/FileInodeChangeDate/FilePermissions... They describe the working copy the
@@ -15,13 +17,14 @@ Shipped normalizers:
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from typing import Optional, Protocol
 
 from ..errors import ValidationError
 from ..models import AnalysisRun, EvidenceRecord, Observation
 from .schema import Artifact, build_artifact
-from .timeutil import parse_timestamp
+from .timeutil import TimeValue, parse_timestamp
 
 # (observation key, companion offset key or None, meaning)
 EXIFTOOL_TIME_FIELDS = (
@@ -136,5 +139,63 @@ class ExifToolNormalizer:
         return arts, notes
 
 
+# (observation key, meaning). The meaning texts are the SAME as the ExifTool normalizer's for the same PDF Info fields on purpose: a creation
+# date claimed by one file and read by qpdf, and the same date claimed by another file and read by ExifTool, are the same kind of claim.
+QPDF_TIME_FIELDS = (
+    ("Info:CreationDate", "embedded creation time claim (PDF CreateDate)"),
+    ("Info:ModDate", "embedded modification time claim (PDF ModifyDate)"),
+)
+# PDF date string (ISO 32000-1, 7.9.4): D:YYYYMMDDHHmmSS followed by Z, +HH'mm' or -HH'mm' (the trailing apostrophe and the minutes are optional).
+# Only a COMPLETE date-time is accepted: the spec lets writers drop trailing fields and defines defaults for them, but a default would be a
+# value the file never stated, so an incomplete date is kept as unparseable text instead of being completed.
+_PDF_DATE = re.compile(r"^D:(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(Z|[+-]\d{2}(?:'?\d{2}'?|'?)?)?$")
+
+
+def parse_pdf_date(raw: str, *, field: str = "") -> TimeValue:
+    """`raw` is the PDF string exactly as in the file. `original` of the result is that raw text, never a rewritten one."""
+    m = _PDF_DATE.match(raw.strip())
+    if not m:
+        return TimeValue(raw, None, "unparseable", field)
+    y, mo, d, h, mi, s, tz = m.groups()
+    base = f"{y}-{mo}-{d}T{h}:{mi}:{s}"
+    if tz is None:
+        text = base                                            # no zone stated: parse_timestamp yields basis no_timezone, utc None
+    elif tz == "Z":
+        text = base + "Z"
+    else:
+        digits = re.sub(r"[^0-9]", "", tz[1:])
+        text = f"{base}{tz[0]}{digits[:2]}:{digits[2:4] or '00'}"
+    tv = parse_timestamp(text, field=field)
+    return replace(tv, original=raw)
+
+
+class QpdfNormalizer:
+    name, version, tool = "qpdf-structure", "1", "qpdf"
+
+    def normalize(self, item: RunInput):
+        run, obs = item.run, {o.key: o for o in item.observations if o.kind == "metadata"}
+        arts: list[Artifact] = []
+        notes: list[NormalizationNote] = []
+        for i, (key, meaning) in enumerate(QPDF_TIME_FIELDS):
+            o = obs.get(key)
+            if o is None:
+                continue
+            v = _value(o)
+            # qpdf prefixes decoded text strings with "u:" (the characters), binary strings with "b:"; only text is a date
+            if not isinstance(v, str) or not v.startswith("u:"):
+                notes.append(NormalizationNote(run.id, (o.id,), f"{key}: not a text string"))
+                continue
+            tv = parse_pdf_date(v[2:], field=key)
+            try:
+                arts.append(build_artifact(
+                    case_id=run.case_id, evidence_id=run.evidence_id, run_id=run.id, source_kind="observation",
+                    observation_ids=(o.id,), type_="content_timestamp", attrs={"field": key, "meaning": meaning}, time=tv.as_dict(),
+                    raw=({"key": o.key, "value": v},), normalizer=self.name, normalizer_version=self.version, tool=run.tool,
+                    tool_version=run.tool_version, record_ref=f"qpdf:{key}", index=i))
+            except ValidationError as e:
+                notes.append(NormalizationNote(run.id, (o.id,), f"content_timestamp: {e}"))
+        return arts, notes
+
+
 def default_normalizers() -> list:
-    return [EvidenceRecordNormalizer(), ExifToolNormalizer()]
+    return [EvidenceRecordNormalizer(), ExifToolNormalizer(), QpdfNormalizer()]

@@ -7,6 +7,7 @@ from typing import Optional
 from ..errors import ToolUnavailableError, ValidationError
 from .adapter import ToolAdapter
 from .exiftool import ExifToolAdapter
+from .qpdf import QpdfAdapter
 
 # Planned, NOT integrated: no execution, parsing or tests exist for them. Platform/licence notes are unverified.
 PLANNED = {
@@ -60,4 +61,4 @@ class AdapterRegistry:
 
 
 def default_registry() -> AdapterRegistry:
-    return AdapterRegistry([ExifToolAdapter()])
+    return AdapterRegistry([ExifToolAdapter(), QpdfAdapter()])

@@ -40,7 +40,7 @@ def runc_backend(user_namespace: bool = False, seccomp_mode: str = "denylist") -
             tmp.chmod(0o755)  # a user-namespaced container's mapped root must be able to traverse to the rootfs
             base = tmp / "rootfs-base"
             base.mkdir()
-            write_manifest(base, build_exiftool_rootfs(base / "rootfs", et))
+            write_manifest(base, build_exiftool_rootfs(base / "rootfs", et, {"qpdf": shutil.which("qpdf")} if shutil.which("qpdf") else None))
             b = RuncBackend(base_dir=str(base), state_dir=str(tmp / "state"), user_namespace=user_namespace, seccomp_mode=seccomp_mode)
             st = b.status()
             if st.ok:

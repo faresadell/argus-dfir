@@ -77,6 +77,8 @@ class FakeBackend:
         return adapter.container_argv(f"/input/{input_name}")
 
     def run(self, *, run_id, argv, input_dir, limits: Limits, cancel=None) -> SandboxRun:
+        if argv[-1] == "--version" and argv[0].endswith("qpdf"):
+            return SandboxRun(RunResult(argv, 0, None, b"qpdf version 11.9.0\n", b"", False, False, 0.0, True), {})
         if argv[-1] == "-ver":
             return SandboxRun(RunResult(argv, 0, None, b"13.59\n", b"", False, False, 0.0, True), {})
         self.calls.append((run_id, input_dir))

@@ -36,6 +36,17 @@ RULES = {
         "Says only that the bytes hashed are identical. Says nothing about file names, paths, ownership, timing or how the copies came to "
         "exist. Artifacts without sha256 are not evaluated. Never crosses cases.",
         ("exact_identity",)),
+    "claimed_time_match": RuleInfo(
+        "claimed_time_match", "1", "Same claimed time in different files",
+        "`content_timestamp` artifacts with an anchored UTC value (the file itself states the offset), from any tool.",
+        "Same `meaning` text and the same UTC instant (microsecond text) in artifacts of at least TWO different evidence items of the case; "
+        "they become members of one `claimed_time` entity. Artifacts from one evidence item alone (e.g. two tools reading the same file) "
+        "never form an entity.",
+        "Each timestamp is a CLAIM written into a file by whatever produced it: unauthenticated, editable, and not evidence of when anything "
+        "happened. Identical claims arise innocently (batch-generated or templated documents, reproducible-build tools that write a fixed "
+        "date) and by design when someone copies metadata, so a match is circumstantial. Timestamps without a stated offset are not "
+        "evaluated (never assumed UTC). Claims with different meanings (creation vs modification) never match each other.",
+        ("bounded_inference",)),
     "process_identity": RuleInfo(
         "process_identity", "1", "Same process instance",
         "`process` artifacts with host, pid and a start time whose UTC value is anchored (the source stated the offset).",
@@ -118,6 +129,28 @@ def rule_file_hash_match(arts: list, acc: _Acc) -> None:
         acc.member(eid, a, rule, "sha256 equal")
     if skipped:
         acc.note(rule, "file artifacts without sha256 not evaluated", skipped)
+
+
+def rule_claimed_time_match(arts: list, acc: _Acc) -> None:
+    rule = RULES["claimed_time_match"]
+    groups: dict = {}
+    not_anchored = []
+    for a in arts:
+        if a.type != "content_timestamp":
+            continue
+        utc = _utc(a)
+        if utc is None:
+            not_anchored.append(a.id)
+            continue
+        groups.setdefault((a.attrs["meaning"], utc), []).append(a)
+    for (meaning, utc), g in sorted(groups.items()):
+        if len({a.evidence_id for a in g}) < 2:
+            continue
+        eid = acc.entity("claimed_time", f"{meaning}|{utc}", {"meaning": meaning, "utc": utc})
+        for a in g:
+            acc.member(eid, a, rule, "same meaning and same stated UTC instant")
+    if not_anchored:
+        acc.note(rule, "content timestamps without a stated offset not evaluated", not_anchored)
 
 
 def rule_process_identity(arts: list, acc: _Acc) -> None:
@@ -233,6 +266,7 @@ def run_rules(case_id: str, arts: list, params: Optional[dict] = None) -> GraphR
     arts = sorted((a for a in arts if a.case_id == case_id), key=lambda a: a.id)    # never read another case's artifacts
     acc = _Acc(case_id)
     rule_file_hash_match(arts, acc)
+    rule_claimed_time_match(arts, acc)
     rule_process_identity(arts, acc)
     rule_record_identity(arts, acc)
     rule_connection_peer(arts, acc, p)
