@@ -387,7 +387,9 @@ class Authorization(WorkerCase):
 
     def test_client_cannot_choose_tool_profile_or_arguments(self):
         import inspect
-        self.assertEqual(list(inspect.signature(self.svc.submit_analysis).parameters), ["principal", "evidence_id", "tool"])
+        # Phase 12: the only addition is a REFERENCE (partition_artifact_id: an existing, case-scoped artifact id that is validated); still no
+        # profile, argument list, command or offset parameter exists. (Signature changed for a documented technical reason, not weakened.)
+        self.assertEqual(list(inspect.signature(self.svc.submit_analysis).parameters), ["principal", "evidence_id", "tool", "partition_artifact_id"])
         for bad in ("exiftool; rm -rf /", "/usr/bin/perl", "../exiftool", "", "yara", "volatility3"):
             with self.assertRaises(ValidationError):
                 self.svc.submit_analysis(self.alice, self.rec.id, bad)
