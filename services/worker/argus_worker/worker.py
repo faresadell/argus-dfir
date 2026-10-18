@@ -414,7 +414,7 @@ class Worker:
             status, error = "killed", f"terminated by signal {res.signal}"
         else:
             try:
-                parsed = adapter.parse(res)
+                parsed = adapter.parse_with_input(res, str(inp))
                 bad = self._validate(parsed)
                 status, error = ("failed", bad) if bad else (("failed", parsed.error) if parsed.failed else ("completed", ""))
             except Exception as e:  # noqa: BLE001 - the output is untrusted: a parser blow-up is a failed run

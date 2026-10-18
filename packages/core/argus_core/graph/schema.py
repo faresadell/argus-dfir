@@ -1,4 +1,4 @@
-"""Normalized artifact model, schema version 2 (version 2 added the type `filesystem_timestamp` and the time basis `epoch_utc`).
+"""Normalized artifact model, schema version 3 (2 added `filesystem_timestamp` and the basis `epoch_utc`; 3 added its attribute `listing`, the quality of the filesystem listing it came from).
 
 An artifact is ONE normalized statement derived from recorded evidence ("this record says X"), never a conclusion. Rules:
   * Only the attribute names listed per type exist; unknown names are refused (no invented fields). A value that is not known is
@@ -25,7 +25,7 @@ from typing import Any, Callable, Optional
 from ..errors import ValidationError
 from .timeutil import BASES
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _NS = uuid.UUID("6b1d1e8e-5a8c-4b0e-9a55-0a4c1e6f8d11")   # fixed: ids are reproducible across runs and hosts
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _HEX = {"sha256": re.compile(r"^[0-9a-f]{64}$"), "sha1": re.compile(r"^[0-9a-f]{40}$"), "md5": re.compile(r"^[0-9a-f]{32}$")}
@@ -96,8 +96,9 @@ TYPES: dict[str, dict] = {
     # a timestamp recorded by a FILESYSTEM for an entry inside a disk image (not a claim written into a file's own content)
     "filesystem_timestamp": {"attrs": {"path": _text(4096), "inode": _int(0, 2**63 - 1), "entry_type": _enum("file", "directory", "symlink", "other"),
                                         "meaning": _text(255), "size_bytes": _int(0, 2**63 - 1), "fs_type": _enum("ext"),
-                                        "state": _enum("listed", "deleted_marker")},
-                             "identity": ("path", "inode", "meaning"), "required": ("path", "inode", "meaning"), "since": 2},
+                                        "state": _enum("listed", "deleted_marker"),
+                                        "listing": _enum("no_issue_detected", "uncertain", "known_incomplete")},
+                             "identity": ("path", "inode", "meaning"), "required": ("path", "inode", "meaning"), "since": 3},
 }
 # types for which a `time` block is mandatory (the record IS a time statement) / optional for the rest
 TIME_REQUIRED = frozenset({"content_timestamp", "filesystem_timestamp"})

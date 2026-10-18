@@ -37,7 +37,7 @@ class RealFlsGraph(GraphCase):
 
     def record(self, rec, path, *, case=None):
         r = run_isolated(self.ad.build_argv(self.info, str(path)), cwd=str(self.tmp), limits=self.ad.limits)
-        parsed = self.ad.parse(r)
+        parsed = self.ad.parse_with_input(r, str(path))
         self.assertFalse(parsed.failed, parsed.error)
         run_id, now = str(uuid.uuid4()), self.clock()
         obs = [Observation(str(uuid.uuid4()), run_id, rec.case_id, rec.id, o.kind, o.key, o.value_json, now) for o in parsed.observations]
@@ -60,7 +60,7 @@ class RealFlsGraph(GraphCase):
         self.assertEqual(len(arts), 4)
         m = [x for x in arts if x.time["field"] == "mtime"][0]
         self.assertEqual((m.time["utc"], m.time["basis"], m.time["original"]), ("2024-05-01T10:00:00.000000Z", "epoch_utc", "1714557600"))
-        self.assertEqual((m.tool, m.tool_version, m.schema_version), ("sleuthkit", self.info.version, 2))
+        self.assertEqual((m.tool, m.tool_version, m.schema_version), ("sleuthkit", self.info.version, 3))
         dele = [x for x in self.fs_arts() if x.attrs["path"] == "/same.bin"]
         self.assertTrue(dele and all(x.attrs["state"] == "deleted_marker" for x in dele))
         self.assertTrue(m.observation_ids)                                                    # artifact -> observation -> run chain
@@ -161,6 +161,56 @@ class RealFlsGraph(GraphCase):
         self.assertEqual(self.svc.repo.entities_for_case(self.bob_case.id, type="fs_entry_state"), [])
         ids = {x.id for x in self.fs_arts()}
         self.assertFalse(ids & {x.id for x in self.svc.repo.artifacts_for_case(self.bob_case.id, type="filesystem_timestamp")})
+
+    # ---- Phase 11: result quality ------------------------------------------------------------------------------------------------------------
+    def damaged(self):
+        import support_fls_fixtures as fx
+        return fx.build_quality(self.tmp)
+
+    def test_listing_quality_reaches_every_artifact_and_the_report_for_damaged_images(self):
+        imgs = self.damaged()
+        ok = self.svc.ingest(self.alice, self.case.id, imgs["ok"])
+        bad = self.svc.ingest(self.alice, self.case.id, imgs["zero_dir"])
+        rec_ = self.svc.ingest(self.alice, self.case.id, imgs["recovery"])
+        for r, k in ((ok, "ok"), (bad, "zero_dir"), (rec_, "recovery")):
+            self.record(r, imgs[k])
+        self.compute()
+        by = {}
+        for a in self.fs_arts():
+            by.setdefault(a.evidence_id, set()).add(a.attrs["listing"])
+        self.assertEqual(by, {ok.id: {"no_issue_detected"}, bad.id: {"known_incomplete"}, rec_.id: {"uncertain"}})
+        art = self.fs_arts()[0]
+        self.assertEqual(len(art.observation_ids), 2)                                         # the entry AND the quality observation are cited
+        qobs = [o for o in self.svc.repo.observations_for_run(art.run_id) if o.key == "fls:quality"]
+        self.assertEqual(len(qobs), 1)
+        self.assertIn(qobs[0].id, art.observation_ids)
+        text = " ".join(json.loads(self.svc.generate_report(self.alice, self.case.id).content_json)["limitations"])
+        self.assertIn("filesystem listing quality 'known_incomplete'", text)
+        self.assertIn("filesystem listing quality 'uncertain'", text)
+        self.assertIn("filesystem listing quality 'no_issue_detected'", text)
+        self.assertIn("Completeness of the listing is NOT verified", text)
+
+    def test_a_normalizer_change_makes_the_graph_run_stale_and_old_rows_are_superseded_but_kept(self):
+        from unittest import mock
+        a, pa = self.image("a.img", A)
+        with mock.patch.object(SleuthKitFlsNormalizer, "version", "1"):                      # what Phase 10 wrote: v1 normalizer, no quality
+            run_old = self.compute()
+            self.record(a, pa)
+            run_old = self.compute()
+        old = {x.id for x in self.fs_arts()}
+        self.assertTrue(old)
+        fr = Freshness(self.svc.repo, self.case.id)
+        self.assertEqual(fr.latest_status["status"], "stale")                                 # code now runs normalizer v2
+        self.assertIn("sleuthkit-fls", fr.latest_status["reasons"][0]["detail"])
+        self.assertEqual(fr.latest_status["reasons"][0]["code"], "version_changed")
+        new_run = self.compute()
+        new = {x.id for x in self.fs_arts()} - old
+        self.assertTrue(new and old <= {x.id for x in self.fs_arts()})                        # history preserved, nothing deleted
+        fr = Freshness(self.svc.repo, self.case.id)
+        by = {x.id: fr.artifact(x)["status"] for x in self.fs_arts()}
+        self.assertEqual({by[i] for i in old}, {"superseded"})
+        self.assertEqual({by[i] for i in new}, {"current"})
+        self.assertEqual(fr.run(run_old["run"])["status"], "superseded")
 
     def test_the_report_carries_the_correlation_and_its_limits(self):
         a, pa = self.image("a.img", A)

@@ -223,12 +223,23 @@ class SleuthKitFlsNormalizer:
     ($OrphanFiles) are not files and yield nothing; entries whose name was not valid UTF-8 yield nothing (the escaped text is not the
     path); `state` is `deleted_marker` only when TSK appended its deletion suffix (see the adapter for the ambiguity); the entry type, size
     and inode are copied, never derived."""
-    name, version, tool = "sleuthkit-fls", "1", "sleuthkit"
+    name, version, tool = "sleuthkit-fls", "2", "sleuthkit"
 
     def normalize(self, item: RunInput):
         run = item.run
         arts: list[Artifact] = []
         notes: list[NormalizationNote] = []
+        quality, qobs = None, None                                  # v2: every artifact says how trustworthy the LISTING it came from is
+        for o in item.observations:
+            if o.key == "fls:quality" and o.kind == "metadata":
+                q = _value(o)
+                if isinstance(q, dict) and q.get("listing_quality") in ("no_issue_detected", "uncertain", "known_incomplete"):
+                    quality, qobs = q["listing_quality"], o
+                else:
+                    notes.append(NormalizationNote(run.id, (o.id,), "fls:quality is not a valid quality record: artifacts carry no listing quality"))
+        if qobs is None and not any(n.reason.startswith("fls:quality") for n in notes):
+            notes.append(NormalizationNote(run.id, (), "run has no fls:quality observation (recorded before Phase 11?): artifacts carry no listing "
+                                                      "quality, treat the listing as not assessed"))
         for o in item.observations:
             if o.kind != "metadata" or not o.key.startswith("fls:entry:"):
                 continue
@@ -253,12 +264,15 @@ class SleuthKitFlsNormalizer:
                 attrs = {"path": e.get("path"), "inode": e.get("inode"), "entry_type": e.get("type") if e.get("type") in _FLS_TYPES else "other",
                          "meaning": meaning, "size_bytes": e.get("size"), "fs_type": "ext",
                          "state": "deleted_marker" if e.get("deleted_marker") else "listed"}
+                if quality is not None:
+                    attrs["listing"] = quality
                 attrs = {k: x for k, x in attrs.items() if x is not None}
                 try:
                     arts.append(build_artifact(
                         case_id=run.case_id, evidence_id=run.evidence_id, run_id=run.id, source_kind="observation",
-                        observation_ids=(o.id,), type_="filesystem_timestamp", attrs=attrs, time=tv.as_dict(),
-                        raw=({"key": o.key, "value": e},), normalizer=self.name, normalizer_version=self.version, tool=run.tool,
+                        observation_ids=(o.id,) + ((qobs.id,) if qobs is not None else ()), type_="filesystem_timestamp", attrs=attrs,
+                        time=tv.as_dict(), raw=({"key": o.key, "value": e},),   # the (large) quality record is cited by id only
+                        normalizer=self.name, normalizer_version=self.version, tool=run.tool,
                         tool_version=run.tool_version, record_ref=f"fls:inode:{e.get('inode')}", index=i))
                 except ValidationError as err:
                     notes.append(NormalizationNote(run.id, (o.id,), f"filesystem_timestamp: {err}"))

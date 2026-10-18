@@ -12,7 +12,7 @@ import support  # noqa: E402,F401
 from argus_core.analysis import default_registry  # noqa: E402
 from argus_core.analysis.registry import PLANNED  # noqa: E402
 from argus_core.analysis.runner import RunResult  # noqa: E402
-from argus_core.analysis.sleuthkit import MAX_ENTRIES, BodyFileError, SleuthKitFlsAdapter, parse_line, parse_version  # noqa: E402
+from argus_core.analysis.sleuthkit import MAX_ENTRIES, BodyFileError, SleuthKitFlsAdapter, assess_quality, inspect_ext_superblock, parse_line, parse_version  # noqa: E402
 from argus_core.graph.normalize import SleuthKitFlsNormalizer, RunInput, epoch_time  # noqa: E402
 from argus_core.models import AnalysisRun, EvidenceRecord, Observation  # noqa: E402
 
@@ -135,8 +135,79 @@ class Parsing(unittest.TestCase):
         self.assertIn("autopsy", PLANNED)
 
 
-def _item(name, case="case-1", ev="ev-1"):
+class QualityLogic(unittest.TestCase):
+    """SYNTHETIC superblocks / entries: branches of assess_quality and inspect_ext_superblock that real images (tests/integration/
+    test_sleuthkit_quality.py) do not reach."""
+    SB = {"readable": True, "image_size_bytes": 1000, "declared_size_bytes": 1000, "block_size": 1024, "inodes_count": 100, "free_inodes_count": 85,
+          "first_ino": 11, "revision": 1, "state": 1, "feature_incompat": 0x2, "incompat_names": ["filetype"], "incompat_unknown_mask": 0}
+
+    @staticmethod
+    def ents(n):
+        return [{"inode": 11 + i, "path": f"/f{i}", "type": "file"} for i in range(n)]
+
+    def q(self, ents, sb=None, **kw):
+        kw.setdefault("truncated_by_cap", False)
+        kw.setdefault("exit_code", 0)
+        kw.setdefault("stderr", "")
+        return assess_quality(ents, self.SB if sb is None else sb, **kw)
+
+    def test_consistent_accounting_is_no_issue_and_never_verified(self):
+        q = self.q(self.ents(5))                                             # used 15, reserved 10 -> 5 expected
+        self.assertEqual((q["listing_quality"], q["completeness_verified"]), ("no_issue_detected", False))
+
+    def test_shortfall_excess_cap_warnings_and_unreadable_superblock(self):
+        self.assertEqual(self.q(self.ents(3))["listing_quality"], "known_incomplete")
+        q = self.q(self.ents(7))
+        self.assertEqual((q["listing_quality"], [r["code"] for r in q["reasons"]]), ("uncertain", ["inode_excess"]))
+        q = self.q(self.ents(5), truncated_by_cap=True)
+        self.assertEqual((q["listing_quality"], [r["code"] for r in q["reasons"]]), ("known_incomplete", ["listing_truncated_by_cap"]))
+        q = self.q(self.ents(5), stderr="warning")
+        self.assertEqual((q["listing_quality"], [r["code"] for r in q["reasons"]]), ("uncertain", ["tool_warnings"]))
+        q = self.q(self.ents(5), sb={"readable": False, "error": "x"})
+        self.assertEqual((q["listing_quality"], [r["code"] for r in q["reasons"]]), ("uncertain", ["superblock_unreadable"]))
+
+    def test_deleted_virtual_and_hardlinked_entries_are_counted_correctly(self):
+        e = self.ents(5) + [{"inode": 99, "path": "/gone", "type": "file", "deleted_marker": True}, {"inode": 257, "path": "/$OrphanFiles", "type": "virtual"},
+                            {"inode": 11, "path": "/hardlink-to-f0", "type": "file"}]
+        self.assertEqual(self.q(e)["listing_quality"], "no_issue_detected")  # unique allocated inodes = 5
+
+    def test_unvalidated_features_make_the_listing_uncertain(self):
+        for bit in (0x8000, 0x10000, 0x20000):
+            sb = {**self.SB, "feature_incompat": 0x2 | bit}
+            self.assertEqual(self.q(self.ents(5), sb=sb)["listing_quality"], "uncertain", hex(bit))
+        sb = {**self.SB, "incompat_unknown_mask": 0x800000}
+        self.assertEqual(self.q(self.ents(5), sb=sb)["listing_quality"], "uncertain")
+
+    def test_superblock_inspection_never_raises_on_hostile_files(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            cases = {"empty": b"", "short": b"\x00" * 1500, "no magic": b"\x00" * 4096, "missing": None}
+            for name, data in cases.items():
+                p = Path(d) / name
+                if data is not None:
+                    p.write_bytes(data)
+                r = inspect_ext_superblock(str(p))
+                self.assertFalse(r["readable"], name)
+            import struct
+            bad = bytearray(4096)
+            struct.pack_into("<H", bad, 1024 + 56, 0xEF53)                   # magic ok, everything else zero: block count 0 -> inconsistent
+            (Path(d) / "zero").write_bytes(bytes(bad))
+            self.assertFalse(inspect_ext_superblock(str(Path(d) / "zero"))["readable"])
+            struct.pack_into("<I", bad, 1024 + 4, 100)
+            struct.pack_into("<I", bad, 1024 + 24, 99)                       # block size 2^99
+            (Path(d) / "huge").write_bytes(bytes(bad))
+            self.assertFalse(inspect_ext_superblock(str(Path(d) / "huge"))["readable"])
+
+
+def _item(name, case="case-1", ev="ev-1", quality="auto"):
+    """RunInput over REAL recorded entries. The `fls:quality` observation needs the image's superblock, which a unit test does not have (images
+    are built in the integration tests), so it is built from a SYNTHETIC superblock dict unless quality=None (a run recorded before Phase 11)."""
     p = ad.parse(real(name))
+    if quality is not None:
+        ents = [json.loads(o.value_json) for o in p.observations if o.key.startswith("fls:entry:")]
+        sb = quality if isinstance(quality, dict) else {"readable": False, "error": "synthetic: no superblock in a unit test"}
+        from argus_core.analysis.adapter import ObservationData
+        p.observations.append(ObservationData("metadata", "fls:quality", json.dumps(assess_quality(ents, sb, truncated_by_cap=False, exit_code=0, stderr=""))))
     obs = tuple(Observation(f"o-{i}", "run-1", case, ev, o.kind, o.key, o.value_json, "t") for i, o in enumerate(p.observations))
     run = AnalysisRun("run-1", case, ev, "sleuthkit", "4.14.0", "/x", "1", "completed", "u", "t", "t", "0" * 64, "0" * 64, [], 0, {}, {},
                       "", "", None, len(obs), False)
@@ -150,6 +221,8 @@ class Normalizer(unittest.TestCase):
     def test_real_basic_image(self):
         arts, notes = self.nz.normalize(_item("basic"))
         self.assertEqual(notes, [])
+        self.assertEqual({a.attrs["listing"] for a in arts}, {"uncertain"})                    # SYNTHETIC quality (unreadable superblock)
+        self.assertTrue(all(len(a.observation_ids) == 2 for a in arts))                        # entry observation + the quality observation
         a = [x for x in arts if x.attrs["path"] == "/docs/a.txt"]
         self.assertEqual(sorted(x.attrs["meaning"] for x in a), ["filesystem access time (atime)", "filesystem creation time (crtime)",
                                                                   "filesystem inode change time (ctime)", "filesystem modification time (mtime)"])
@@ -158,9 +231,9 @@ class Normalizer(unittest.TestCase):
                                                                                            "2024-05-01T10:00:00.000000Z", "epoch_utc"))
         self.assertEqual((m.attrs["inode"], m.attrs["entry_type"], m.attrs["size_bytes"], m.attrs["state"], m.attrs["fs_type"]),
                          (14, "file", 6, "listed", "ext"))
-        self.assertEqual((m.tool, m.tool_version, m.normalizer, m.schema_version, m.record_ref), ("sleuthkit", "4.14.0", "sleuthkit-fls", 2, "fls:inode:14"))
+        self.assertEqual((m.tool, m.tool_version, m.normalizer, m.schema_version, m.record_ref), ("sleuthkit", "4.14.0", "sleuthkit-fls", 3, "fls:inode:14"))
         self.assertEqual(m.raw[0]["key"].startswith("fls:entry:"), True)
-        self.assertEqual(len(m.observation_ids), 1)
+        self.assertEqual(len(m.observation_ids), 2)
         self.assertFalse([x for x in arts if x.attrs["path"].startswith("/$Orphan")])                # virtual entry: nothing
         big = [x for x in arts if x.attrs["path"] == "/big.bin"]
         self.assertTrue(big and all(x.attrs["state"] == "deleted_marker" for x in big))
@@ -187,6 +260,12 @@ class Normalizer(unittest.TestCase):
                     for o in base.observations)
         arts, notes = self.nz.normalize(RunInput(base.run, base.evidence, obs))
         self.assertTrue(any("mtime is not a representable time" in n.reason for n in notes))
+
+    def test_a_run_recorded_before_phase_11_has_no_quality_and_says_so(self):
+        arts, notes = self.nz.normalize(_item("basic", quality=None))
+        self.assertTrue(arts)
+        self.assertTrue(all("listing" not in a.attrs for a in arts))                           # nothing invented
+        self.assertTrue(any("no fls:quality observation" in n.reason for n in notes))
 
     def test_deterministic(self):
         a1, _ = self.nz.normalize(_item("basic"))

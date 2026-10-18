@@ -151,6 +151,16 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
                                    "incomplete or untrusted.")
             if run.truncated:
                 limitations.append(f"Run {run.id}: output was truncated (observation or value size limits).")
+            if run.tool == "sleuthkit" and run.status == "completed":      # a filesystem listing is never reported as complete (Phase 11)
+                q = [json.loads(o.value) for o in obs if o.key == "fls:quality"]
+                if not q:
+                    limitations.append(f"Run {run.id} (sleuthkit on {rec.original_filename}): the listing quality was NOT assessed (recorded before "
+                                       "quality assessment existed); an exit status of 0 does not establish that the listing is complete.")
+                else:
+                    codes = ", ".join(r["code"] for r in q[0]["reasons"]) or "none"
+                    limitations.append(f"Run {run.id} (sleuthkit on {rec.original_filename}): filesystem listing quality '{q[0]['listing_quality']}' "
+                                       f"(checks that fired: {codes}). Completeness of the listing is NOT verified: the tool's exit status does not "
+                                       "establish it and ARGUS can only detect some kinds of loss.")
             if not run.limits.get("network_isolated", True):
                 limitations.append(f"Run {run.id}: executed WITHOUT network isolation.")
         for jv in repo.jobs_for_evidence(rec.id):    # a job that never produced a run must still be visible

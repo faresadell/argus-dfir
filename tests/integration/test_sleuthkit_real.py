@@ -53,7 +53,7 @@ class SleuthKitReal(unittest.TestCase):
             os.environ["ARGUS_FLS_PATH"] = old
 
     def test_image_builder_is_reproducible_and_matches_the_recorded_hashes(self):
-        imgs = fx.build_all(self.d)
+        imgs = {**fx.build_all(self.d), **{f"q_{n}": p for n, p in fx.build_quality(self.d).items()}}
         meta = json.loads((FIX / "images.json").read_text())
         got = {n: hashlib.sha256(p.read_bytes()).hexdigest() for n, p in imgs.items()}
         self.assertEqual(got, {n: m["image_sha256"] for n, m in meta.items()},
@@ -69,7 +69,7 @@ class SleuthKitReal(unittest.TestCase):
     def test_recorded_real_fixtures_still_match_the_installed_tool(self):
         if self.info.version != "4.14.0":
             self.skipTest(f"fixtures were recorded with fls 4.14.0; installed is {self.info.version}")
-        for name, p in fx.build_all(self.d).items():
+        for name, p in {**fx.build_all(self.d), **{f"q_{n}": p for n, p in fx.build_quality(self.d).items()}}.items():
             r, _ = self.run_on(p)
             self.assertEqual(r.exit_code, int((FIX / f"{name}.exit").read_text()), name)
             self.assertEqual(r.stdout, (FIX / f"{name}.body").read_bytes(), name)

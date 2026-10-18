@@ -487,6 +487,9 @@ class EvidenceService:
                 raise EvidenceIntegrityError(f"evidence {evidence_id} changed between verification and analysis")
             argv = adapter.build_argv(info, inp)
             result = run_isolated(argv, cwd=work, limits=adapter.limits)
+            early = None                      # parsed while the private copy still exists (adapters may read the input, see parse_with_input)
+            if not (result.timed_out or result.output_limit or result.signal is not None):
+                early = adapter.parse_with_input(result, inp)
             shown_argv = [a.replace(work, "<private-copy-dir>") for a in result.argv
                           if not a.endswith("unshare") and a not in ("--net", "--")]
         post = self.verify(principal, evidence_id, "post_job")
@@ -501,7 +504,7 @@ class EvidenceService:
         elif result.signal is not None:
             status, error = "killed", f"terminated by signal {result.signal}"
         else:
-            parsed = adapter.parse(result)
+            parsed = early
             status, error = ("failed", parsed.error) if parsed.failed else ("completed", "")
         run_id = str(uuid.uuid4())
         obs = [Observation(str(uuid.uuid4()), run_id, rec.case_id, evidence_id, o.kind, o.key, o.value_json, finished)
