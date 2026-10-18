@@ -7,7 +7,7 @@
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM argus_worker;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM argus_worker;
 
-GRANT SELECT ON cases, evidence_items, case_access_events, analysis_jobs, schema_migrations, auth_users TO argus_worker;
+GRANT SELECT ON cases, evidence_items, case_access_events, analysis_jobs, analysis_job_inputs, schema_migrations, auth_users TO argus_worker;
 GRANT SELECT (id, subject_id, action, roles_json, at) ON auth_user_events TO argus_worker;
 GRANT SELECT, INSERT ON integrity_checks, custody_events, audit_log, analysis_job_events TO argus_worker;
 GRANT UPDATE (state) ON evidence_items TO argus_worker;     -- quarantine on an integrity failure

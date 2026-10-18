@@ -34,7 +34,8 @@ from pathlib import Path
 from typing import Optional
 
 from argus_core.analysis import identify
-from argus_core.analysis.adapter import ToolInfo
+from argus_core.analysis import partition as P
+from argus_core.analysis.adapter import ObservationData, ToolInfo
 from argus_core.analysis.filetype import KIND_EXT
 from argus_core.auth import ROLE_PERMISSIONS, Permission, Role
 from argus_core.errors import (EvidenceIntegrityError, LeaseLostError, NotFoundError, ToolUnavailableError,
@@ -373,13 +374,34 @@ class Worker:
         if copy_sha != rec.sha256:
             svc.verify_as(self.actor, job.evidence_id, "post_job")
             return self._fail(v, "evidence_changed_before_copy")
+        sel = None
+        if adapter.partition_input:           # resolved against the verified working copy, never against the live store file
+            sel, why = self._select_partition(v, inp)
+            if sel is None:
+                svc.verify_as(self.actor, job.evidence_id, "post_job")
+                svc._anchor(repo.append_audit(svc.clock(), self.actor, "analysis_rejected", "evidence", job.evidence_id,
+                                              {"job_id": job.id, "tool": job.tool, "reason": why[0],
+                                               "partition_artifact_id": job.partition_artifact_id}))
+                return self._fail(v, why[0], detail=why[1][:200])
 
+        run_dir, run_name, view_sha = in_dir, name, None
+        if sel is not None:
+            # the tool gets ONLY the bounded view of the partition (own directory, own file): not the disk, not the other partitions
+            run_dir = ws / "view"
+            run_dir.mkdir(mode=0o755)
+            os.chmod(run_dir, 0o755)
+            run_name = adapter.VIEW_NAME
+            try:
+                view_sha = P.make_view(str(inp), sel, str(run_dir / run_name))
+            except P.PartitionRejected as e:
+                svc.verify_as(self.actor, job.evidence_id, "post_job")
+                return self._fail(v, e.code, detail=e.detail[:200])
         argv = self.backend.argv_for(adapter, ToolInfo("", version, ()) if self.backend.uses_container_paths else adapter.probe(),
-                                     str(in_dir), name)
+                                     str(run_dir), run_name)
         started = svc.clock()
         run_id = str(uuid.uuid4())
         try:
-            sr = self.backend.run(run_id=run_id, argv=argv, input_dir=str(in_dir), limits=adapter.limits, cancel=kill)
+            sr = self.backend.run(run_id=run_id, argv=argv, input_dir=str(run_dir), limits=adapter.limits, cancel=kill)
         except SandboxUnavailable as e:
             return self._release(v, "sandbox_unavailable", {"message": str(e)[:200]})
         except SandboxStartError as e:
@@ -414,7 +436,12 @@ class Worker:
             status, error = "killed", f"terminated by signal {res.signal}"
         else:
             try:
-                parsed = adapter.parse_with_input(res, str(inp))
+                parsed = adapter.parse_with_input(res, str(run_dir / run_name))
+                if sel is not None and not parsed.failed:
+                    parsed.observations.append(ObservationData("metadata", "fs:partition", json.dumps(
+                        {**sel.as_dict(), "evidence_sha256": rec.sha256, "view_sha256": view_sha, "view_method": "bounded_copy_of_the_partition_bytes",
+                         "sector_size_bytes": P.SECTOR, "mmls_run_id": self._partition_run_id(job), "fls_offset_option": "not used (the view starts at the filesystem)"},
+                        sort_keys=True)))
                 bad = self._validate(parsed)
                 status, error = ("failed", bad) if bad else (("failed", parsed.error) if parsed.failed else ("completed", ""))
             except Exception as e:  # noqa: BLE001 - the output is untrusted: a parser blow-up is a failed run
@@ -445,6 +472,30 @@ class Worker:
             self.raw.discard_run(run_id)
             raise
         log.info("job %s finished: run %s status=%s observations=%d", job.id, run_id, status, len(obs))
+
+    def _partition_artifact(self, job):
+        try:
+            art = self.repo.get_artifact(job.partition_artifact_id) if job.partition_artifact_id else None
+        except NotFoundError:
+            art = None
+        if art is None or art.case_id != job.case_id or art.evidence_id != job.evidence_id or art.type != "disk_partition":
+            return None
+        return art
+
+    def _partition_run_id(self, job):
+        art = self._partition_artifact(job)
+        return art.run_id if art else None
+
+    def _select_partition(self, v, src):
+        """Resolve the job's partition against the evidence file about to be copied. -> (selection, None) or (None, (reason, detail))."""
+        job = v.job
+        art = self._partition_artifact(job)
+        if art is None:
+            return None, ("partition_artifact_not_found", "the job's partition artifact is missing, of another case or evidence item, or not a disk_partition")
+        try:
+            return P.resolve(art.id, art.attrs, str(src)), None
+        except P.PartitionRejected as e:
+            return None, (e.code, e.detail)
 
     @staticmethod
     def _validate(parsed) -> str:

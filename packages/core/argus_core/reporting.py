@@ -151,8 +151,14 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
                                    "incomplete or untrusted.")
             if run.truncated:
                 limitations.append(f"Run {run.id}: output was truncated (observation or value size limits).")
-            if run.tool == "sleuthkit" and run.status == "completed":      # a filesystem listing is never reported as complete (Phase 11)
+            if run.tool in ("sleuthkit", "sleuthkit_fls_partition") and run.status == "completed":   # a listing is never reported as complete (Phase 11)
                 q = [json.loads(o.value) for o in obs if o.key == "fls:quality"]
+                if run.tool == "sleuthkit_fls_partition":
+                    pi = [json.loads(o.value) for o in obs if o.key == "fs:partition"]
+                    limitations.append(f"Run {run.id} (sleuthkit_fls_partition on {rec.original_filename}): the listing is of partition "
+                                       f"{pi[0]['slot'] if pi else '(unrecorded)'} only, read from a bounded copy of its bytes"
+                                       + (f" (sectors {pi[0]['start_sector']}..{pi[0]['end_sector']}, view sha256 {pi[0]['view_sha256']})" if pi else "")
+                                       + "; other partitions of the disk are not covered by this run.")
                 if not q:
                     limitations.append(f"Run {run.id} (sleuthkit on {rec.original_filename}): the listing quality was NOT assessed (recorded before "
                                        "quality assessment existed); an exit status of 0 does not establish that the listing is complete.")

@@ -223,7 +223,7 @@ class SleuthKitFlsNormalizer:
     ($OrphanFiles) are not files and yield nothing; entries whose name was not valid UTF-8 yield nothing (the escaped text is not the
     path); `state` is `deleted_marker` only when TSK appended its deletion suffix (see the adapter for the ambiguity); the entry type, size
     and inode are copied, never derived."""
-    name, version, tool = "sleuthkit-fls", "2", "sleuthkit"
+    name, version, tool = "sleuthkit-fls", "3", "sleuthkit"
 
     def normalize(self, item: RunInput):
         run = item.run
@@ -237,6 +237,19 @@ class SleuthKitFlsNormalizer:
                     quality, qobs = q["listing_quality"], o
                 else:
                     notes.append(NormalizationNote(run.id, (o.id,), "fls:quality is not a valid quality record: artifacts carry no listing quality"))
+        part, pobs = None, None                                      # v3: entries listed inside one partition say which one
+        for o in item.observations:
+            if o.key == "fs:partition" and o.kind == "metadata":
+                q = _value(o)
+                if isinstance(q, dict) and isinstance(q.get("artifact_id"), str) and isinstance(q.get("slot"), str) \
+                        and isinstance(q.get("start_sector"), int) and not isinstance(q.get("start_sector"), bool):
+                    part, pobs = q, o
+                else:
+                    notes.append(NormalizationNote(run.id, (o.id,), "fs:partition is not a valid record: no entry is emitted for this run"))
+                    return [], notes
+        if self.tool == "sleuthkit_fls_partition" and part is None:
+            notes.append(NormalizationNote(run.id, (), "partition run without a valid fs:partition observation: no entry is emitted"))
+            return [], notes
         if qobs is None and not any(n.reason.startswith("fls:quality") for n in notes):
             notes.append(NormalizationNote(run.id, (), "run has no fls:quality observation (recorded before Phase 11?): artifacts carry no listing "
                                                       "quality, treat the listing as not assessed"))
@@ -266,17 +279,26 @@ class SleuthKitFlsNormalizer:
                          "state": "deleted_marker" if e.get("deleted_marker") else "listed"}
                 if quality is not None:
                     attrs["listing"] = quality
+                if part is not None:
+                    attrs.update(partition_artifact_id=part["artifact_id"], partition_slot=part["slot"], partition_start_sector=part["start_sector"])
                 attrs = {k: x for k, x in attrs.items() if x is not None}
                 try:
                     arts.append(build_artifact(
                         case_id=run.case_id, evidence_id=run.evidence_id, run_id=run.id, source_kind="observation",
-                        observation_ids=(o.id,) + ((qobs.id,) if qobs is not None else ()), type_="filesystem_timestamp", attrs=attrs,
+                        observation_ids=(o.id,) + ((qobs.id,) if qobs is not None else ()) + ((pobs.id,) if pobs is not None else ()),
+                        type_="filesystem_timestamp", attrs=attrs,
                         time=tv.as_dict(), raw=({"key": o.key, "value": e},),   # the (large) quality record is cited by id only
                         normalizer=self.name, normalizer_version=self.version, tool=run.tool,
                         tool_version=run.tool_version, record_ref=f"fls:inode:{e.get('inode')}", index=i))
                 except ValidationError as err:
                     notes.append(NormalizationNote(run.id, (o.id,), f"filesystem_timestamp: {err}"))
         return arts, notes
+
+
+class SleuthKitFlsPartitionNormalizer(SleuthKitFlsNormalizer):
+    """Same rules as `sleuthkit-fls` for the runs of `sleuthkit_fls_partition`; every artifact also carries the partition it was listed in (the
+    `fs:partition` observation is cited, and is required: without it nothing is emitted)."""
+    name, version, tool = "sleuthkit-fls-partition", "1", "sleuthkit_fls_partition"
 
 
 class SleuthKitMmlsNormalizer:
@@ -326,4 +348,4 @@ class SleuthKitMmlsNormalizer:
 
 
 def default_normalizers() -> list:
-    return [EvidenceRecordNormalizer(), ExifToolNormalizer(), QpdfNormalizer(), SleuthKitFlsNormalizer(), SleuthKitMmlsNormalizer()]
+    return [EvidenceRecordNormalizer(), ExifToolNormalizer(), QpdfNormalizer(), SleuthKitFlsNormalizer(), SleuthKitMmlsNormalizer(), SleuthKitFlsPartitionNormalizer()]

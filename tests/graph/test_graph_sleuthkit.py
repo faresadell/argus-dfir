@@ -60,7 +60,7 @@ class RealFlsGraph(GraphCase):
         self.assertEqual(len(arts), 4)
         m = [x for x in arts if x.time["field"] == "mtime"][0]
         self.assertEqual((m.time["utc"], m.time["basis"], m.time["original"]), ("2024-05-01T10:00:00.000000Z", "epoch_utc", "1714557600"))
-        self.assertEqual((m.tool, m.tool_version, m.schema_version), ("sleuthkit", self.info.version, 3))
+        self.assertEqual((m.tool, m.tool_version, m.schema_version), ("sleuthkit", self.info.version, 5))   # Phase 12: filesystem_timestamp type version 3 -> 5 (new partition attributes)
         dele = [x for x in self.fs_arts() if x.attrs["path"] == "/same.bin"]
         self.assertTrue(dele and all(x.attrs["state"] == "deleted_marker" for x in dele))
         self.assertTrue(m.observation_ids)                                                    # artifact -> observation -> run chain

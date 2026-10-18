@@ -10,7 +10,7 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM argus_api;
 GRANT SELECT, INSERT ON cases, evidence_items, integrity_checks, custody_events, audit_log, case_access_events,
   findings, finding_observations, finding_reviews, reports,
   auth_users, auth_user_events, auth_sessions, auth_session_revocations, auth_login_attempts,
-  analysis_jobs, analysis_job_events TO argus_api;
+  analysis_jobs, analysis_job_events, analysis_job_inputs TO argus_api;
 -- Only the quarantine flag may be updated; every other column is immutable (also enforced by trigger).
 GRANT UPDATE (state) ON evidence_items TO argus_api;
 -- Results written by workers: read only.

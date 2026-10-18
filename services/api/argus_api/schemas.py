@@ -53,6 +53,9 @@ class MemberIn(In):
 
 class AnalysisIn(In):
     tool: str = Field(default="exiftool", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    partition_artifact_id: Optional[str] = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$",
+                                                 description="Only for tools that analyse one partition of a disk image (sleuthkit_fls_partition): the "
+                                                             "`disk_partition` artifact of THIS evidence item to analyse. Refused for other tools.")
 
 
 class FindingIn(In):
@@ -220,6 +223,7 @@ class JobOut(BaseModel):
     updated_at: str
     finished_at: Optional[str] = None
     run_id: Optional[str] = None
+    partition_artifact_id: Optional[str] = None
     error: Optional[dict[str, str]] = None
 
 

@@ -398,7 +398,8 @@ class EvidenceService:
 
     # ---- analysis jobs (durable queue; execution happens in the worker, never in this process) ----------------------
     @requires(Permission.ANALYSIS_RUN, "evidence", "evidence_id")
-    def submit_analysis(self, principal: Principal, evidence_id: str, tool: str = "exiftool") -> JobView:
+    def submit_analysis(self, principal: Principal, evidence_id: str, tool: str = "exiftool",
+                        partition_artifact_id: Optional[str] = None) -> JobView:
         actor = principal.actor_id
         rec = self.repo.get_evidence(evidence_id)
         try:
@@ -413,11 +414,42 @@ class EvidenceService:
         if row.get("state") == "unavailable":
             self._reject_analysis(actor, evidence_id, tool, "tool_unavailable")
             raise ToolUnavailableError(f"{tool} is reported unavailable by every worker: {row.get('reason', '')}")
+        if adapter.partition_input:
+            self._check_partition_request(actor, rec, tool, partition_artifact_id)
+        elif partition_artifact_id is not None:
+            self._reject_analysis(actor, evidence_id, tool, "partition_not_applicable")
+            raise ValidationError(f"tool {tool!r} does not take a partition")
         job = AnalysisJob(str(uuid.uuid4()), rec.case_id, evidence_id, tool, adapter.profile, actor, self.clock(),
-                          self.job_max_attempts)
+                          self.job_max_attempts, partition_artifact_id if adapter.partition_input else None)
         view, created, appended = self.repo.submit_job(job, max_queued=self.max_queued_jobs)
         self._anchor(appended)
         return view
+
+    def _check_partition_request(self, actor: str, rec, tool: str, artifact_id) -> None:
+        """A partition job must name a CURRENT `disk_partition` artifact of this very evidence item. A missing artifact, one of another case or of
+        another evidence item all give the same refusal (no oracle across cases). Whether the partition is really usable is decided again by the
+        worker against the actual bytes (analysis/partition.py); this only keeps obviously bad requests out of the queue."""
+        from .analysis import partition as P
+        from .graph.freshness import Freshness
+
+        def refuse(reason: str, msg: str):
+            self._reject_analysis(actor, rec.id, tool, reason)
+            raise ValidationError(msg)
+        if not isinstance(artifact_id, str) or not artifact_id or len(artifact_id) > 128:
+            refuse("partition_artifact_required", f"tool {tool!r} requires a partition_artifact_id")
+        try:
+            art = self.repo.get_artifact(artifact_id)
+        except NotFoundError:
+            art = None
+        if art is None or art.case_id != rec.case_id or art.evidence_id != rec.id or art.type != "disk_partition":
+            refuse("partition_artifact_not_found", "partition artifact not found in this evidence item")
+        try:
+            P.validate_attrs(art.attrs)
+        except P.PartitionRejected as e:
+            refuse(f"partition_{e.code}", f"the partition cannot be analysed: {e.code}")
+        status = Freshness(self.repo, rec.case_id).artifact(art)["status"]
+        if status not in ("current", "stale"):       # `stale` only means the graph run is older than newer data; `superseded` / unavailable are refused
+            refuse("partition_artifact_not_usable", f"the partition artifact is {status}; recompute the graph and select the current one")
 
     @requires(Permission.ANALYSIS_READ, "job", "job_id")
     def get_job(self, principal: Principal, job_id: str) -> JobView:
@@ -456,6 +488,9 @@ class EvidenceService:
         except ValidationError as e:
             self._reject_analysis(actor, evidence_id, str(tool)[:64], "tool_not_integrated")
             raise
+        if adapter.partition_input:
+            self._reject_analysis(actor, evidence_id, tool, "partition_job_requires_worker")
+            raise ValidationError(f"tool {tool!r} runs only as a worker job on a selected partition (submit_analysis)")
         try:
             info = adapter.probe()
         except ToolUnavailableError as e:

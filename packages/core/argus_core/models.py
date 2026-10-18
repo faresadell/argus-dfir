@@ -207,6 +207,7 @@ class AnalysisJob:
     requested_by: str
     created_at: str
     max_attempts: int = 3
+    partition_artifact_id: Optional[str] = None   # Phase 12: set only for jobs that analyse one partition of a disk image
 
 
 @dataclass(frozen=True)

@@ -147,3 +147,7 @@ Everything runs against the real service, repositories (SQLite and PostgreSQL 16
 - Whole-case computation in memory: no incremental graph and no size ceiling beyond the report caps; very large cases are untested.
 - Rules are exact-match and conservative; they will miss real relationships (fuzzy paths, renamed files, clock skew beyond the window).
 - Compatibility: new UNIQUE constraints on shared tables and report format v2 (consumers must tolerate the additional `correlations` key).
+
+## 8f. Partition-aware filesystem entries (Phase 12)
+`SCHEMA_VERSION` is 5. `filesystem_timestamp` gains `partition_artifact_id`, `partition_slot`, `partition_start_sector` (identity includes `partition_start_sector`, `since` 5). Normalizer `sleuthkit-fls` is v3 (reads `fs:partition`; a run of the partition tool without a valid `fs:partition` observation yields nothing plus a note) and the new `sleuthkit-fls-partition` v1 handles tool `sleuthkit_fls_partition`. Entries are linked to the evidence, the partition artifact and the run, and cite the `fs:partition` and quality observations.
+Freshness: because the type version and the normalizer version changed, graph runs made before Phase 12 become `stale` on the next compute; their rows are marked `superseded` and kept (history stays available). The current run is chosen by the deterministic `seq` order, not by wall-clock. A failed rerun records no graph and leaves the previous valid one current. Correlation is not causation: partition membership of an entry is a source fact, not a conclusion about a user's action.

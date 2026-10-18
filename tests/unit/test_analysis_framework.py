@@ -177,7 +177,7 @@ class RegistryTests(unittest.TestCase):
             reg.get("not-a-tool")
         # Phase 10: sleuthkit moved from planned to integrated (real execution is tested in tests/isolation/test_worker_sleuthkit.py)
         self.assertEqual(set(PLANNED), {"volatility3", "yara", "tshark", "autopsy", "plaso", "kape", "ftk-imager"})
-        self.assertEqual({"exiftool", "qpdf", "sleuthkit", "sleuthkit_mmls"}, set(reg.names()))   # Phase 11: mmls on DOS/MBR images
+        self.assertEqual({"exiftool", "qpdf", "sleuthkit", "sleuthkit_mmls", "sleuthkit_fls_partition"}, set(reg.names()))   # Phase 11 mmls, Phase 12 partition-aware fls
 
     def test_status_never_marks_planned_tools_integrated(self):
         rows = {r["tool"]: r for r in default_registry().status()}

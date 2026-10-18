@@ -109,3 +109,33 @@ statement; the Python `PostgresRepository` itself still has NOT been run with a 
 `inprocess_analysis=False` (the API and the worker both construct the service that way). Server-side execution is the job queue plus the
 worker in `docs/spec/WORKER.md`: the same verify -> identify -> copy -> run -> verify -> record sequence, but the tool runs in a per-job runc
 container, results and job state are recorded in one transaction, and tool availability is reported by workers.
+
+## Partition-aware `fls` (Phase 12, tool `sleuthkit_fls_partition`)
+Lists the files of ONE primary ext2/3/4 partition of a DOS/MBR disk image. Input: an evidence item of kind `mbr_disk` plus `partition_artifact_id` (a `disk_partition` artifact made by the `sleuthkit_mmls` workflow). Command in the sandbox is the SAME argument array as the whole-image adapter (`/opt/fls/fls -m / -r -p <view>`, no shell, runc, both seccomp modes, no network); profile `sleuthkit-fls-partition`.
+
+**Offset units (measured with the real 4.14.0 tool, tests/integration/test_partition_real.py).** `fls -o N` counts SECTORS of the size given by `-b` (default 512), NOT bytes: `fls -o <start_sector>` on the whole disk prints exactly what `fls` prints on the extracted partition. ARGUS never passes `-o`: the worker writes a bounded view file and `fls` sees only the view, so no user-controlled number reaches a command line.
+
+**Supported layouts (only these).** Scheme `dos`, 512-byte sectors, primary entries 0-3 of table 0, partition type 0x83 AND an ext superblock magic (0xEF53 at byte 1080 of the partition). The type code alone never classifies a partition. Everything else is refused (fail closed), with a stable code:
+
+| code | meaning |
+|---|---|
+| `bad_partition_metadata` | missing/wrong-type/negative/zero/overflowing/bool value, or start+length-1 != end |
+| `unsupported_scheme_or_sector_size` | not `dos` or not 512-byte sectors (4096-byte sectors unsupported) |
+| `logical_partition_unsupported` | table != 0, entry > 3, or an extended container (0x05/0x0F/0x85) |
+| `partition_in_mbr` | starts at sector 0 |
+| `partition_start_beyond_evidence` / `partition_end_beyond_evidence` | start (or end) outside the real file size |
+| `partition_too_large` | larger than the 8 GiB view limit |
+| `mbr_unreadable` / `mbr_mismatch` | no 0x55AA MBR in the verified copy / the MBR does not hold the same start, length, type for that entry |
+| `overlapping_partitions` | overlaps ANY other non-empty MBR entry |
+| `unsupported_partition_type` | type is not 0x83 |
+| `not_ext_filesystem` | no ext magic at the partition start (e.g. type 0x83 over zeros) |
+| `evidence_read_failed` | short or failed read |
+Not supported, not silently added: GPT, NTFS/FAT, E01/AFF, deleted-partition recovery, repair, carving.
+
+**Validation points.** (1) at submission (API/service): artifact exists in the same case and for the same evidence, type `disk_partition`, attributes pass `validate_attrs`, freshness `current` or `stale` (not `superseded`); refusals are audited with a reason; cross-case and missing ids are indistinguishable. (2) in the worker, against the evidence copy it just hash-verified: independent MBR re-read, bounds with Python integers, overlap, type + magic. The artifact is only a request, never an authority.
+
+**Bounded view.** A new file `view/partition.img` (O_EXCL, mode 0444, own directory) holding exactly `length_bytes` from `start_byte`; its sha256 is recorded. The evidence and the working copy are only read (evidence hash verified before and after; temp files removed after success, failure, timeout and cancellation).
+
+**Provenance and quality.** Observation `fs:partition` (artifact id, slot, type, start/length/end sectors and bytes, evidence sha256, view sha256, `view_method`, mmls run id, `fls_offset_option`). `fls:quality`/`listing` are inherited and refer to the VIEW (superblock and size of the partition): `completeness_verified` is always false and `no_issue_detected` is not proof of health or completeness. Reports state that only that partition was listed.
+
+**Limits.** One partition per job; other partitions of the disk are not covered. The partition metadata is checked, not the correctness of the filesystem inside beyond what `fls` reports. A failed or rejected job creates no artifacts and never replaces earlier results. Reproducible setup: `tests/support_partition_fixtures.py` assembles MBR disks with genuine `mke2fs` ext2/3/4 partitions (the MBR is written by the builder, not by fdisk, and is labelled synthetic); `fls` output is real.

@@ -181,7 +181,7 @@ BASE_FILES = {                       # path -> (content, mtime/atime epoch)
 }
 
 
-def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", inodes=None) -> Path:
+def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", inodes=None, fstype="ext4") -> Path:
     """A REAL ext4 image built by the system mke2fs/debugfs (no journal, 1 KiB blocks, fixed UUID and hash seed, E2FSPROGS_FAKE_TIME), so the
     same inputs give the same bytes. `files`: {relative path: (content, epoch seconds used as atime and mtime)}; `delete`: paths removed with
     debugfs after creation (their inodes stay, unallocated); `links`: {name: target}. ctime is set explicitly with debugfs because mke2fs -d
@@ -211,8 +211,8 @@ def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", 
         if path.exists():
             path.unlink()
         extra = ["-N", str(inodes)] if inodes else []
-        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "1024", *extra, "-U", "11111111-2222-3333-4444-555555555555",
-                        "-E", "hash_seed=11111111-2222-3333-4444-555555555555", "-O", "^has_journal", "-d", str(src), str(path), size],
+        subprocess.run(["mke2fs", "-q", "-F", "-t", fstype, "-b", "1024", *extra, "-U", "11111111-2222-3333-4444-555555555555",
+                        "-E", "hash_seed=11111111-2222-3333-4444-555555555555", *(["-O", "^has_journal"] if fstype != "ext3" else []), "-d", str(src), str(path), size],
                        check=True, env=env, capture_output=True)
         cmds = []
         every = [rel for _p, _t, rel in paths] + list((links or {}))

@@ -202,6 +202,14 @@ CREATE TABLE IF NOT EXISTS analysis_jobs(
   created_at TEXT NOT NULL, max_attempts INTEGER NOT NULL CHECK(max_attempts BETWEEN 1 AND 10));
 CREATE INDEX IF NOT EXISTS analysis_jobs_evidence ON analysis_jobs(evidence_id);
 
+CREATE TABLE IF NOT EXISTS analysis_job_inputs(
+  job_id TEXT PRIMARY KEY REFERENCES analysis_jobs(id), case_id TEXT NOT NULL, evidence_id TEXT NOT NULL,
+  partition_artifact_id TEXT NOT NULL CHECK(length(partition_artifact_id) BETWEEN 1 AND 128));
+CREATE TRIGGER IF NOT EXISTS analysis_job_inputs_no_update BEFORE UPDATE ON analysis_job_inputs
+  BEGIN SELECT RAISE(ABORT,'analysis_job_inputs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS analysis_job_inputs_no_delete BEFORE DELETE ON analysis_job_inputs
+  BEGIN SELECT RAISE(ABORT,'analysis_job_inputs is append-only'); END;
+
 CREATE TABLE IF NOT EXISTS analysis_job_events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES analysis_jobs(id),
   state TEXT NOT NULL CHECK(state IN ('queued','running','heartbeat','cancel_requested','cancelled','succeeded','failed')),

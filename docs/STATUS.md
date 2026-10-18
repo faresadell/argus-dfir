@@ -99,3 +99,11 @@ All modules: NOT STARTED. None may be marked Supported or Partial until a test p
 - `completeness_verified` is always false: exit status 0 never means "complete". Corruption that leaves the counters consistent (e.g. a changed mtime) is NOT detected.
 - NOT implemented: files inside partitions, GPT, E01/AFF, NTFS/FAT, 4096-byte sectors, content hashing, Volatility/TShark/Plaso.
 - Full regression at commit d760780 (code identical to the final HEAD; only this line differs): 1123 tests, 0 failures, 0 skips (unit 164, integration 229, security 70, isolation 143, worker 202, graph 229, e2e 18, api 68). Baseline at 59e5df8 was 1033.
+
+## Phase 12 (partition-aware filesystem forensics; branch feature/phase12-partition-aware-filesystems) - NOT production-ready
+- Implemented: tool `sleuthkit_fls_partition` for primary 0x83 ext2/3/4 partitions of DOS/MBR images (512-byte sectors) via a bounded read-only view; strict validation with 13 documented rejection codes; migration 0008 (`analysis_job_inputs`); graph schema 5 (partition attributes), normalizer `sleuthkit-fls` v3 and `sleuthkit-fls-partition` v1; API field `partition_artifact_id`; report limitation text.
+- `fls -o` is in sectors (measured); the design avoids the offset option entirely.
+- NOT implemented: GPT, extended/logical partitions, NTFS/FAT, E01/AFF, 4096-byte sectors, deleted-partition recovery, repair, carving, a frontend, AI conclusions. One partition per job.
+- Limits: `completeness_verified` always false; MBR in fixtures is synthetic (built by test code), filesystems and `fls` output are real; the view is a copy (up to 8 GiB), so very large partitions are untested.
+- Pre-Phase-12 graph runs become stale after upgrade (history kept).
+- Review ledger: docs/spec/PHASE12_REVIEW.md. Final regression numbers: see that file.

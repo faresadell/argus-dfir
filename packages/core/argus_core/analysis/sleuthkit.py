@@ -292,3 +292,15 @@ class SleuthKitFlsAdapter(ToolAdapter):
         if warn:
             out.append(ObservationData("tool_message", "fls:warnings", json.dumps(warn[:MAX_VALUE_CHARS], ensure_ascii=False)))
         return ParsedOutput(out, False, "", truncated)
+
+
+class SleuthKitPartitionFlsAdapter(SleuthKitFlsAdapter):
+    """Phase 12: the SAME `fls` invocation, but on a bounded read-only VIEW holding exactly one validated ext partition of a DOS/MBR disk image
+    (see partition.py). The view is a separate file, so no offset option exists: the command line is identical to the whole-image one. The kind it
+    accepts is the disk (`mbr_disk`); the worker, not this class, resolves the partition and builds the view. Parsing and result-quality checks are
+    inherited unchanged and run against the view (its superblock and its size, i.e. the partition's size)."""
+    name = "sleuthkit_fls_partition"
+    supported_kinds = frozenset({"mbr_disk"})
+    profile = "sleuthkit-fls-partition"
+    partition_input = True
+    VIEW_NAME = "partition.img"

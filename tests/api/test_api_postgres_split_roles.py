@@ -14,6 +14,7 @@ import test_api_graph as gr  # noqa: E402
 import test_api_graph_freshness as gf  # noqa: E402
 import test_api_sleuthkit as sk  # noqa: E402
 import test_api_mmls as mm  # noqa: E402
+import test_api_partition as pa  # noqa: E402
 
 try:
     import psycopg  # noqa: F401
@@ -92,6 +93,10 @@ class SplitPgMmls(SplitPgMixin, mm.MmlsApi):
     """Real MBR disk images -> mmls in the worker -> graph -> API over real HTTP with split API/worker roles on PostgreSQL 16."""
 
 
-del wf, gr, gf, sk, mm
+class SplitPgPartition(SplitPgMixin, pa.PartitionApi):
+    """Partition-aware analysis (mmls -> graph -> partition job -> fls on a bounded view -> graph) over real HTTP, split API/worker roles, PostgreSQL 16."""
+
+
+del wf, gr, gf, sk, mm, pa
 if __name__ == "__main__":
     unittest.main()

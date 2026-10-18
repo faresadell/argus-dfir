@@ -1,4 +1,4 @@
-"""Normalized artifact model, schema version 4 (2 added `filesystem_timestamp` and the basis `epoch_utc`; 3 added its attribute `listing`, the quality of the filesystem listing it came from; 4 added `disk_partition`).
+"""Normalized artifact model, schema version 4 (2 added `filesystem_timestamp` and the basis `epoch_utc`; 3 added its attribute `listing`, the quality of the filesystem listing it came from; 4 added `disk_partition`; 5 added the partition attributes of `filesystem_timestamp`).
 
 An artifact is ONE normalized statement derived from recorded evidence ("this record says X"), never a conclusion. Rules:
   * Only the attribute names listed per type exist; unknown names are refused (no invented fields). A value that is not known is
@@ -25,7 +25,7 @@ from typing import Any, Callable, Optional
 from ..errors import ValidationError
 from .timeutil import BASES
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 _NS = uuid.UUID("6b1d1e8e-5a8c-4b0e-9a55-0a4c1e6f8d11")   # fixed: ids are reproducible across runs and hosts
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _HEX = {"sha256": re.compile(r"^[0-9a-f]{64}$"), "sha1": re.compile(r"^[0-9a-f]{40}$"), "md5": re.compile(r"^[0-9a-f]{32}$")}
@@ -105,8 +105,12 @@ TYPES: dict[str, dict] = {
     "filesystem_timestamp": {"attrs": {"path": _text(4096), "inode": _int(0, 2**63 - 1), "entry_type": _enum("file", "directory", "symlink", "other"),
                                         "meaning": _text(255), "size_bytes": _int(0, 2**63 - 1), "fs_type": _enum("ext"),
                                         "state": _enum("listed", "deleted_marker"),
-                                        "listing": _enum("no_issue_detected", "uncertain", "known_incomplete")},
-                             "identity": ("path", "inode", "meaning"), "required": ("path", "inode", "meaning"), "since": 3},
+                                        "listing": _enum("no_issue_detected", "uncertain", "known_incomplete"),
+                                        # Phase 12: set only for entries listed inside ONE partition of a disk image
+                                        "partition_artifact_id": _text(128), "partition_slot": _text(16),
+                                        "partition_start_sector": _int(1, 2**48)},
+                             "identity": ("path", "inode", "meaning", "partition_start_sector"), "required": ("path", "inode", "meaning"),
+                             "since": 5},
     # one row of a partition table as printed by mmls for a raw disk image (the table's statement, not a verified partition or filesystem)
     "disk_partition": {"attrs": {"scheme": _enum("dos"), "table": _int(0, 255), "entry": _int(0, 255), "type_code": _int(0, 255),
                                   "description": _text(200), "start_sector": _int(0, 2**48), "end_sector": _int(0, 2**48),

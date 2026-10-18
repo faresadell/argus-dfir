@@ -231,7 +231,7 @@ class Normalizer(unittest.TestCase):
                                                                                            "2024-05-01T10:00:00.000000Z", "epoch_utc"))
         self.assertEqual((m.attrs["inode"], m.attrs["entry_type"], m.attrs["size_bytes"], m.attrs["state"], m.attrs["fs_type"]),
                          (14, "file", 6, "listed", "ext"))
-        self.assertEqual((m.tool, m.tool_version, m.normalizer, m.schema_version, m.record_ref), ("sleuthkit", "4.14.0", "sleuthkit-fls", 3, "fls:inode:14"))
+        self.assertEqual((m.tool, m.tool_version, m.normalizer, m.schema_version, m.record_ref), ("sleuthkit", "4.14.0", "sleuthkit-fls", 5, "fls:inode:14"))
         self.assertEqual(m.raw[0]["key"].startswith("fls:entry:"), True)
         self.assertEqual(len(m.observation_ids), 2)
         self.assertFalse([x for x in arts if x.attrs["path"].startswith("/$Orphan")])                # virtual entry: nothing

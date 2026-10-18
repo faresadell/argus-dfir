@@ -219,7 +219,7 @@ def h_audit_verify(c: Ctx):
 # ---- analysis ------------------------------------------------------------------------------------------------------------------
 def h_analysis_create(c: Ctx):
     """Authorizes and enqueues. Nothing is executed in this process: a worker claims the job later."""
-    return _job(c.svc.submit_analysis(c.principal, c.params["evidence_id"], c.body.tool))
+    return _job(c.svc.submit_analysis(c.principal, c.params["evidence_id"], c.body.tool, c.body.partition_artifact_id))
 
 
 _TERMINAL = ("succeeded", "failed", "cancelled")
@@ -232,7 +232,7 @@ def _job(v):
     return S.JobOut(id=v.job.id, evidence_id=v.job.evidence_id, tool=v.job.tool, profile=v.job.profile,
                     status=v.status, attempt=v.attempt, max_attempts=v.job.max_attempts, created_at=v.job.created_at,
                     updated_at=v.updated_at, finished_at=v.updated_at if v.status in _TERMINAL else None,
-                    run_id=v.run_id, error=err).model_dump(mode="json")
+                    run_id=v.run_id, partition_artifact_id=v.job.partition_artifact_id, error=err).model_dump(mode="json")
 
 
 def h_job_get(c: Ctx):

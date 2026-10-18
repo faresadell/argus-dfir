@@ -84,7 +84,7 @@ class SleuthKitApi(ApiTestCase):
         m = [a for a in arts if a["attrs"]["path"] == "/docs/a.txt" and a["time"]["field"] == "mtime"]
         self.assertEqual(len(m), 2)                                                                  # one per image
         self.assertEqual({(a["time"]["utc"], a["time"]["basis"], a["schema_version"]) for a in m},
-                         {("2024-05-01T10:00:00.000000Z", "epoch_utc", 3)})
+                         {("2024-05-01T10:00:00.000000Z", "epoch_utc", 5)})
         prov = self.call("GET", f"/v1/artifacts/{m[0]['id']}/provenance", "alice").json()
         self.assertEqual(prov["tool"], {"name": "sleuthkit", "version": runs[0]["tool_version"]})
         self.assertNotIn("rootfs", str(prov).lower())                                                # provenance stays an allowlist

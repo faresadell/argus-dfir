@@ -40,6 +40,7 @@ class ToolAdapter(abc.ABC):
     limits: Limits = Limits()
     license_note: str = "not assessed"
     profile: str = ""   # server-side execution profile name; clients never choose it
+    partition_input: bool = False   # Phase 12: the job also names ONE disk_partition artifact; the worker runs the tool on a bounded view of it
 
     def accepts(self, ft: FileType) -> bool:
         return ft.kind in self.supported_kinds

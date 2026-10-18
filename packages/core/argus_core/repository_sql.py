@@ -514,11 +514,12 @@ class SqlRepositoryBase(GraphRepositoryMixin):
     # strings: they are always UTC ISO-8601 with microseconds and +00:00 (service clock), which sorts chronologically.
     # ======================================================================================================================
     _JOB_COLS = "id,case_id,evidence_id,tool,profile,requested_by,created_at,max_attempts"
+    _JOB_READ = _JOB_COLS + ",(SELECT i.partition_artifact_id FROM analysis_job_inputs i WHERE i.job_id=analysis_jobs.id)"
     _EV_COLS = "state,at,worker,attempt,lease_expires_at,available_at,run_id,detail_json"
     _LATEST = "(SELECT MAX(x.id) FROM analysis_job_events x WHERE x.job_id=e.job_id)"
 
     def _view(self, tx, job_id: str) -> JobView:
-        j = tx.execute(f"SELECT {self._JOB_COLS} FROM analysis_jobs WHERE id=?", (job_id,)).fetchone()
+        j = tx.execute(f"SELECT {self._JOB_READ} FROM analysis_jobs WHERE id=?", (job_id,)).fetchone()
         if j is None:
             raise NotFoundError(f"job not found: {job_id}")
         e = tx.execute(f"SELECT {self._EV_COLS} FROM analysis_job_events WHERE job_id=? ORDER BY id DESC LIMIT 1",
@@ -551,11 +552,15 @@ class SqlRepositoryBase(GraphRepositoryMixin):
             ev = tx.execute("SELECT case_id FROM evidence_items WHERE id=?", (job.evidence_id,)).fetchone()
             if ev is None or ev[0] != job.case_id:
                 raise NotFoundError("evidence not found in this case")
+            if job.partition_artifact_id is not None:
+                art = tx.execute("SELECT case_id,evidence_id,type FROM artifacts WHERE id=?", (job.partition_artifact_id,)).fetchone()
+                if art is None or art[0] != job.case_id or art[1] != job.evidence_id or art[2] != "disk_partition":
+                    raise NotFoundError("partition artifact not found in this evidence item")      # same answer for missing and cross-case
             for (jid,) in tx.execute("SELECT id FROM analysis_jobs WHERE evidence_id=? AND tool=?",
                                      (job.evidence_id, job.tool)).fetchall():
                 v = self._view(tx, jid)
-                if v.state not in JOB_TERMINAL:  # one active job per (evidence, tool): no duplicate execution
-                    return v, False, []
+                if v.state not in JOB_TERMINAL and v.job.partition_artifact_id == job.partition_artifact_id:
+                    return v, False, []  # one active job per (evidence, tool, partition): no duplicate execution
             active = tx.execute(
                 "SELECT COUNT(*) FROM analysis_jobs j WHERE (SELECT e.state FROM analysis_job_events e WHERE "
                 "e.job_id=j.id ORDER BY e.id DESC LIMIT 1) NOT IN ('cancelled','succeeded','failed')").fetchone()[0]
@@ -564,9 +569,13 @@ class SqlRepositoryBase(GraphRepositoryMixin):
             tx.execute(f"INSERT INTO analysis_jobs({self._JOB_COLS}) VALUES (?,?,?,?,?,?,?,?)",
                        (job.id, job.case_id, job.evidence_id, job.tool, job.profile, job.requested_by, job.created_at,
                         job.max_attempts))
+            if job.partition_artifact_id is not None:
+                tx.execute("INSERT INTO analysis_job_inputs(job_id,case_id,evidence_id,partition_artifact_id) VALUES (?,?,?,?)",
+                           (job.id, job.case_id, job.evidence_id, job.partition_artifact_id))
             self._event(tx, None, job.id, "queued", job.created_at, job.requested_by, available=job.created_at)
             tx.audit(job.created_at, job.requested_by, "job_submitted", "evidence", job.evidence_id,
-                     {"job_id": job.id, "tool": job.tool, "profile": job.profile})
+                     {"job_id": job.id, "tool": job.tool, "profile": job.profile,
+                      **({"partition_artifact_id": job.partition_artifact_id} if job.partition_artifact_id else {})})
             view = self._view(tx, job.id)
         return view, True, tx.appended
 

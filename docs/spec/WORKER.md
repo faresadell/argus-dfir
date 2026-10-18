@@ -195,3 +195,6 @@ are not retried; at most 3 attempts. The worker DB role needs the grants in `dep
 
 ## 12. Phase 11 notes
 Adapters may implement `parse_with_input(result, input_path)`; the worker calls it with the private working copy (before the copy is removed) so that facts about the input that the tool does not report (superblock, MBR) are recorded as `fls:quality` / `mmls:quality`. Fixed: the run's `tool_path` for single-binary tools was recorded as the first command-line argument (e.g. `runc:-f`); it is now the `/opt/<tool>/<tool>` path inside the rootfs. A rootfs built without `--mmls` makes `sleuthkit_mmls` report `unavailable` (jobs refused, never faked).
+
+## 13. Phase 12 notes
+Adapters with `partition_input = True` make the worker resolve the job's `analysis_job_inputs` row: it reads the `disk_partition` artifact, re-validates it against the hash-verified private copy (`argus_core.analysis.partition.resolve`), writes the view, runs the backend with the view as input directory and passes the view to `parse_with_input`. On a rejection it runs the post-job evidence verification, audits `analysis_rejected` (reason and partition id) and fails the job without a run. The worker DB role only has SELECT on `analysis_job_inputs`; the API role has SELECT and INSERT; the table is append-only (triggers). The rootfs is unchanged (the same `/opt/fls/fls`).
