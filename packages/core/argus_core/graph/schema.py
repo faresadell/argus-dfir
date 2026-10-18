@@ -1,4 +1,4 @@
-"""Normalized artifact model, schema version 3 (2 added `filesystem_timestamp` and the basis `epoch_utc`; 3 added its attribute `listing`, the quality of the filesystem listing it came from).
+"""Normalized artifact model, schema version 4 (2 added `filesystem_timestamp` and the basis `epoch_utc`; 3 added its attribute `listing`, the quality of the filesystem listing it came from; 4 added `disk_partition`).
 
 An artifact is ONE normalized statement derived from recorded evidence ("this record says X"), never a conclusion. Rules:
   * Only the attribute names listed per type exist; unknown names are refused (no invented fields). A value that is not known is
@@ -25,7 +25,7 @@ from typing import Any, Callable, Optional
 from ..errors import ValidationError
 from .timeutil import BASES
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _NS = uuid.UUID("6b1d1e8e-5a8c-4b0e-9a55-0a4c1e6f8d11")   # fixed: ids are reproducible across runs and hosts
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _HEX = {"sha256": re.compile(r"^[0-9a-f]{64}$"), "sha1": re.compile(r"^[0-9a-f]{40}$"), "md5": re.compile(r"^[0-9a-f]{32}$")}
@@ -70,6 +70,14 @@ def _enum(*allowed: str) -> Callable[[Any], str]:
     return v
 
 
+def _enum_int(*allowed: int) -> Callable[[Any], int]:
+    def v(x):
+        if isinstance(x, bool) or x not in allowed:
+            raise ValidationError(f"one of {allowed} required")
+        return x
+    return v
+
+
 # type -> (attribute validators, identity attributes used for the fingerprint, required attributes)
 TYPES: dict[str, dict] = {
     "file": {"attrs": {"sha256": _hex("sha256"), "sha1": _hex("sha1"), "md5": _hex("md5"), "size_bytes": _int(0, 2**63 - 1),
@@ -99,6 +107,13 @@ TYPES: dict[str, dict] = {
                                         "state": _enum("listed", "deleted_marker"),
                                         "listing": _enum("no_issue_detected", "uncertain", "known_incomplete")},
                              "identity": ("path", "inode", "meaning"), "required": ("path", "inode", "meaning"), "since": 3},
+    # one row of a partition table as printed by mmls for a raw disk image (the table's statement, not a verified partition or filesystem)
+    "disk_partition": {"attrs": {"scheme": _enum("dos"), "table": _int(0, 255), "entry": _int(0, 255), "type_code": _int(0, 255),
+                                  "description": _text(200), "start_sector": _int(0, 2**48), "end_sector": _int(0, 2**48),
+                                  "length_sectors": _int(1, 2**48), "sector_size_bytes": _enum_int(512),
+                                  "table_quality": _enum("no_issue_detected", "uncertain", "known_incomplete")},
+                       "identity": ("scheme", "table", "entry", "start_sector", "length_sectors"),
+                       "required": ("scheme", "table", "entry", "start_sector", "end_sector", "length_sectors", "sector_size_bytes"), "since": 4},
 }
 # types for which a `time` block is mandatory (the record IS a time statement) / optional for the rest
 TIME_REQUIRED = frozenset({"content_timestamp", "filesystem_timestamp"})

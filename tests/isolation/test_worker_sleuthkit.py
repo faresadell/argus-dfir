@@ -73,6 +73,36 @@ class FlsInRunc(WorkerCase):
         self.assertEqual(self.svc.repo.observations_for_run(run.id), [])
         self.assertEqual(run.evidence_sha256_before, run.evidence_sha256_after)
 
+    def test_damaged_image_quality_observation_is_persisted_from_the_sandboxed_run(self):
+        """REAL damaged image (zeroed directory block, fls still exits 0): the worker must persist `fls:quality` computed from the WORKING COPY
+        via parse_with_input, marked known_incomplete, never verified complete."""
+        import tempfile
+        import shutil
+        import support_fls_fixtures as fx
+        d = Path(tempfile.mkdtemp(prefix="argus-wq-"))
+        try:
+            imgs = fx.build_quality(d)
+            rec = self.svc.ingest(self.alice, self.case.id, imgs["zero_dir"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        w, j = self.run_job(rec)
+        self.assertEqual(j.state, "succeeded", j.detail)
+        run = self.svc.repo.get_run(j.run_id)
+        q = [o for o in self.svc.repo.observations_for_run(run.id) if o.key == "fls:quality"]
+        self.assertEqual(len(q), 1)
+        qd = json.loads(q[0].value)
+        self.assertEqual(qd["listing_quality"], "known_incomplete")
+        self.assertIs(qd["completeness_verified"], False)
+        self.assertTrue(any(r["severity"] == "incomplete" for r in qd["reasons"]))
+
+    def test_healthy_image_quality_observation_is_persisted_and_never_claims_completeness(self):
+        w, j = self.run_job(self.img_rec)
+        run = self.svc.repo.get_run(j.run_id)
+        q = [json.loads(o.value) for o in self.svc.repo.observations_for_run(run.id) if o.key == "fls:quality"]
+        self.assertEqual(len(q), 1)
+        self.assertIs(q[0]["completeness_verified"], False)
+        self.assertNotEqual(q[0]["listing_quality"], "known_incomplete")
+
     def test_other_evidence_kinds_are_not_given_to_the_tool(self):
         for rec in (self.rec, self.svc.ingest(self.alice, self.case.id, support_files.make_info_pdf(self.tmp / "p.pdf", {"Title": "x"}))):
             w, j = self.run_job(rec)

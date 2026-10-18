@@ -8,6 +8,7 @@ from ..errors import ToolUnavailableError, ValidationError
 from .adapter import ToolAdapter
 from .exiftool import ExifToolAdapter
 from .qpdf import QpdfAdapter
+from .mmls import SleuthKitMmlsAdapter
 from .sleuthkit import SleuthKitFlsAdapter
 
 # Planned, NOT integrated: no execution, parsing or tests exist for them. Platform/licence notes are unverified.
@@ -61,4 +62,4 @@ class AdapterRegistry:
 
 
 def default_registry() -> AdapterRegistry:
-    return AdapterRegistry([ExifToolAdapter(), QpdfAdapter(), SleuthKitFlsAdapter()])
+    return AdapterRegistry([ExifToolAdapter(), QpdfAdapter(), SleuthKitFlsAdapter(), SleuthKitMmlsAdapter()])

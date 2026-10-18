@@ -41,7 +41,7 @@ class FreshnessLogic(GraphCase):
         self.compute()
         self.assertEqual(self.statuses(self.fr())["arts"], ["current"])
         self.assertTrue(all(a.schema_version == 1 for a in self.arts()))
-        self.assertEqual(schema.SCHEMA_VERSION, 2)
+        self.assertGreater(schema.SCHEMA_VERSION, 1)                 # bumped in Phases 10, 11 (the point: rows of version-1 types stay current)
         # the opposite direction still works: if a type's own version changes, rows written under the old one are superseded
         patched = {**schema.TYPES, "file": {**schema.TYPES["file"], "since": 3}}
         with mock.patch.dict(schema.TYPES, patched, clear=True):

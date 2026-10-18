@@ -55,6 +55,7 @@ Unknown or planned names are refused with `422` at submission, not queued. Suppo
 | Profile | Tool | File types | Limits (server-side) |
 |---|---|---|---|
 | `sleuthkit-fls` | The Sleuth Kit 4.14.0 `fls` (binary at `/opt/fls/fls` plus its `ldd` libraries in the pinned rootfs, no shell, no other TSK tool) | `ext_fs` (raw ext2/3/4 image) | 120 s wall, 120 s CPU, 2 GiB memory, 64 MiB output, same pids/disk limits |
+| `sleuthkit-mmls` | The Sleuth Kit 4.14.0 `mmls` (binary at `/opt/mmls/mmls` plus its `ldd` libraries, added with `build-rootfs --mmls`; tool name `sleuthkit_mmls`) | `mbr_disk` (raw disk with a DOS/MBR table at sector 0) | 60 s wall, 60 s CPU, 1 GiB memory, 1 MiB output, same pids/disk limits |
 | `qpdf-structure` | qpdf 11.9.0 (binary at `/opt/qpdf/qpdf` plus its `ldd` libraries in the pinned rootfs, no shell) | pdf | 60 s wall, 60 s CPU, 2 GiB memory, 32 MiB output, same pids/disk limits |
 | `exiftool-metadata` | ExifTool (pinned rootfs, perl + ExifTool tree only) | jpeg, png, gif, tiff, webp, pdf | 60 s wall, 60 s CPU, 2 GiB memory, 16 MiB output, 64 pids, 256 MiB `/work`+`/tmp` each |
 
@@ -144,7 +145,7 @@ variables (database, data dir, auth). Invalid values fail at startup.
 ```
 export PYTHONPATH=packages/core:services/api:services/worker
 export ARGUS_WORKER_ROOTFS_DIR=/var/lib/argus/rootfs-exiftool          # must not exist yet
-python -m argus_worker build-rootfs --exiftool /path/to/exiftool/exiftool [--qpdf /usr/bin/qpdf] [--fls /opt/tsk/bin/fls]   # --qpdf and --fls are optional; without it the worker reports qpdf unavailable
+python -m argus_worker build-rootfs --exiftool /path/to/exiftool/exiftool [--qpdf /usr/bin/qpdf] [--fls /opt/tsk/bin/fls] [--mmls /opt/tsk/bin/mmls]   # --qpdf and --fls are optional; without it the worker reports qpdf unavailable
 python -m argus_worker check                                            # exit 0 only if secure execution is possible
 python -m argus_api &                                                   # enqueues only
 python -m argus_worker run                                              # executes
@@ -191,3 +192,6 @@ Docker Compose / systemd packaging.
 The worker loop also calls `run_graph_once`: it claims the oldest pending graph request, re-authorizes the requester, computes the
 correlation outside the API process and records the result plus an audit entry atomically. Failures are recorded; `final:` errors
 are not retried; at most 3 attempts. The worker DB role needs the grants in `deploy/postgres/grants_worker.sql`. See GRAPH.md.
+
+## 12. Phase 11 notes
+Adapters may implement `parse_with_input(result, input_path)`; the worker calls it with the private working copy (before the copy is removed) so that facts about the input that the tool does not report (superblock, MBR) are recorded as `fls:quality` / `mmls:quality`. Fixed: the run's `tool_path` for single-binary tools was recorded as the first command-line argument (e.g. `runc:-f`); it is now the `/opt/<tool>/<tool>` path inside the rootfs. A rootfs built without `--mmls` makes `sleuthkit_mmls` report `unavailable` (jobs refused, never faked).

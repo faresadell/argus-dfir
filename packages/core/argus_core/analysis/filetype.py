@@ -28,13 +28,39 @@ class FileType:
 
 _EXT = {"jpeg": {".jpg", ".jpeg", ".jpe"}, "png": {".png"}, "gif": {".gif"}, "tiff": {".tif", ".tiff"},
         "webp": {".webp"}, "pdf": {".pdf"}, "zip": {".zip", ".docx", ".xlsx", ".pptx", ".jar", ".apk"},
-        "gzip": {".gz", ".tgz"}, "ext_fs": {".img", ".dd", ".raw", ".ext2", ".ext3", ".ext4", ".bin"}, "elf": {".elf", ".so", ".bin", ".o"}, "pe": {".exe", ".dll", ".sys"}}
+        "gzip": {".gz", ".tgz"}, "ext_fs": {".img", ".dd", ".raw", ".ext2", ".ext3", ".ext4", ".bin"}, "mbr_disk": {".img", ".dd", ".raw", ".bin"}, "elf": {".elf", ".so", ".bin", ".o"}, "pe": {".exe", ".dll", ".sys"}}
 KIND_EXT = {"jpeg": ".jpg", "png": ".png", "gif": ".gif", "tiff": ".tif", "webp": ".webp", "pdf": ".pdf",
-            "zip": ".zip", "gzip": ".gz", "ext_fs": ".img", "elf": ".bin", "pe": ".bin", "unknown": ".bin"}
+            "zip": ".zip", "gzip": ".gz", "ext_fs": ".img", "mbr_disk": ".img", "elf": ".bin", "pe": ".bin", "unknown": ".bin"}
 _MIME = {"jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "tiff": "image/tiff", "webp": "image/webp",
-         "pdf": "application/pdf", "zip": "application/zip", "gzip": "application/gzip", "ext_fs": "application/x-raw-disk-image",
+         "pdf": "application/pdf", "zip": "application/zip", "gzip": "application/gzip", "ext_fs": "application/x-raw-disk-image", "mbr_disk": "application/x-raw-disk-image",
          "elf": "application/x-executable", "pe": "application/vnd.microsoft.portable-executable",
          "unknown": "application/octet-stream"}
+
+
+MBR_PARTITION_TYPES_NOT_CLAIMED = {0xEE: "GPT protective MBR (a GPT disk is NOT supported)"}
+_EXTENDED_TYPES = (0x05, 0x0F, 0x85)
+
+
+def mbr_entries(head: bytes):
+    """Four primary entries of a DOS/MBR table as (boot_flag, type, start_lba, sectors); None when `head` is not a plausible MBR. A plausible MBR:
+    0x55AA at 510, every boot flag 0x00 or 0x80, at least one entry with a type and a non-zero size, no GPT-protective entry, and the sector is
+    not a FAT or NTFS boot sector (those carry the same 0x55AA signature). It is a plausibility test, NOT a proof that a partition table is
+    intact; the tool and the quality checks decide what is listed."""
+    if len(head) < 512 or head[510:512] != b"\x55\xaa":
+        return None
+    if head[3:11] == b"NTFS    " or head[54:59] == b"FAT12" or head[54:59] == b"FAT16" or head[82:87] == b"FAT32" or head[3:8] == b"EXFAT":
+        return None
+    ents = []
+    for i in range(4):
+        o = 446 + 16 * i
+        boot, typ = head[o], head[o + 4]
+        start, n = int.from_bytes(head[o + 8:o + 12], "little"), int.from_bytes(head[o + 12:o + 16], "little")
+        if boot not in (0, 0x80):
+            return None
+        ents.append((boot, typ, start, n))
+    if any(t == 0xEE for _b, t, _s, _n in ents) or not any(t != 0 and n > 0 for _b, t, _s, n in ents):
+        return None
+    return ents
 
 
 def _kind(head: bytes) -> str:
@@ -60,6 +86,8 @@ def _kind(head: bytes) -> str:
         return "pe"
     if len(head) >= 1082 and head[1080:1082] == b"\x53\xef":
         return "ext_fs"                      # raw ext2/3/4 filesystem starting at byte 0: superblock magic 0xEF53 at offset 1080
+    if mbr_entries(head) is not None:
+        return "mbr_disk"                    # DOS/MBR partition table at sector 0 (see mbr_entries for what is and is not claimed)
     return "unknown"
 
 
@@ -88,6 +116,12 @@ def identify(path, original_filename: str = "") -> FileType:
             notes.append("PNG: IEND chunk not found at the end (truncated or has trailing data)")
     if kind == "pdf" and b"%%EOF" not in tail:
         notes.append("PDF: %%EOF marker not found at the end (truncated or has trailing data)")
+    if kind == "ext_fs" and mbr_entries(head) is not None:
+        notes.append("AMBIGUOUS: the first sector also looks like a DOS/MBR partition table; it is treated as a bare ext filesystem")
+    if kind == "unknown" and head[510:512] == b"\x55\xaa" and any(head[446 + 16 * i + 4] == 0xEE for i in range(4)):
+        notes.append("GPT protective MBR detected: GPT disks are NOT supported")
+    if kind == "unknown" and head[510:512] == b"\x55\xaa" and mbr_entries(head) is None and (head[3:11] == b"NTFS    " or head[54:57] == b"FAT" or head[82:85] == b"FAT"):
+        notes.append("FAT/NTFS boot sector detected: those filesystems are NOT supported")
     ext = os.path.splitext(original_filename)[1].lower() if original_filename else ""
     matches: Optional[bool] = None
     if ext and kind in _EXT:

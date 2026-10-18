@@ -161,6 +161,15 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
                     limitations.append(f"Run {run.id} (sleuthkit on {rec.original_filename}): filesystem listing quality '{q[0]['listing_quality']}' "
                                        f"(checks that fired: {codes}). Completeness of the listing is NOT verified: the tool's exit status does not "
                                        "establish it and ARGUS can only detect some kinds of loss.")
+            if run.tool == "sleuthkit_mmls" and run.status == "completed":
+                q = [json.loads(o.value) for o in obs if o.key == "mmls:quality"]
+                if not q:
+                    limitations.append(f"Run {run.id} (sleuthkit_mmls on {rec.original_filename}): the partition table quality was NOT assessed.")
+                else:
+                    codes = ", ".join(r["code"] for r in q[0]["reasons"]) or "none"
+                    limitations.append(f"Run {run.id} (sleuthkit_mmls on {rec.original_filename}): partition table quality '{q[0]['table_quality']}' "
+                                       f"(checks that fired: {codes}). The table is NOT verified complete: mmls reads only the DOS tables it can reach "
+                                       "(no GPT, no deleted or hidden partitions, 512-byte sectors assumed) and the files inside partitions are not listed.")
             if not run.limits.get("network_isolated", True):
                 limitations.append(f"Run {run.id}: executed WITHOUT network isolation.")
         for jv in repo.jobs_for_evidence(rec.id):    # a job that never produced a run must still be visible

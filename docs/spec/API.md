@@ -127,6 +127,9 @@ See `.env.example` (API section) and `services/api/argus_api/settings.py`. All l
 5. Smoke test: `GET /healthz`, `GET /readyz`, an unauthenticated `GET /v1/cases` (must be 401), then a login.
 The runtime (starlette, uvicorn, pydantic) was tested here with system packages; the dependency pins in `requirements/api.txt` are unverified guesses.
 
+## Phase 11 additions (no new endpoint)
+`GET /v1/tools` lists `sleuthkit_mmls` (kinds `["mbr_disk"]`). Result quality is read through existing endpoints: observations `fls:quality` / `mmls:quality` (`/v1/analyses/{id}/observations`), the artifact attribute `listing` (`filesystem_timestamp`) or `table_quality` (`disk_partition`, filter `type=disk_partition`), and the per-run limitation lines in `GET /v1/reports/{id}` content. `completeness_verified` is always `false`. Graph schema is 4 (older graph runs show `stale`/`version_changed` until recomputed).
+
 ## Remaining limitations (not hidden)
 - **Not production-ready.** TLS was verified here only with a throw-away self-signed certificate on loopback; no external reverse proxy, load balancer, WAF or real certificate chain was exercised.
 - Rate limiting and the job table are **per process and in memory**: use one worker, or add a shared limiter at the proxy. Jobs are lost on restart.

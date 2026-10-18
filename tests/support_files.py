@@ -120,6 +120,35 @@ def fls_path():
     return None
 
 
+THIRD_PARTY_MMLS = THIRD_PARTY_FLS.parent / "mmls"
+
+
+def mmls_path():
+    p = os.environ.get("ARGUS_MMLS_PATH")
+    if p and os.path.isfile(p):
+        return p
+    if shutil.which("mmls"):
+        return shutil.which("mmls")
+    if THIRD_PARTY_MMLS.is_file():
+        return str(THIRD_PARTY_MMLS)
+    return None
+
+
+def require_mmls() -> str:
+    """The path of the real `mmls`. Skips LOUDLY when missing, unless ARGUS_REQUIRE_FLS=1 (CI) which turns the skip into a failure."""
+    p = mmls_path()
+    if p is None:
+        msg = "mmls (The Sleuth Kit) is NOT installed (set ARGUS_MMLS_PATH): tests of the real mmls integration were NOT run"
+        if os.environ.get("ARGUS_REQUIRE_FLS") == "1":
+            raise AssertionError(msg)
+        raise unittest.SkipTest(msg)
+    os.environ["ARGUS_MMLS_PATH"] = p
+    from argus_core.analysis.runner import network_isolation_available
+    if not network_isolation_available():
+        raise unittest.SkipTest("network isolation (unshare --net) NOT available: runner tests were NOT run")
+    return p
+
+
 def require_fls() -> str:
     """The path of the real `fls` (Sleuth Kit). Skips LOUDLY when missing, unless ARGUS_REQUIRE_FLS=1 (CI) which turns the skip into a failure."""
     p = fls_path()

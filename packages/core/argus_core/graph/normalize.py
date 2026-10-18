@@ -279,5 +279,51 @@ class SleuthKitFlsNormalizer:
         return arts, notes
 
 
+class SleuthKitMmlsNormalizer:
+    """Turns persisted `mmls:row:*` observations into `disk_partition` artifacts: one per row whose slot is `<table>:<entry>`. Rows for the table
+    itself (`Meta`), the extended-partition container and unallocated space are NOT partitions and yield nothing. Values are copied, never
+    derived. Every artifact carries the run's `table_quality` (from `mmls:quality`) and cites that observation; a run without a valid quality
+    record yields artifacts without `table_quality` plus a note (treat the table as not assessed)."""
+    name, version, tool = "sleuthkit-mmls", "1", "sleuthkit_mmls"
+
+    def normalize(self, item: RunInput):
+        run = item.run
+        arts: list[Artifact] = []
+        notes: list[NormalizationNote] = []
+        quality, qobs = None, None
+        for o in item.observations:
+            if o.key == "mmls:quality" and o.kind == "metadata":
+                q = _value(o)
+                if isinstance(q, dict) and q.get("table_quality") in ("no_issue_detected", "uncertain", "known_incomplete"):
+                    quality, qobs = q["table_quality"], o
+        if qobs is None:
+            notes.append(NormalizationNote(run.id, (), "run has no valid mmls:quality observation: artifacts carry no table quality, treat the table as not assessed"))
+        for o in item.observations:
+            if o.kind != "metadata" or not o.key.startswith("mmls:row:"):
+                continue
+            try:
+                r = json.loads(o.value)
+            except ValueError:
+                notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: not JSON"))
+                continue
+            if not isinstance(r, dict) or r.get("kind") != "partition":
+                continue
+            attrs = {"scheme": "dos", "table": r.get("table"), "entry": r.get("entry"), "type_code": r.get("type_code"),
+                     "description": r.get("description"), "start_sector": r.get("start_sector"), "end_sector": r.get("end_sector"),
+                     "length_sectors": r.get("length_sectors"), "sector_size_bytes": 512}
+            if quality is not None:
+                attrs["table_quality"] = quality
+            attrs = {k: x for k, x in attrs.items() if x is not None}
+            try:
+                arts.append(build_artifact(
+                    case_id=run.case_id, evidence_id=run.evidence_id, run_id=run.id, source_kind="observation",
+                    observation_ids=(o.id,) + ((qobs.id,) if qobs is not None else ()), type_="disk_partition", attrs=attrs, time=None,
+                    raw=({"key": o.key, "value": r},), normalizer=self.name, normalizer_version=self.version, tool=run.tool,
+                    tool_version=run.tool_version, record_ref=f"mmls:slot:{r.get('slot')}", index=int(r.get("index", 0))))
+            except ValidationError as err:
+                notes.append(NormalizationNote(run.id, (o.id,), f"disk_partition: {err}"))
+        return arts, notes
+
+
 def default_normalizers() -> list:
-    return [EvidenceRecordNormalizer(), ExifToolNormalizer(), QpdfNormalizer(), SleuthKitFlsNormalizer()]
+    return [EvidenceRecordNormalizer(), ExifToolNormalizer(), QpdfNormalizer(), SleuthKitFlsNormalizer(), SleuthKitMmlsNormalizer()]

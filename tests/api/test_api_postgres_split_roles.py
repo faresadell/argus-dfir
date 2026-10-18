@@ -13,6 +13,7 @@ import test_api_workflow as wf  # noqa: E402
 import test_api_graph as gr  # noqa: E402
 import test_api_graph_freshness as gf  # noqa: E402
 import test_api_sleuthkit as sk  # noqa: E402
+import test_api_mmls as mm  # noqa: E402
 
 try:
     import psycopg  # noqa: F401
@@ -87,6 +88,10 @@ class SplitPgSleuthKit(SplitPgMixin, sk.SleuthKitApi):
     """Real Sleuth Kit images -> worker -> graph -> API over real HTTP with split API/worker roles on PostgreSQL 16."""
 
 
-del wf, gr, gf, sk
+class SplitPgMmls(SplitPgMixin, mm.MmlsApi):
+    """Real MBR disk images -> mmls in the worker -> graph -> API over real HTTP with split API/worker roles on PostgreSQL 16."""
+
+
+del wf, gr, gf, sk, mm
 if __name__ == "__main__":
     unittest.main()

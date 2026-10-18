@@ -71,6 +71,11 @@ class SleuthKitApi(ApiTestCase):
         obs = obs["items"] if isinstance(obs, dict) else obs
         self.assertTrue([o for o in obs if o["key"].startswith("fls:entry:")])
         self.assertIn("fls:summary", {o["key"] for o in obs})
+        qobs = [o for o in obs if o["key"] == "fls:quality"]
+        self.assertEqual(len(qobs), 1)
+        import json as _json
+        qv = qobs[0]["value"] if isinstance(qobs[0]["value"], dict) else _json.loads(qobs[0]["value"])
+        self.assertIs(qv["completeness_verified"], False)                                            # never claimed over HTTP either
 
         st = self.graph(case)
         arts = self.call("GET", f"/v1/cases/{case}/artifacts", "alice", params={"type": "filesystem_timestamp", "limit": 500}).json()["items"]
@@ -96,6 +101,10 @@ class SleuthKitApi(ApiTestCase):
         c = self.call("GET", f"/v1/reports/{rp['id']}", "alice").json()["content"]["correlations"]
         self.assertEqual((c["status"], c["graph_run"]["freshness"]["status"]), ("computed", "current"))
         self.assertIn("fs_entry_state", str(c["entities"]))
+        lim = " ".join(self.call("GET", f"/v1/reports/{rp['id']}", "alice").json()["content"]["limitations"])
+        self.assertIn("filesystem listing quality", lim)
+        self.assertIn("NOT verified", lim)
+        self.assertEqual({a["attrs"]["listing"]["listing_quality"] if isinstance(a["attrs"]["listing"], dict) else a["attrs"]["listing"] for a in arts} - {"no_issue_detected", "uncertain", "known_incomplete"}, set())
 
         # access control and cross-case
         for who in ("bob", "root.admin"):

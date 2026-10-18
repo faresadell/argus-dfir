@@ -92,3 +92,10 @@ All modules: NOT STARTED. None may be marked Supported or Partial until a test p
 - Implemented and tested: The Sleuth Kit 4.14.0 `fls` for raw ext2/3/4 images, executed in the real runc worker (both seccomp modes), raw output and provenance persisted; filesystem timestamps in the Evidence Graph (schema 2, type `filesystem_timestamp`, basis `epoch_utc`, rule `fs_entry_match`), timeline, freshness, report.
 - Foundational defect fixed with regression tests: a global schema bump must not change ids/fingerprints or demote rows of older artifact types.
 - NOT implemented: partitioned images (`mmls`), E01/AFF containers, NTFS/FAT, file content hashing, deleted-file recovery, Volatility/TShark/Plaso. The listing of a truncated image can look successful (tool limitation).
+
+## Phase 11 (filesystem forensics completeness; branch feature/phase11-filesystem-forensics) - NOT production-ready
+- Review and licence findings: docs/spec/PHASE11_REVIEW.md, docs/LICENSE_MATRIX.md.
+- Implemented and tested with real tools: result-quality metadata for `fls` (`fls:quality`, `listing`) validated on real damaged ext4 images; `mmls` (tool `sleuthkit_mmls`, kind `mbr_disk`, artifact `disk_partition`, schema 4) on hand-assembled MBR images with genuine ext4 partitions; runc worker (both seccomp modes), graph, API, PostgreSQL 16 split roles.
+- `completeness_verified` is always false: exit status 0 never means "complete". Corruption that leaves the counters consistent (e.g. a changed mtime) is NOT detected.
+- NOT implemented: files inside partitions, GPT, E01/AFF, NTFS/FAT, 4096-byte sectors, content hashing, Volatility/TShark/Plaso.
+- Test counts of the final full run: see the final report of this phase.

@@ -424,7 +424,7 @@ class Worker:
                for o in (use.observations if use else [])]
         iso = dict(sr.isolation)
         run = AnalysisRun(run_id, rec.case_id, job.evidence_id, job.tool, version,
-                          (f"{self.backend.name}:{adapter.container_argv('/input/x')[1]}" if self.backend.uses_container_paths else adapter.probe().path),
+                          (f"{self.backend.name}:{next((a for a in adapter.container_argv('/input/x') if a.startswith('/opt/')), adapter.container_argv('/input/x')[0])}" if self.backend.uses_container_paths else adapter.probe().path),
                           adapter.adapter_version, status, job.requested_by, started, finished, rec.sha256,
                           post.computed_sha256 or "0" * 64, [str(a) for a in argv], res.exit_code, ft.as_dict(),
                           {**adapter.limits.as_dict(), "network_isolated": res.network_isolated,
