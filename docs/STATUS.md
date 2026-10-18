@@ -98,4 +98,4 @@ All modules: NOT STARTED. None may be marked Supported or Partial until a test p
 - Implemented and tested with real tools: result-quality metadata for `fls` (`fls:quality`, `listing`) validated on real damaged ext4 images; `mmls` (tool `sleuthkit_mmls`, kind `mbr_disk`, artifact `disk_partition`, schema 4) on hand-assembled MBR images with genuine ext4 partitions; runc worker (both seccomp modes), graph, API, PostgreSQL 16 split roles.
 - `completeness_verified` is always false: exit status 0 never means "complete". Corruption that leaves the counters consistent (e.g. a changed mtime) is NOT detected.
 - NOT implemented: files inside partitions, GPT, E01/AFF, NTFS/FAT, 4096-byte sectors, content hashing, Volatility/TShark/Plaso.
-- Test counts of the final full run: see the final report of this phase.
+- Full regression at commit d760780 (code identical to the final HEAD; only this line differs): 1123 tests, 0 failures, 0 skips (unit 164, integration 229, security 70, isolation 143, worker 202, graph 229, e2e 18, api 68). Baseline at 59e5df8 was 1033.
