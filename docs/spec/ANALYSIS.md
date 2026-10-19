@@ -139,3 +139,12 @@ Not supported, not silently added: GPT, NTFS/FAT, E01/AFF, deleted-partition rec
 **Provenance and quality.** Observation `fs:partition` (artifact id, slot, type, start/length/end sectors and bytes, evidence sha256, view sha256, `view_method`, mmls run id, `fls_offset_option`). `fls:quality`/`listing` are inherited and refer to the VIEW (superblock and size of the partition): `completeness_verified` is always false and `no_issue_detected` is not proof of health or completeness. Reports state that only that partition was listed.
 
 **Limits.** One partition per job; other partitions of the disk are not covered. The partition metadata is checked, not the correctness of the filesystem inside beyond what `fls` reports. A failed or rejected job creates no artifacts and never replaces earlier results. Reproducible setup: `tests/support_partition_fixtures.py` assembles MBR disks with genuine `mke2fs` ext2/3/4 partitions (the MBR is written by the builder, not by fdisk, and is labelled synthetic); `fls` output is real.
+
+## Phase 13: filesystem metadata and deleted-entry states (tools `sleuthkit_fls`, `sleuthkit_fls_partition`)
+Scope is unchanged: raw ext2/3/4 and validated primary DOS/MBR partitions (8 GiB limit). No GPT, NTFS, FAT, E01/AFF, 4096-byte sectors or logical partitions.
+- Each entry carries a state, never conflated: `allocated`, `unallocated_name` (deleted entry), `reallocated_name` (name unallocated, inode now in use, so size/times belong to another file), `ambiguous`, and `uninterpretable` (metadata unavailable). `content_recovered` is always 0: this is metadata discovery, not content recovery.
+- A second sandboxed `fls -f ext -r -p -l` run cross-checks the body-format run. Disagreement or an unavailable cross-check is reported as `uncertain`; it is not proof either way. The raw cross-check output is stored as raw stream `stdout_crosscheck` with its sha256 (migration 0009).
+- Orphan inodes appear under TSK's `/$OrphanFiles` placeholder; the name is not an original name and is never presented as one.
+- No deletion time is ever claimed (fls reports no dtime). Original names, paths and content are not inferred.
+- `completeness_verified` stays false; `no_issue_detected` is not proof.
+- The adapter version is 3. Observations `fls:states` and `fls:crosscheck` are added.

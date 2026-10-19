@@ -181,7 +181,7 @@ BASE_FILES = {                       # path -> (content, mtime/atime epoch)
 }
 
 
-def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", inodes=None, fstype="ext4") -> Path:
+def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", inodes=None, fstype="ext4", rmdir=(), reuse=None) -> Path:
     """A REAL ext4 image built by the system mke2fs/debugfs (no journal, 1 KiB blocks, fixed UUID and hash seed, E2FSPROGS_FAKE_TIME), so the
     same inputs give the same bytes. `files`: {relative path: (content, epoch seconds used as atime and mtime)}; `delete`: paths removed with
     debugfs after creation (their inodes stay, unallocated); `links`: {name: target}. ctime is set explicitly with debugfs because mke2fs -d
@@ -224,6 +224,12 @@ def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", 
             cmds.append(f'sif "/{name}" atime @{EXT_FAKE_TIME - 3600}')
         for rel in delete:
             cmds.append(f'rm "/{rel}"')
+        for rel in rmdir:                       # Phase 13: after the deletes, so a directory can be emptied first
+            cmds.append(f'rmdir "/{rel}"')
+        for i, (rel, content) in enumerate((reuse or {}).items()):   # Phase 13: new files written AFTER the deletes (debugfs reuses the freed inodes)
+            host = Path(d) / f"reuse{i}"
+            host.write_bytes(content)
+            cmds.append(f'write {host} "/{rel}"')
         script = Path(d) / "cmds"
         script.write_text("\n".join(cmds) + "\n")
         subprocess.run(["debugfs", "-w", "-f", str(script), str(path)], check=True, env=env, capture_output=True)

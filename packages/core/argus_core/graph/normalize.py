@@ -217,13 +217,56 @@ def epoch_time(seconds: int, field: str) -> Optional[TimeValue]:
     return TimeValue(str(seconds), dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "epoch_utc", field)
 
 
+def _entry_type(e: dict) -> str:
+    """Entry type for the artifacts: the INODE's type when the inode says one; when the directory entry says something else the two disagree
+    and the type is `other` (not guessed). Legacy field `type` is the directory entry's type and is no longer used."""
+    m, n = e.get("meta_type", "unknown"), e.get("name_type", "unknown")
+    if m in ("file", "directory", "symlink") and n in (m, "unknown"):
+        return m
+    if m == "unknown" and n in ("file", "directory", "symlink"):
+        return n
+    return "other"
+
+
+def _upgrade_legacy(rows: list) -> bool:
+    """Observations recorded before Phase 13 carry no state fields; derive them from what they do carry (mode, deleted_marker, printed_name),
+    exactly as the parser would have. Returns True when any row needed it. Mutates the dicts in `rows` ([(observation, dict)])."""
+    from ..analysis import sleuthkit as sk
+    legacy = False
+    done = []
+    for _o, e in rows:
+        if "allocation" in e:
+            done.append(e)
+            continue
+        legacy = True
+        printed = e.get("printed_name", "")
+        suffix = " (deleted-realloc)" if printed.endswith(" (deleted-realloc)") else " (deleted)" if e.get("deleted_marker") else ""
+        try:
+            e.update(sk.classify(e, suffix))
+        except (KeyError, IndexError, TypeError):
+            e["allocation"] = "ambiguous"
+            e["_unclassifiable"] = True
+        for k in ("uid", "gid", "size"):
+            if e.get("metadata") == "unavailable":
+                e.pop(k, None)
+        done.append(e)
+    if legacy:
+        try:
+            sk.annotate_listing(done)
+        except (KeyError, TypeError):
+            pass
+    return legacy
+
+
 class SleuthKitFlsNormalizer:
-    """Turns persisted `fls:entry:*` observations into `filesystem_timestamp` artifacts (one per time the filesystem actually recorded).
-    Rules (docs/spec/GRAPH.md 8d): a time field that is absent in the observation (TSK printed 0) yields NOTHING; entries of type `virtual`
-    ($OrphanFiles) are not files and yield nothing; entries whose name was not valid UTF-8 yield nothing (the escaped text is not the
-    path); `state` is `deleted_marker` only when TSK appended its deletion suffix (see the adapter for the ambiguity); the entry type, size
-    and inode are copied, never derived."""
-    name, version, tool = "sleuthkit-fls", "3", "sleuthkit"
+    """Turns persisted `fls:entry:*` observations into (a) `filesystem_entry` artifacts, one per listed entry (Phase 13) and (b)
+    `filesystem_timestamp` artifacts, one per time the filesystem actually recorded.
+    Rules (docs/spec/GRAPH.md 8d, 8g): a time field that is absent (TSK printed 0) yields NOTHING; `virtual` entries ($OrphanFiles) are not files
+    and yield nothing; entries whose name was not valid UTF-8 yield nothing (the escaped text is not the path); an entry whose inode was
+    REALLOCATED (`unallocated_name_inode_reallocated`) or whose two renderings disagree (`ambiguous`) yields NO timestamp artifact (its times
+    belong to another file, or cannot be attributed) but still a `filesystem_entry` that says so; `state` is `deleted_marker` for every
+    unallocated name; the entry type, size and inode are copied, never derived; no deletion time is ever stated; no content is examined."""
+    name, version, tool = "sleuthkit-fls", "4", "sleuthkit"
 
     def normalize(self, item: RunInput):
         run = item.run
@@ -253,6 +296,8 @@ class SleuthKitFlsNormalizer:
         if qobs is None and not any(n.reason.startswith("fls:quality") for n in notes):
             notes.append(NormalizationNote(run.id, (), "run has no fls:quality observation (recorded before Phase 11?): artifacts carry no listing "
                                                       "quality, treat the listing as not assessed"))
+        xobs = next((o for o in item.observations if o.key == "fls:crosscheck" and o.kind == "metadata"), None)
+        rows = []
         for o in item.observations:
             if o.kind != "metadata" or not o.key.startswith("fls:entry:"):
                 continue
@@ -261,10 +306,55 @@ class SleuthKitFlsNormalizer:
             except ValueError:
                 notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: not JSON"))
                 continue
-            if not isinstance(e, dict) or e.get("type") == "virtual":
+            if isinstance(e, dict):
+                rows.append((o, e, json.loads(o.value)))        # third element: the verbatim record, kept as `raw`
+        if _upgrade_legacy([(o, e) for o, e, _r in rows]):
+            notes.append(NormalizationNote(run.id, (), "run recorded before Phase 13: allocation states are derived from the recorded name suffix; "
+                                                      "no cross-check was performed and no parent was derived"))
+        seen: set = set()
+        for o, e, rawval in rows:
+            if e.get("type") == "virtual" or e.get("name_type") == "virtual" or e.get("_unclassifiable") and e.get("type") == "virtual":
                 continue
             if e.get("name_encoding") != "utf-8":
-                notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: name is not valid UTF-8; no timestamps emitted for it"))
+                notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: name is not valid UTF-8; no artifacts emitted for it"))
+                continue
+            alloc = e.get("allocation", "ambiguous")
+            attribution = e.get("metadata_attribution", "none")
+            common = {"path": e.get("path"), "inode": e.get("inode"), "fs_type": "ext"}
+            if quality is not None:
+                common["listing"] = quality
+            if part is not None:
+                common.update(partition_artifact_id=part["artifact_id"], partition_slot=part["slot"], partition_start_sector=part["start_sector"])
+            cited = (o.id,) + ((qobs.id,) if qobs is not None else ()) + ((pobs.id,) if pobs is not None else ()) \
+                + ((xobs.id,) if xobs is not None and "crosscheck" in e else ())
+            # ---- filesystem_entry (Phase 13)
+            ent = {**common, "entry_type": _entry_type(e), "name_type": e.get("name_type"), "meta_type": e.get("meta_type"), "allocation": alloc,
+                   "name_origin": e.get("name_origin"), "metadata": e.get("metadata"), "metadata_attribution": attribution,
+                   "crosscheck": e.get("crosscheck"), "derived_parent_path": e.get("derived_parent_path"),
+                   "derived_parent_inode": e.get("derived_parent_inode"), "parent_resolution": e.get("parent_resolution"),
+                   "content": "not_examined"}
+            if attribution in ("inode_of_entry", "unallocated_inode") and e.get("metadata") == "available":
+                ent["size_bytes"] = e.get("size")                    # a reallocated inode's size belongs to another file: not attached
+            if e.get("ambiguity"):
+                ent["ambiguity"] = ",".join(sorted(set(e["ambiguity"])))
+            ent = {k: x for k, x in ent.items() if x is not None}
+            key = (ent["path"] if "path" in ent else None, ent.get("inode"), alloc)
+            if key in seen:
+                notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: duplicate entry identity (same path, inode and state): not emitted twice"))
+                continue
+            seen.add(key)
+            try:
+                arts.append(build_artifact(
+                    case_id=run.case_id, evidence_id=run.evidence_id, run_id=run.id, source_kind="observation", observation_ids=cited,
+                    type_="filesystem_entry", attrs=ent, time=None, raw=({"key": o.key, "value": rawval},),
+                    normalizer=self.name, normalizer_version=self.version, tool=run.tool, tool_version=run.tool_version,
+                    record_ref=f"fls:inode:{e.get('inode')}", index=0))
+            except ValidationError as err:
+                notes.append(NormalizationNote(run.id, (o.id,), f"filesystem_entry: {err}"))
+            # ---- filesystem_timestamp
+            if alloc in ("unallocated_name_inode_reallocated", "ambiguous"):
+                notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: {alloc}: its recorded times cannot be attributed to this name; "
+                                                              "no timestamp artifact (see its filesystem_entry)"))
                 continue
             for i, (field, meaning) in enumerate(FLS_TIME_FIELDS):
                 if field not in e:
@@ -274,22 +364,16 @@ class SleuthKitFlsNormalizer:
                 if tv is None:
                     notes.append(NormalizationNote(run.id, (o.id,), f"{o.key}: {field} is not a representable time"))
                     continue
-                attrs = {"path": e.get("path"), "inode": e.get("inode"), "entry_type": e.get("type") if e.get("type") in _FLS_TYPES else "other",
-                         "meaning": meaning, "size_bytes": e.get("size"), "fs_type": "ext",
-                         "state": "deleted_marker" if e.get("deleted_marker") else "listed"}
-                if quality is not None:
-                    attrs["listing"] = quality
-                if part is not None:
-                    attrs.update(partition_artifact_id=part["artifact_id"], partition_slot=part["slot"], partition_start_sector=part["start_sector"])
+                attrs = {**common, "entry_type": _entry_type(e), "meaning": meaning, "size_bytes": e.get("size"),
+                         "state": "deleted_marker" if alloc == "unallocated_name" else "listed", "allocation": alloc,
+                         "name_origin": e.get("name_origin"), "metadata_attribution": attribution, "crosscheck": e.get("crosscheck")}
                 attrs = {k: x for k, x in attrs.items() if x is not None}
                 try:
                     arts.append(build_artifact(
-                        case_id=run.case_id, evidence_id=run.evidence_id, run_id=run.id, source_kind="observation",
-                        observation_ids=(o.id,) + ((qobs.id,) if qobs is not None else ()) + ((pobs.id,) if pobs is not None else ()),
-                        type_="filesystem_timestamp", attrs=attrs,
-                        time=tv.as_dict(), raw=({"key": o.key, "value": e},),   # the (large) quality record is cited by id only
-                        normalizer=self.name, normalizer_version=self.version, tool=run.tool,
-                        tool_version=run.tool_version, record_ref=f"fls:inode:{e.get('inode')}", index=i))
+                        case_id=run.case_id, evidence_id=run.evidence_id, run_id=run.id, source_kind="observation", observation_ids=cited,
+                        type_="filesystem_timestamp", attrs=attrs, time=tv.as_dict(), raw=({"key": o.key, "value": rawval},),
+                        normalizer=self.name, normalizer_version=self.version, tool=run.tool, tool_version=run.tool_version,
+                        record_ref=f"fls:inode:{e.get('inode')}", index=i))
                 except ValidationError as err:
                     notes.append(NormalizationNote(run.id, (o.id,), f"filesystem_timestamp: {err}"))
         return arts, notes
@@ -298,7 +382,7 @@ class SleuthKitFlsNormalizer:
 class SleuthKitFlsPartitionNormalizer(SleuthKitFlsNormalizer):
     """Same rules as `sleuthkit-fls` for the runs of `sleuthkit_fls_partition`; every artifact also carries the partition it was listed in (the
     `fs:partition` observation is cited, and is required: without it nothing is emitted)."""
-    name, version, tool = "sleuthkit-fls-partition", "1", "sleuthkit_fls_partition"
+    name, version, tool = "sleuthkit-fls-partition", "2", "sleuthkit_fls_partition"
 
 
 class SleuthKitMmlsNormalizer:

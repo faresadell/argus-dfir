@@ -198,3 +198,6 @@ Adapters may implement `parse_with_input(result, input_path)`; the worker calls 
 
 ## 13. Phase 12 notes
 Adapters with `partition_input = True` make the worker resolve the job's `analysis_job_inputs` row: it reads the `disk_partition` artifact, re-validates it against the hash-verified private copy (`argus_core.analysis.partition.resolve`), writes the view, runs the backend with the view as input directory and passes the view to `parse_with_input`. On a rejection it runs the post-job evidence verification, audits `analysis_rejected` (reason and partition id) and fails the job without a run. The worker DB role only has SELECT on `analysis_job_inputs`; the API role has SELECT and INSERT; the table is append-only (triggers). The rootfs is unchanged (the same `/opt/fls/fls`).
+
+## 14. Phase 13 notes (second execution)
+After a clean first run, the worker runs a second sandboxed `fls` invocation with a fixed argument vector (no shell, no user input) on the same verified copy, and checks the copy sha256 again. It is skipped on cancel, lost lease or kill; sandbox start failures release the job. Raw `stdout_crosscheck` is stored beside stdout/stderr. The second run's stderr is not stored. Runtime roughly doubles. In-process (unsafe) runs have no cross-check, which is reported as `crosscheck_not_available`.

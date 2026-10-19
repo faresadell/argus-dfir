@@ -167,6 +167,21 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
                     limitations.append(f"Run {run.id} (sleuthkit on {rec.original_filename}): filesystem listing quality '{q[0]['listing_quality']}' "
                                        f"(checks that fired: {codes}). Completeness of the listing is NOT verified: the tool's exit status does not "
                                        "establish it and ARGUS can only detect some kinds of loss.")
+            if run.tool in ("sleuthkit", "sleuthkit_fls_partition") and run.status == "completed":   # Phase 13: states, never conflated
+                st = [json.loads(o.value) for o in obs if o.key == "fls:states"]
+                if not st:
+                    limitations.append(f"Run {run.id}: recorded before Phase 13: its entries carry no allocation states and no cross-check; a "
+                                       "'(deleted)' suffix was the only indication and could be part of a file name.")
+                else:
+                    a, c = st[0]["allocation"], st[0]["crosscheck"]
+                    limitations.append(
+                        f"Run {run.id} filesystem entries as the listing printed them: {a.get('allocated_name', 0)} with an allocated directory "
+                        f"entry, {a.get('unallocated_name', 0)} unallocated name(s), {a.get('unallocated_name_inode_reallocated', 0)} unallocated "
+                        f"name(s) whose inode is reallocated (their size and times belong to another file and are not attributed), "
+                        f"{a.get('ambiguous', 0)} ambiguous (the two renderings disagree), {st[0]['name_origin'].get('tsk_orphan_placeholder', 0)} "
+                        f"orphan placeholder(s) (a name made up by the tool, not the file's name); cross-check: {c}. Recovered file content: 0 "
+                        "(no content was read; an unallocated entry does not show that contents exist or can be recovered; no deletion time is "
+                        "stated: the tool does not report one).")
             if run.tool == "sleuthkit_mmls" and run.status == "completed":
                 q = [json.loads(o.value) for o in obs if o.key == "mmls:quality"]
                 if not q:

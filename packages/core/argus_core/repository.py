@@ -12,6 +12,12 @@ import sqlite3
 from .repository_api import Appended  # noqa: F401  (re-exported for existing importers)
 from .repository_sql import SqlRepositoryBase, audit_payload, custody_payload  # noqa: F401
 
+_RAW_OUTPUTS_DDL = """CREATE TABLE IF NOT EXISTS run_raw_outputs(
+  run_id TEXT NOT NULL REFERENCES analysis_runs(id), stream TEXT NOT NULL CHECK(stream IN ('stdout','stderr','stdout_crosscheck')),
+  relpath TEXT NOT NULL CHECK(relpath NOT LIKE '/%' AND relpath NOT LIKE '%..%'),
+  size_bytes INTEGER NOT NULL CHECK(size_bytes>=0), sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+  truncated INTEGER NOT NULL CHECK(truncated IN (0,1)), PRIMARY KEY(run_id, stream))"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases(
   id TEXT PRIMARY KEY, name TEXT NOT NULL CHECK(length(name)>0), description TEXT NOT NULL,
@@ -222,11 +228,7 @@ CREATE TABLE IF NOT EXISTS analysis_run_provenance(
   worker TEXT NOT NULL, attempt INTEGER NOT NULL CHECK(attempt>=1), backend TEXT NOT NULL, rootfs_sha256 TEXT NOT NULL,
   profile TEXT NOT NULL, isolation_json TEXT NOT NULL);
 
-CREATE TABLE IF NOT EXISTS run_raw_outputs(
-  run_id TEXT NOT NULL REFERENCES analysis_runs(id), stream TEXT NOT NULL CHECK(stream IN ('stdout','stderr')),
-  relpath TEXT NOT NULL CHECK(relpath NOT LIKE '/%' AND relpath NOT LIKE '%..%'),
-  size_bytes INTEGER NOT NULL CHECK(size_bytes>=0), sha256 TEXT NOT NULL CHECK(length(sha256)=64),
-  truncated INTEGER NOT NULL CHECK(truncated IN (0,1)), PRIMARY KEY(run_id, stream));
+""" + _RAW_OUTPUTS_DDL + """;
 
 CREATE TABLE IF NOT EXISTS worker_status_events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, worker TEXT NOT NULL CHECK(length(worker) BETWEEN 1 AND 128),
@@ -354,10 +356,39 @@ class SqliteRepository(SqlRepositoryBase):
         try:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
+            self._upgrade_raw_stream_check(c)
             if "seq" not in [r[1] for r in c.execute("PRAGMA table_info(graph_runs)")]:   # database created by an earlier Phase 8 build
                 c.execute("ALTER TABLE graph_runs ADD COLUMN seq INTEGER NOT NULL DEFAULT 0")   # old rows keep 0: ordered by finished_at, id
         finally:
             c.close()
+
+    @staticmethod
+    def _upgrade_raw_stream_check(c) -> None:
+        """Phase 13 (the SQLite mirror of PostgreSQL migration 0009): a database created before it has a CHECK that does not allow the stream
+        `stdout_crosscheck`. SQLite cannot alter a CHECK, so the table is rebuilt inside ONE transaction (rows copied unchanged, append-only
+        triggers recreated); a failure rolls everything back."""
+        row = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='run_raw_outputs'").fetchone()
+        if row is None or "stdout_crosscheck" in row[0]:
+            return
+        c.execute("PRAGMA foreign_keys=OFF")        # the rows are copied unchanged; the pragma cannot be switched inside a transaction
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("DROP TRIGGER IF EXISTS run_raw_outputs_no_update")
+            c.execute("DROP TRIGGER IF EXISTS run_raw_outputs_no_delete")
+            c.execute("ALTER TABLE run_raw_outputs RENAME TO run_raw_outputs_pre13")
+            c.execute(_RAW_OUTPUTS_DDL)
+            c.execute("INSERT INTO run_raw_outputs(run_id,stream,relpath,size_bytes,sha256,truncated) "
+                      "SELECT run_id,stream,relpath,size_bytes,sha256,truncated FROM run_raw_outputs_pre13")
+            c.execute("DROP TABLE run_raw_outputs_pre13")
+            for ev in ("UPDATE", "DELETE"):
+                c.execute(f"CREATE TRIGGER IF NOT EXISTS run_raw_outputs_no_{ev.lower()} BEFORE {ev} ON run_raw_outputs "
+                          "BEGIN SELECT RAISE(ABORT,'run_raw_outputs is append-only'); END")
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        finally:
+            c.execute("PRAGMA foreign_keys=ON")
 
     def _connect(self) -> sqlite3.Connection:
         c = sqlite3.connect(self.db_path, timeout=30, isolation_level=None)

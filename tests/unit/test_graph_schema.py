@@ -103,15 +103,22 @@ class Schema(unittest.TestCase):
         self.assertEqual(a.schema_version, 1)                                                 # a type keeps the version that introduced it
 
     def test_bumping_the_global_schema_version_does_not_change_ids_or_fingerprints_of_existing_types(self):
-        """Phase 10/11 regression: SCHEMA_VERSION went 1 -> 2 -> 3 -> 4 -> 5 (new type, new attribute, another new type, new attributes of the first type). Rows written under version 1 must stay byte-identical, otherwise a
+        """Phase 10/11 regression: SCHEMA_VERSION went 1 -> 2 -> 3 -> 4 -> 5 -> 6 (new type, new attribute, another new type, new attributes of the first type, a third new type). Rows written under version 1 must stay byte-identical, otherwise a
         recompute fails with 'artifact id exists with different content'. The golden values were computed with the Phase 9 code."""
-        self.assertEqual(SCHEMA_VERSION, 5)
+        self.assertEqual(SCHEMA_VERSION, 6)       # Phase 13: new type filesystem_entry; existing types keep their version, ids and fingerprints (asserted below)
         self.assertEqual(fingerprint("device", {"make": "X"}), "7e2f2a1f3ed07a15cdb3f3e482abdeca0afc9a144e73eb6d1d9148718b2dbbd4")
         a = build_artifact(case_id="c", evidence_id="e", run_id="r", source_kind="observation", observation_ids=("o1",), type_="device",
                            attrs={"make": "X"}, time=None, raw=(), normalizer="n", normalizer_version="1", tool="t", tool_version="1")
         self.assertEqual((a.id, a.schema_version), ("6677c6fe-a668-554f-83e2-41c079849b4e", 1))
         from argus_core.graph.schema import type_version
-        self.assertEqual({t: type_version(t) for t in TYPES}, {**{t: 1 for t in TYPES}, "filesystem_timestamp": 5, "disk_partition": 4})   # a changed shape (new attr) = new version for that type only
+        self.assertEqual({t: type_version(t) for t in TYPES}, {**{t: 1 for t in TYPES}, "filesystem_timestamp": 5, "disk_partition": 4, "filesystem_entry": 6})   # a changed shape (new attr) = new version for that type only
+
+    def test_phase13_keeps_filesystem_timestamp_fingerprint(self):
+        """Golden value computed with the Phase 12 schema (commit c49e9f2) for the same attributes: Phase 13 must not change it."""
+        attrs = {"path": "/a/b.txt", "inode": 12, "entry_type": "file", "meaning": "modified", "size_bytes": 5, "fs_type": "ext",
+                 "state": "listed", "listing": "uncertain"}
+        self.assertEqual(fingerprint("filesystem_timestamp", attrs), "a36dd2f11a986aaf255e1c196b48906267c71f902b920730f3841cc71d40e8f7")
+        self.assertEqual(fingerprint("filesystem_timestamp", {**attrs, "allocation": "allocated"}), "a36dd2f11a986aaf255e1c196b48906267c71f902b920730f3841cc71d40e8f7")   # new optional attrs are not identity
 
     def test_source_kind_consistency(self):
         base = dict(case_id=CASE, evidence_id=EV, type_="device", attrs={"make": "X"}, time=None, raw=(), normalizer="n",

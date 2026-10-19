@@ -245,7 +245,7 @@ class RunProvenance:
 class RawOutput:
     """Untrusted raw tool output kept as-is in a separate store; observations are derived from it, never the reverse."""
     run_id: str
-    stream: str      # stdout | stderr
+    stream: str      # stdout | stderr | stdout_crosscheck (Phase 13: second, independent execution)
     relpath: str
     size_bytes: int
     sha256: str

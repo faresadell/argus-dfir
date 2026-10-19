@@ -97,6 +97,10 @@ class SplitPgPartition(SplitPgMixin, pa.PartitionApi):
     """Partition-aware analysis (mmls -> graph -> partition job -> fls on a bounded view -> graph) over real HTTP, split API/worker roles, PostgreSQL 16."""
 
 
+class SplitPgFsStates(SplitPgMixin, sk.FsStatesApi):
+    """Phase 13 (states, cross-check raw stream, filesystem_entry artifacts) over real HTTP, split API/worker roles, PostgreSQL 16."""
+
+
 del wf, gr, gf, sk, mm, pa
 if __name__ == "__main__":
     unittest.main()

@@ -129,3 +129,53 @@ class SleuthKitApi(ApiTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FsStatesApi(SleuthKitApi):
+    """Phase 13 over REAL HTTP: the states, the cross-check record and `filesystem_entry` artifacts are readable with the existing endpoints and the
+    existing authorization; no request field can choose arguments, offsets or the cross-check."""
+    FILES = {"a/keep.txt": (b"AAAA\n", 1700000000), "a/gone.txt": (b"x" * 3000, 1700000001), "b/other.txt": (b"BBB\n", 1700000002), "d/spoof (deleted)": (b"S\n", 1700000004)}
+
+    def test_states_crosscheck_entries_report_and_authorization(self):
+        support_files.require_fls()
+        support_files.require_ext_tools()
+        import json as _json
+        import os
+        os.environ["ARGUS_FLS_PATH"] = support_files.fls_path()
+        img = support_files.make_ext_image(self.tmp / "s.img", self.FILES, delete=("a/gone.txt",), reuse={"b/new.txt": b"NEW\n"}).read_bytes()
+        case = self.call("POST", "/v1/cases", "alice", json={"name": "States", "description": ""}).json()["id"]
+        ev = self.upload("alice", case, "s.img", img)
+        # no client-chosen arguments: unknown fields are refused, unauthenticated and foreign callers are refused
+        for body in ({"tool": "sleuthkit", "args": ["-d"]}, {"tool": "sleuthkit", "offset": 5}, {"tool": "sleuthkit", "crosscheck": False}):
+            self.assertEqual(self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "alice", json=body).status_code, 422, body)
+        self.assertEqual(self.call("POST", f"/v1/evidence/{ev['id']}/analyses", None, json={"tool": "sleuthkit"}).status_code, 401)
+        self.assertEqual(self.call("POST", f"/v1/evidence/{ev['id']}/analyses", "bob", json={"tool": "sleuthkit"}).status_code, 403)
+        job = self.analyse(ev)
+        self.assertEqual(job["status"], "succeeded", job)
+        runs = self.call("GET", f"/v1/evidence/{ev['id']}/analyses", "alice").json()
+        runs = runs["items"] if isinstance(runs, dict) else runs
+        obs = self.call("GET", f"/v1/analyses/{runs[0]['id']}/observations", "alice", params={"limit": 500}).json()
+        obs = obs["items"] if isinstance(obs, dict) else obs
+        val = lambda o: o["value"] if isinstance(o["value"], dict) else _json.loads(o["value"])  # noqa: E731
+        by = {o["key"]: val(o) for o in obs}
+        self.assertEqual(by["fls:crosscheck"]["status"], "disagreement")                          # the real file named "spoof (deleted)"
+        self.assertEqual(by["fls:states"]["content_recovered"], 0)
+        ents = {val(o)["path"]: val(o) for o in obs if o["key"].startswith("fls:entry:")}
+        self.assertEqual(ents["/a/gone.txt"]["allocation"], "unallocated_name_inode_reallocated")
+        self.assertEqual(ents["/d/spoof (deleted)"]["allocation"], "ambiguous")
+        self.graph(case)
+        arts = self.call("GET", f"/v1/cases/{case}/artifacts", "alice", params={"type": "filesystem_entry", "limit": 500}).json()["items"]
+        got = {(a["attrs"]["path"], a["attrs"]["allocation"]) for a in arts}
+        self.assertIn(("/a/gone.txt", "unallocated_name_inode_reallocated"), got)
+        self.assertIn(("/d/spoof (deleted)", "ambiguous"), got)
+        self.assertEqual({a["attrs"]["content"] for a in arts}, {"not_examined"})
+        self.assertEqual({a["freshness"]["status"] for a in arts}, {"current"})
+        prov = self.call("GET", f"/v1/artifacts/{arts[0]['id']}/provenance", "alice").json()
+        self.assertEqual(prov["tool"]["name"], "sleuthkit")
+        for who in ("bob", "root.admin"):
+            self.assertEqual(self.call("GET", f"/v1/artifacts/{arts[0]['id']}", who).status_code, 403, who)
+            self.assertEqual(self.call("GET", f"/v1/cases/{case}/artifacts", who, params={"type": "filesystem_entry"}).status_code, 403, who)
+        rp = self.call("POST", f"/v1/cases/{case}/reports", "alice").json()
+        lim = " ".join(self.call("GET", f"/v1/reports/{rp['id']}", "alice").json()["content"]["limitations"])
+        self.assertIn("Recovered file content: 0", lim)
+        self.assertIn("reallocated", lim)

@@ -47,9 +47,16 @@ class Parsing(unittest.TestCase):
         p = ad.parse(real("basic"))
         self.assertFalse(p.failed, p.error)
         e = by_path(p)
-        self.assertEqual(e["/docs/a.txt"], {"gid": 0, "uid": 0, "inode": 14, "mode": "r/rrw-r--r--", "type": "file", "size": 6,
-                                            "atime": 1714557600, "mtime": 1714557600, "ctime": 1714600000, "crtime": 1714600000,
-                                            "path": "/docs/a.txt", "name_encoding": "utf-8"})   # no printed_name: nothing was interpreted
+        legacy_keys = {"gid", "uid", "inode", "mode", "type", "size", "atime", "mtime", "ctime", "crtime", "path", "name_encoding"}
+        self.assertEqual({k: v for k, v in e["/docs/a.txt"].items() if k in legacy_keys},       # the Phase 10 fields are unchanged (no printed_name: nothing interpreted)
+                         {"gid": 0, "uid": 0, "inode": 14, "mode": "r/rrw-r--r--", "type": "file", "size": 6,
+                          "atime": 1714557600, "mtime": 1714557600, "ctime": 1714600000, "crtime": 1714600000,
+                          "path": "/docs/a.txt", "name_encoding": "utf-8"})
+        # Phase 13 additions (documented in docs/spec/ANALYSIS.md): states, types, metadata attribution, derived parent
+        self.assertEqual({k: v for k, v in e["/docs/a.txt"].items() if k not in legacy_keys},
+                         {"name_type": "file", "meta_type": "file", "allocation": "allocated_name", "name_origin": "directory_entry",
+                          "metadata": "available", "metadata_attribution": "inode_of_entry", "derived_parent_path": "/docs",
+                          "derived_parent_inode": e["/docs"]["inode"], "parent_resolution": "unique_path_match"})
         self.assertTrue(e["/big.bin"]["deleted_marker"])
         self.assertEqual(e["/big.bin"]["size"], 5000)
         self.assertEqual((e["/link"]["type"], e["/link"]["link_target"]), ("symlink", "docs/a.txt"))
@@ -220,6 +227,9 @@ class Normalizer(unittest.TestCase):
 
     def test_real_basic_image(self):
         arts, notes = self.nz.normalize(_item("basic"))
+        entries = [x for x in arts if x.type == "filesystem_entry"]          # Phase 13: one filesystem_entry per listed entry, asserted separately
+        arts = [x for x in arts if x.type == "filesystem_timestamp"]
+        self.assertTrue(entries and all(x.attrs["content"] == "not_examined" for x in entries))
         self.assertEqual(notes, [])
         self.assertEqual({a.attrs["listing"] for a in arts}, {"uncertain"})                    # SYNTHETIC quality (unreadable superblock)
         self.assertTrue(all(len(a.observation_ids) == 2 for a in arts))                        # entry observation + the quality observation
@@ -241,6 +251,7 @@ class Normalizer(unittest.TestCase):
 
     def test_missing_times_yield_no_artifacts_not_defaults(self):
         arts, _ = self.nz.normalize(_item("basic"))
+        arts = [x for x in arts if x.type == "filesystem_timestamp"]           # (Phase 13: filesystem_entry artifacts carry no time block)
         self.assertFalse([x for x in arts if x.time["utc"].startswith("1970")])
         self.assertEqual(sum(1 for x in arts if x.attrs["path"] == "/docs/a.txt"), 4)
 

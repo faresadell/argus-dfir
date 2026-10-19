@@ -191,7 +191,7 @@ class SleuthKitMmlsAdapter(ToolAdapter):
     def parse_version(stdout: bytes) -> str:
         return parse_version(stdout)
 
-    def parse_with_input(self, result: RunResult, input_path: str):
+    def parse_with_input(self, result: RunResult, input_path: str, crosscheck=None):
         p = self.parse(result)
         if p.failed:
             return p

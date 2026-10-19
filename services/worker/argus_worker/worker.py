@@ -407,6 +407,16 @@ class Worker:
         except SandboxStartError as e:
             return self._release(v, "sandbox_start_failed", {"message": str(e)[:200]})
         res = sr.result
+        xres = None
+        xargv = self._crosscheck_argv(adapter, run_dir, run_name)
+        if xargv and not lost.is_set() and not user_cancel.is_set() and not kill.is_set() and res.exit_code == 0 \
+                and not (res.timed_out or res.output_limit or res.signal is not None):
+            try:   # Phase 13: the SECOND, independent execution (same input, same limits, same sandbox, fixed argv; nothing client-controlled)
+                xres = self.backend.run(run_id=run_id, argv=xargv, input_dir=str(run_dir), limits=adapter.limits, cancel=kill).result
+            except SandboxUnavailable as e:
+                return self._release(v, "sandbox_unavailable", {"message": str(e)[:200]})
+            except SandboxStartError as e:
+                return self._release(v, "sandbox_start_failed", {"message": str(e)[:200]})
         if lost.is_set():
             log.warning("job %s: lease lost during execution; discarding the result", job.id)
             return
@@ -436,7 +446,8 @@ class Worker:
             status, error = "killed", f"terminated by signal {res.signal}"
         else:
             try:
-                parsed = adapter.parse_with_input(res, str(run_dir / run_name))
+                parsed = (adapter.parse_with_input(res, str(run_dir / run_name), crosscheck=xres) if xargv
+                          else adapter.parse_with_input(res, str(run_dir / run_name)))
                 if sel is not None and not parsed.failed:
                     parsed.observations.append(ObservationData("metadata", "fs:partition", json.dumps(
                         {**sel.as_dict(), "evidence_sha256": rec.sha256, "view_sha256": view_sha, "view_method": "bounded_copy_of_the_partition_bytes",
@@ -462,6 +473,8 @@ class Worker:
         try:
             raws = [self.raw.write(run_id, "stdout", res.stdout, res.output_limit),
                     self.raw.write(run_id, "stderr", res.stderr, len(res.stderr) >= 64 * 1024)]
+            if xres is not None:
+                raws.append(self.raw.write(run_id, "stdout_crosscheck", xres.stdout, xres.output_limit))
             svc._anchor(repo.record_job_result(job.id, self.cfg.worker_id, svc.clock(), run, obs, prov, raws))
         except LeaseLostError:
             log.warning("job %s: lease lost before the result could be recorded; result discarded", job.id)
@@ -472,6 +485,11 @@ class Worker:
             self.raw.discard_run(run_id)
             raise
         log.info("job %s finished: run %s status=%s observations=%d", job.id, run_id, status, len(obs))
+
+    def _crosscheck_argv(self, adapter, run_dir, run_name):
+        if self.backend.uses_container_paths:
+            return adapter.crosscheck_container_argv(f"/input/{run_name}")
+        return adapter.crosscheck_build_argv(adapter.probe(), os.path.join(str(run_dir), run_name))
 
     def _partition_artifact(self, job):
         try:

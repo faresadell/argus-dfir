@@ -15,6 +15,7 @@ from support_pg import get_cluster, skip_or_fail  # noqa: E402
 
 import test_worker_lifecycle as base  # noqa: E402
 import test_worker_postgres as pgt  # noqa: E402
+import test_worker_fs_states_fake as fsf  # noqa: E402
 
 try:
     import psycopg
@@ -101,6 +102,11 @@ def _build():
     g = globals()
     for c in pgt.TEST_CLASSES:
         g[f"Split{c.__name__}"] = type(f"Split{c.__name__}", (SplitMixin, c), {"__module__": __name__})
+
+
+
+class SplitSecondExecution(SplitMixin, fsf.SecondExecution):
+    """Phase 13: the second tool execution and its `stdout_crosscheck` raw stream, recorded by the worker role with ONLY the worker grants."""
 
 
 _build()

@@ -59,7 +59,15 @@ class ToolAdapter(abc.ABC):
     def build_argv(self, info: ToolInfo, input_path: str) -> list[str]:
         """Absolute-path argv; `input_path` is a private copy with a fixed, safe name."""
 
-    def parse_with_input(self, result: RunResult, input_path: str) -> ParsedOutput:
+    def crosscheck_container_argv(self, input_path: str):
+        """Phase 13: argv (inside the sandbox) of an OPTIONAL second execution on the same input whose output is compared with the first by
+        `parse_with_input(..., crosscheck=<RunResult>)`. None (default) = the tool has no second execution."""
+        return None
+
+    def crosscheck_build_argv(self, info: ToolInfo, input_path: str):
+        return None
+
+    def parse_with_input(self, result: RunResult, input_path: str, crosscheck=None) -> ParsedOutput:
         """Like `parse`, for adapters that also need to read the (private, read-only-by-convention) working copy of the evidence, e.g. to
         record facts about the input that the tool does not report. Default: ignore the input. `input_path` is never passed to a shell."""
         return self.parse(result)

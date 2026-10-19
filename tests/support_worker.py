@@ -86,6 +86,7 @@ class FakeBackend:
         if argv[-1] == "-ver":
             return SandboxRun(RunResult(argv, 0, None, b"13.59\n", b"", False, False, 0.0, True), {})
         self.calls.append((run_id, input_dir))
+        self.last_argv = list(argv)          # Phase 13: a job may execute the tool twice (second, independent rendering); scripted runs can look at argv
         if self.start_error:
             raise SandboxStartError(self.start_error)
         if self.on_run:

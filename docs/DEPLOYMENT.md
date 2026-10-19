@@ -84,3 +84,6 @@ Run migrations from one process at a time; never edit an applied migration. The 
 7. Licenses are recorded from license files, not legally reviewed (`docs/LICENSE_MATRIX.md`).
 
 4d. Phase 12 (migration 0008 `analysis_job_inputs`): apply with the normal migration runner; grants in `deploy/postgres/grants_api.sql` (SELECT, INSERT) and `grants_worker.sql` (SELECT) must be re-applied. Tested upgrading a restored Phase 11 database (rows unchanged, table empty). No new binary: partition listing reuses the verified `fls` in the rootfs. Reproducible test setup: Sleuth Kit 4.14.0 built from source, e2fsprogs 1.47.0 (`mke2fs`, `debugfs`), runc 1.5.1, PostgreSQL 16.
+
+## 10. Phase 13 notes
+Apply migration `0009_raw_output_crosscheck_stream.sql` (extends the `run_raw_outputs.stream` check). No new grants: the worker role already inserts into `run_raw_outputs`. SQLite databases are upgraded in place on open. Not production-ready; see STATUS.md.

@@ -107,3 +107,6 @@ All modules: NOT STARTED. None may be marked Supported or Partial until a test p
 - Limits: `completeness_verified` always false; MBR in fixtures is synthetic (built by test code), filesystems and `fls` output are real; the view is a copy (up to 8 GiB), so very large partitions are untested.
 - Pre-Phase-12 graph runs become stale after upgrade (history kept).
 - Review ledger: docs/spec/PHASE12_REVIEW.md. Final regression numbers: see that file.
+
+## Phase 13 (filesystem metadata and deleted-entry forensics; branch feature/phase13-filesystem-metadata-forensics) - NOT production-ready
+Adds explicit entry states, a cross-check second fls run, `filesystem_entry` artifacts (schema 6), migration 0009, and report wording. Metadata discovery only: no content recovery, no deletion times, `completeness_verified` stays false. See docs/spec/PHASE13_REVIEW.md. Final regression counts are in the final report.

@@ -31,7 +31,7 @@ class RawStore:
         os.chmod(self.root, 0o700)
 
     def write(self, run_id: str, stream: str, data: bytes, truncated: bool) -> RawOutput:
-        if stream not in ("stdout", "stderr") or not run_id or "/" in run_id or ".." in run_id:
+        if stream not in ("stdout", "stderr", "stdout_crosscheck") or not run_id or "/" in run_id or ".." in run_id:
             raise ValidationError("bad raw output name")
         if self.max_total_bytes is not None and self.usage_bytes() + len(data) > self.max_total_bytes:
             raise QuotaExceededError("raw output store quota exceeded")

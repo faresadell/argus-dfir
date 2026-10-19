@@ -38,7 +38,8 @@ class PartitionFake(PartitionJobs, WorkerCase):
         """Run the REAL fls on the view the worker built (the FakeBackend has no container): returns the RunResult of the real tool."""
         p = Path(input_dir) / "partition.img"
         self.seen.append((p.name, p.stat().st_mode & 0o777, p.stat().st_size))
-        r = subprocess.run([support_files.fls_path(), "-f", "ext", "-r", "-p", "-m", "/", str(p)], capture_output=True)
+        fmt = ["-l"] if "-l" in self.backend.last_argv else ["-m", "/"]        # Phase 13: the worker runs fls twice (body format, then long format)
+        r = subprocess.run([support_files.fls_path(), "-f", "ext", "-r", "-p", *fmt, str(p)], capture_output=True)
         return SandboxRun(RunResult(["fls"], r.returncode, None, r.stdout, r.stderr, False, False, 0.1, True), {"backend": "fake", "rootfs_sha256": "f" * 64})
 
     def go(self, art=None):
@@ -51,7 +52,8 @@ class PartitionFake(PartitionJobs, WorkerCase):
         self.backend.on_run = self.run_real
         w, j = self.go()
         self.assertEqual(j.state, "succeeded", j.detail)
-        self.assertEqual(self.seen, [("partition.img", 0o444, self.arts[0].attrs["length_sectors"] * 512)])
+        view = ("partition.img", 0o444, self.arts[0].attrs["length_sectors"] * 512)
+        self.assertEqual(self.seen, [view, view])             # one bounded view, read by both executions (body format, long format); never anything else
         self.assertEqual(list(w.cfg.work_dir.iterdir()), [])
 
     def failing(self, stdout=b"", stderr=b"", exit_code=0, **kw):
