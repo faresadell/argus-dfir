@@ -12,6 +12,7 @@ from typing import Optional
 
 from .normalize import NormalizationNote, RunInput, default_normalizers
 from .rules import DEFAULT_PARAMS, RULES, run_rules
+from .timeline import TIMELINE_RULE
 from .schema import SCHEMA_VERSION, TIME_REQUIRED, Artifact, canonical
 from ..models import AnalysisRun, EvidenceRecord
 
@@ -37,7 +38,7 @@ class Computation:
 
 def rule_versions(normalizers: Optional[list] = None) -> dict:
     nz = normalizers if normalizers is not None else default_normalizers()
-    return {"schema": SCHEMA_VERSION, "rules": {r.id: r.version for r in RULES.values()}, "timeline": "1",
+    return {"schema": SCHEMA_VERSION, "rules": {r.id: r.version for r in RULES.values()}, "timeline": TIMELINE_RULE["version"],
             "normalizers": {n.name: n.version for n in nz}}
 
 

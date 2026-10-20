@@ -110,3 +110,7 @@ All modules: NOT STARTED. None may be marked Supported or Partial until a test p
 
 ## Phase 13 (filesystem metadata and deleted-entry forensics; branch feature/phase13-filesystem-metadata-forensics) - NOT production-ready
 Adds explicit entry states, a cross-check second fls run, `filesystem_entry` artifacts (schema 6), migration 0009, and report wording. Metadata discovery only: no content recovery, no deletion times, `completeness_verified` stays false. See docs/spec/PHASE13_REVIEW.md. Final regression counts are in the final report.
+
+
+## Phase 14 (forensic timeline and cross-artifact correlation; branch feature/phase14-forensic-timeline) - NOT production-ready
+Timeline v2 (interpretation, recorded resolution, partition/job/tool/normalizer provenance, explicit order, bounded paging, undated section incl. entries without attributed time), two exact-identity correlation rules (`fs_entry_identity`, `partition_membership`), report wording. No migration. Tracked limitation: real-runc tests for concurrent submissions and second-pass timeout are still missing (Phase 13 gap retained; this phase does not change the execution path). See docs/spec/PHASE14_REVIEW.md. Final regression counts are in the final report.

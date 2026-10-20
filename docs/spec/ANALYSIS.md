@@ -148,3 +148,7 @@ Scope is unchanged: raw ext2/3/4 and validated primary DOS/MBR partitions (8 GiB
 - No deletion time is ever claimed (fls reports no dtime). Original names, paths and content are not inferred.
 - `completeness_verified` stays false; `no_issue_detected` is not proof.
 - The adapter version is 3. Observations `fls:states` and `fls:crosscheck` are added.
+
+
+## Phase 14: timestamp semantics used by the timeline
+No new tool and no change to execution. Timestamps keep their raw text; a UTC value exists only when the source states an offset (or defines the value as epoch seconds, ext2/3/4 inode times through fls, or a companion field states it). Timezone-less text is local time of unknown zone, never UTC; invalid or missing values yield no time and no substitute. Filesystem times are what the filesystem recorded: not deletion times, subject to clock skew and software changes, with the resolution of the recorded text only. See docs/spec/GRAPH.md section 8h.

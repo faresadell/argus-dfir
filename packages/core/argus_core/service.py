@@ -705,23 +705,41 @@ class EvidenceService:
 
     @requires(Permission.GRAPH_READ, "case", "case_id")
     def graph_timeline(self, principal: Principal, case_id: str, evidence_id: Optional[str] = None, start: Optional[str] = None,
-                       end: Optional[str] = None, include_history: bool = False) -> dict:
-        """Timeline over artifacts. Unless `include_history`, artifacts whose freshness is `superseded` or `source_unavailable` are left
-        out (counted in `history_omitted`); every entry carries its `freshness` status and the latest run's freshness is attached."""
+                       end: Optional[str] = None, include_history: bool = False, limit: int = 200, offset: int = 0,
+                       undated_limit: int = 200, undated_offset: int = 0) -> dict:
+        """Timeline over artifacts (rule `timeline` v2, see graph/timeline.py). Unless `include_history`, artifacts whose freshness is
+        `superseded` or `source_unavailable` are left out (counted in `history_omitted`); every entry carries its `freshness` status, and
+        entries on the returned page carry the analysis job that produced them. Only artifacts that can appear on a timeline are loaded, and
+        a request that would load more than MAX_SCAN is refused (narrow it with evidence_id) instead of reading an unbounded history."""
         from .graph.freshness import VISIBLE_BY_DEFAULT, Freshness
-        from .graph.timeline import build_timeline
+        from .graph.timeline import MAX_SCAN, build_timeline, check_paging
+        check_paging(limit, offset)
+        check_paging(undated_limit, undated_offset, "undated_")
+        n = self.repo.count_timed_artifacts(case_id, evidence_id=evidence_id)
+        if n > MAX_SCAN:
+            raise ValidationError(f"{n} timeline candidates exceed the limit of {MAX_SCAN} for one request; narrow it with evidence_id")
         fr = Freshness(self.repo, case_id)
         arts, status, omitted = [], {}, 0
-        for a in self.repo.artifacts_for_case(case_id):
+        for a in self.repo.artifacts_for_case(case_id, evidence_id=evidence_id, timed=True):
             st = fr.artifact(a)["status"]
             if st not in VISIBLE_BY_DEFAULT and not include_history:
                 omitted += 1
                 continue
             status[a.id] = st
             arts.append(a)
-        t = build_timeline(arts, evidence_ids={evidence_id} if evidence_id else None, start_utc=start, end_utc=end)
+        for ev, nz, nv, ty, sv, cnt in self.repo.untimed_artifact_heads(case_id, evidence_id=evidence_id):   # not loaded: judged by their heads
+            if fr.artifact_head(ev, nz, nv, ty, sv)["status"] not in VISIBLE_BY_DEFAULT:
+                omitted += cnt
+        t = build_timeline(arts, start_utc=start, end_utc=end, limit=limit, offset=offset, undated_limit=undated_limit,
+                           undated_offset=undated_offset)
+        jobs: dict = {}
         for e in t["entries"] + t["unanchored"]:
             e["freshness"] = status[e["artifact_id"]]
+            rid = e["run_id"]
+            if rid is not None and rid not in jobs:
+                p = self.repo.get_provenance(rid)
+                jobs[rid] = None if p is None else p.job_id
+            e["job_id"] = jobs.get(rid)
         return {**t, "freshness": fr.latest_status, "history_omitted": omitted}
 
     # ---- accounts (needs the password/session authenticator) ---------------------------------------------------------

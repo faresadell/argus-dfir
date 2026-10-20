@@ -77,7 +77,10 @@ class RealFlsGraph(GraphCase):
         self.assertEqual({e["freshness"] for e in fs}, {"current"})
         utcs = [e["utc"] for e in tl["entries"]]
         self.assertEqual(utcs, sorted(utcs))
-        self.assertEqual(tl["unanchored"], [])
+        # Phase 14: listing entries carry no time and are shown apart as "no time attributed"; nothing else is undated here
+        self.assertEqual({e["type"] for e in tl["unanchored"]}, {"filesystem_entry"})
+        self.assertEqual({e["interpretation"] for e in tl["unanchored"]}, {"no_time_attributed"})
+        self.assertTrue(all("utc" not in e for e in tl["unanchored"]))
 
     def test_same_path_size_and_mtime_in_two_images_group_but_changes_do_not(self):
         a, pa = self.image("a.img", A)

@@ -231,8 +231,29 @@ class GraphRepositoryMixin:
             out.append(self._artifact(r, obs))
         return out
 
-    def artifacts_for_case(self, case_id: str, *, type: Optional[str] = None, evidence_id: Optional[str] = None) -> list:
+    _TIMED = " AND (time_json IS NOT NULL OR type='filesystem_entry')"
+
+    def count_timed_artifacts(self, case_id: str, *, evidence_id: Optional[str] = None) -> int:
+        """How many artifacts the timeline would consider (those with a time block, plus filesystem_entry): lets the caller refuse before loading."""
+        sql, params = "SELECT COUNT(*) FROM artifacts WHERE case_id=?" + self._TIMED, [case_id]
+        if evidence_id:
+            sql, params = sql + " AND evidence_id=?", params + [evidence_id]
+        return int(self._fetchone(sql, tuple(params))[0])
+
+    def untimed_artifact_heads(self, case_id: str, *, evidence_id: Optional[str] = None) -> list:
+        """(evidence_id, normalizer, normalizer_version, type, schema_version, count) of the artifacts the timeline does NOT load: enough to
+        judge their freshness (which never looks at attributes) without reading them."""
+        sql = ("SELECT evidence_id,normalizer,normalizer_version,type,schema_version,COUNT(*) FROM artifacts WHERE case_id=? "
+               "AND NOT (time_json IS NOT NULL OR type='filesystem_entry')")
+        params = [case_id]
+        if evidence_id:
+            sql, params = sql + " AND evidence_id=?", params + [evidence_id]
+        return [tuple(r) for r in self._fetchall(sql + " GROUP BY evidence_id,normalizer,normalizer_version,type,schema_version", tuple(params))]
+
+    def artifacts_for_case(self, case_id: str, *, type: Optional[str] = None, evidence_id: Optional[str] = None, timed: bool = False) -> list:
         where, params = " WHERE case_id=?", [case_id]
+        if timed:
+            where += self._TIMED
         if type:
             where, params = where + " AND type=?", params + [type]
         if evidence_id:

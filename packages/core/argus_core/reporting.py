@@ -44,7 +44,7 @@ def _evidence_analysis_status(runs: list) -> str:
 
 
 MAX_REPORT_RELATIONSHIPS = 1000
-MAX_REPORT_TIMELINE = 5000
+MAX_REPORT_TIMELINE = 1000      # = graph.timeline.MAX_LIMIT: the report shows the first page of each timeline section
 
 
 def build_correlations(repo, case_id: str, limitations: list) -> dict:
@@ -100,10 +100,16 @@ def build_correlations(repo, case_id: str, limitations: list) -> dict:
     ent_out = [{"id": e.id, "type": e.type, "key": e.key, "artifact_ids": sorted(members.get(e.id, [])),
                 "evidence_ids": sorted({arts[a].evidence_id for a in members.get(e.id, []) if a in arts})}
                for e in sorted(ents.values(), key=lambda e: e.id) if len(members.get(e.id, [])) > 1 or e.id in related]
-    tl = build_timeline(list(arts.values()))
-    if len(tl["entries"]) > MAX_REPORT_TIMELINE:
-        limitations.append(f"The timeline lists only the first {MAX_REPORT_TIMELINE} of {len(tl['entries'])} anchored entries.")
-        tl = {**tl, "entries": tl["entries"][:MAX_REPORT_TIMELINE]}
+    tl = build_timeline(list(arts.values()), limit=MAX_REPORT_TIMELINE, undated_limit=MAX_REPORT_TIMELINE)
+    if tl["totals"]["anchored"] > MAX_REPORT_TIMELINE:
+        limitations.append(f"The timeline lists only the first {MAX_REPORT_TIMELINE} of {tl['totals']['anchored']} anchored entries.")
+    if tl["totals"]["unanchored"] > MAX_REPORT_TIMELINE:
+        limitations.append(f"The undated/uncertain timeline section lists only the first {MAX_REPORT_TIMELINE} of {tl['totals']['unanchored']} entries.")
+    if tl["totals"]["unanchored"]:
+        limitations.append(f"{tl['totals']['unanchored']} timeline item(s) have no UTC time (zone unknown, uninterpretable, or no time attributed): "
+                           "they are listed apart and are not ordered against dated entries.")
+    limitations.append("Timeline order is not causal order; clocks of different sources can be skewed. A listing's filesystem times are not "
+                       "deletion times.")
     if run.counts.get("notes"):
         limitations.append(f"The correlation run skipped or could not evaluate {run.counts['notes']} input(s) (see correlations.graph_run.notes).")
     limitations.append("Correlations are deterministic matches under the documented rule conditions; they are not proof of causation, "
@@ -388,7 +394,7 @@ def render_pdf(content: dict, content_sha256: str, *, max_observations_per_run: 
                                f"{a['tool']} {a['tool_version']} observations {', '.join(o[:8] for o in a['observation_ids']) or '-'}", small))
         if len(cor["relationships"]) > 100:
             story.append(P(f"{len(cor['relationships']) - 100} more relationships are in the JSON report.", small))
-        story.append(P(f"Timeline: {len(cor['timeline']['entries'])} anchored entries, {len(cor['timeline']['unanchored'])} unanchored (see JSON).", small))
+        story.append(P(f"Timeline: {cor['timeline']['totals']['anchored']} anchored entries, {cor['timeline']['totals']['unanchored']} undated or uncertain (see JSON); order is not causal order.", small))
     story.append(P("Limitations", h2))
     for lim in c["limitations"]:
         story.append(P("- " + lim, body))

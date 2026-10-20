@@ -465,13 +465,23 @@ def h_relationship_get(c: Ctx):
             "interpretation": d["interpretation"]}
 
 
+def _int_q(q: dict, name: str, default: int) -> int:
+    v = q.get(name)
+    if v in (None, ""):
+        return default
+    if not _re.fullmatch(r"\d{1,7}", v):
+        raise ValidationError(f"{name} must be a non-negative integer")
+    return int(v)
+
+
 def h_timeline(c: Ctx):
     q = c.query
     for k in ("start", "end"):
         if q.get(k) and not _UTC_Q.match(q[k]):
             raise ValidationError(f"{k} must be a UTC time like 2024-01-31T12:00:00Z")
     t = c.svc.graph_timeline(c.principal, c.params["case_id"], q.get("evidence_id") or None, q.get("start") or None, q.get("end") or None,
-                             _history(c))
+                             _history(c), _int_q(q, "limit", 200), _int_q(q, "offset", 0), _int_q(q, "undated_limit", 200),
+                             _int_q(q, "undated_offset", 0))
     return S.TimelineOut.model_validate(t).model_dump(mode="json")
 
 
@@ -606,8 +616,10 @@ ENDPOINTS: list[Endpoint] = [
       query=(("type", "relationship type"), ("include_history", "true: also superseded / source_unavailable rows (default false)"))),
     E("GET", "/v1/relationships/{relationship_id}", "relationships_get", "A relationship with supporting artifacts and sources", "graph",
       h_relationship_get, response=S.RelationshipDetailOut),
-    E("GET", "/v1/cases/{case_id}/timeline", "timeline", "Deterministic timeline of anchored timestamps; unanchored ones listed apart", "graph",
+    E("GET", "/v1/cases/{case_id}/timeline", "timeline", "Deterministic, bounded timeline: dated entries in explicit order, undated/uncertain ones listed apart (order is not causation)", "graph",
       h_timeline, response=S.TimelineOut,
       query=(("evidence_id", "one evidence item"), ("start", "UTC lower bound, e.g. 2024-01-31T12:00:00Z"), ("end", "UTC upper bound"),
+             ("limit", "1-1000, default 200 (dated entries)"), ("offset", "0-100000"), ("undated_limit", "1-1000, default 200"),
+             ("undated_offset", "0-100000"),
              ("include_history", "true: also superseded / source_unavailable artifacts (default false)"))),
 ]

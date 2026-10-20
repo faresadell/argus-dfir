@@ -428,6 +428,10 @@ class TimelineOut(BaseModel):
     unanchored: list[dict[str, Any]]
     freshness: Optional[dict[str, Any]] = None   # the latest run's freshness
     history_omitted: int = 0                      # artifacts left out as superseded / source_unavailable (include_history=true shows them)
+    sorting: dict[str, Any] = {}                  # the explicit ordering rules (Phase 14)
+    limitations: list[str] = []                   # order is not causal order; clock skew; no substitute times
+    totals: dict[str, int] = {}                   # all matches per section (the lists are one bounded page each)
+    paging: dict[str, Any] = {}                   # limit / offset / next_offset per section
 
 
 class GraphStatusOut(BaseModel):

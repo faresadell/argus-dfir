@@ -87,3 +87,7 @@ Run migrations from one process at a time; never edit an applied migration. The 
 
 ## 10. Phase 13 notes
 Apply migration `0009_raw_output_crosscheck_stream.sql` (extends the `run_raw_outputs.stream` check). No new grants: the worker role already inserts into `run_raw_outputs`. SQLite databases are upgraded in place on open. Not production-ready; see STATUS.md.
+
+
+## 11. Phase 14 notes
+No migration and no new grants. After deploying, the latest correlation run of each case is reported `stale` (`version_changed`: two new rules, timeline 2) until a new graph request is computed; earlier rows are kept as history. The timeline endpoint refuses requests over 250000 candidates (narrow with `evidence_id`). Not production-ready; see STATUS.md.

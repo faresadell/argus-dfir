@@ -201,3 +201,7 @@ Adapters with `partition_input = True` make the worker resolve the job's `analys
 
 ## 14. Phase 13 notes (second execution)
 After a clean first run, the worker runs a second sandboxed `fls` invocation with a fixed argument vector (no shell, no user input) on the same verified copy, and checks the copy sha256 again. It is skipped on cancel, lost lease or kill; sandbox start failures release the job. Raw `stdout_crosscheck` is stored beside stdout/stderr. The second run's stderr is not stored. Runtime roughly doubles. In-process (unsafe) runs have no cross-check, which is reported as `crosscheck_not_available`.
+
+
+## 15. Phase 14 notes
+The worker execution path is unchanged in Phase 14 (no new tool, no new command, no new raw stream). Graph computation (worker side) now runs two more rules (`fs_entry_identity`, `partition_membership`) and records the timeline rule version 2 in `rule_versions`. Tracked limitation retained from Phase 13: concurrent submissions and the second-pass (cross-check) timeout are NOT covered by a dedicated real-runc scenario; fake-backend tests cover the logic only and do not prove the same isolation behaviour.

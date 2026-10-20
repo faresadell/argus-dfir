@@ -15,6 +15,7 @@ import test_api_graph_freshness as gf  # noqa: E402
 import test_api_sleuthkit as sk  # noqa: E402
 import test_api_mmls as mm  # noqa: E402
 import test_api_partition as pa  # noqa: E402
+import test_api_timeline as tl  # noqa: E402
 
 try:
     import psycopg  # noqa: F401
@@ -101,6 +102,10 @@ class SplitPgFsStates(SplitPgMixin, sk.FsStatesApi):
     """Phase 13 (states, cross-check raw stream, filesystem_entry artifacts) over real HTTP, split API/worker roles, PostgreSQL 16."""
 
 
-del wf, gr, gf, sk, mm, pa
+class SplitPgTimeline(SplitPgMixin, tl.TimelineApi):
+    """Phase 14 (timeline v2, fs_entry_identity / partition_membership, bounded paging, provenance, freshness) over real HTTP with REAL tools, split API/worker roles, PostgreSQL 16."""
+
+
+del wf, gr, gf, sk, mm, pa, tl
 if __name__ == "__main__":
     unittest.main()

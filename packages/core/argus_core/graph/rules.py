@@ -58,6 +58,26 @@ RULES = {
         "had control characters replaced by TSK. Entries with a deletion marker, other entry types and entries without a recorded mtime are not "
         "evaluated.",
         ("bounded_inference",)),
+    "fs_entry_identity": RuleInfo(
+        "fs_entry_identity", "1", "One filesystem listing entry and its timestamps",
+        "A `filesystem_entry` artifact and `filesystem_timestamp` artifacts (Phase 13/14 normalizers) of the SAME analysis run.",
+        "Same evidence item, same analysis run, same partition start sector (or none for both), same inode number and identical path text. They "
+        "become members of one `fs_listing_entry` entity; the entry artifact carries the allocation state, the timestamp artifacts the times.",
+        "Identity is the listing's own key inside ONE run; it never matches across runs, evidence items or cases, and names, sizes or nearby times "
+        "are never used. It says the records were produced from the same listing line, not that the entry is the same file as one in another "
+        "image. Entries whose times cannot be attributed (reallocated, ambiguous) have no timestamp artifacts and form no entity. Timestamps "
+        "without a matching entry artifact (data from before Phase 13) are not evaluated.",
+        ("exact_identity",)),
+    "partition_membership": RuleInfo(
+        "partition_membership", "1", "Filesystem entries listed from a partition",
+        "`disk_partition` artifacts and `filesystem_entry` artifacts that carry a partition start sector, from the same evidence item.",
+        "Exactly one `disk_partition` artifact of that evidence has start_sector equal to the entry's partition_start_sector and, when the entry "
+        "records the partition artifact id it was listed from, that id equals the artifact's id. Entries and the partition become members of one "
+        "`disk_partition` entity.",
+        "Several partition artifacts with the same start sector (for example from repeated table reads), or a recorded partition artifact id that "
+        "differs, make the association ambiguous: nothing is created and it is noted. It says where a listing was read from, nothing about "
+        "the content or about other partitions.",
+        ("exact_identity",)),
     "process_identity": RuleInfo(
         "process_identity", "1", "Same process instance",
         "`process` artifacts with host, pid and a start time whose UTC value is anchored (the source stated the offset).",
@@ -184,6 +204,67 @@ def rule_fs_entry_match(arts: list, acc: _Acc) -> None:
             acc.member(eid, a, rule, "same path, size and mtime")
 
 
+_NOTE_IDS = 50      # notes name at most this many artifacts (the reason text carries the full count)
+
+
+def _capped_note(acc, rule, reason: str, ids) -> None:
+    ids = sorted(ids)
+    acc.note(rule, f"{reason} ({len(ids)} artifact(s))", ids[:_NOTE_IDS])
+
+
+def rule_fs_entry_identity(arts: list, acc: _Acc) -> None:
+    rule = RULES["fs_entry_identity"]
+    entries, stamps, lone = {}, defaultdict(list), []
+    for a in arts:
+        if a.type not in ("filesystem_entry", "filesystem_timestamp") or a.run_id is None:
+            continue
+        key = (a.evidence_id, a.run_id, a.attrs.get("partition_start_sector"), a.attrs.get("inode"), a.attrs.get("path"))
+        if a.type == "filesystem_entry":
+            entries.setdefault(key, []).append(a)
+        else:
+            stamps[key].append(a)
+    for key, ts in sorted(stamps.items(), key=lambda kv: canonical(kv[0])):
+        es = entries.get(key, [])
+        if len(es) != 1:
+            lone += [a.id for a in ts]
+            continue
+        ev, run, part, inode, path = key
+        eid = acc.entity("fs_listing_entry", canonical(list(key)),
+                         {"evidence_id": ev, "run_id": run, "partition_start_sector": part, "inode": inode, "path": path})
+        for a in es + ts:
+            acc.member(eid, a, rule, "same evidence, analysis run, partition, inode and path")
+    if lone:
+        _capped_note(acc, rule, "filesystem_timestamp without exactly one filesystem_entry of the same listing: not evaluated", lone)
+
+
+def rule_partition_membership(arts: list, acc: _Acc) -> None:
+    rule = RULES["partition_membership"]
+    parts = defaultdict(list)
+    for a in arts:
+        if a.type == "disk_partition":
+            parts[(a.evidence_id, a.attrs["start_sector"])].append(a)
+    groups, bad = defaultdict(list), []
+    for a in arts:
+        if a.type != "filesystem_entry" or "partition_start_sector" not in a.attrs:
+            continue
+        cand = parts.get((a.evidence_id, a.attrs["partition_start_sector"]), [])
+        rec = a.attrs.get("partition_artifact_id")
+        if len(cand) != 1 or (rec is not None and rec != cand[0].id):
+            bad.append(a.id)
+            continue
+        groups[cand[0].id].append(a)
+    by_id = {a.id: a for g in parts.values() for a in g}
+    for pid, members in sorted(groups.items()):
+        p = by_id[pid]
+        eid = acc.entity("disk_partition", canonical([p.evidence_id, p.attrs["start_sector"], p.attrs["length_sectors"]]),
+                         {"evidence_id": p.evidence_id, "start_sector": p.attrs["start_sector"], "length_sectors": p.attrs["length_sectors"]})
+        acc.member(eid, p, rule, "partition table entry")
+        for a in members:
+            acc.member(eid, a, rule, "listed from this partition (same evidence and start sector)")
+    if bad:
+        _capped_note(acc, rule, "filesystem_entry whose partition is absent, ambiguous or differs from the recorded partition artifact: not associated", bad)
+
+
 def rule_process_identity(arts: list, acc: _Acc) -> None:
     rule = RULES["process_identity"]
     skipped = []
@@ -299,6 +380,8 @@ def run_rules(case_id: str, arts: list, params: Optional[dict] = None) -> GraphR
     rule_file_hash_match(arts, acc)
     rule_claimed_time_match(arts, acc)
     rule_fs_entry_match(arts, acc)
+    rule_fs_entry_identity(arts, acc)
+    rule_partition_membership(arts, acc)
     rule_process_identity(arts, acc)
     rule_record_identity(arts, acc)
     rule_connection_peer(arts, acc, p)

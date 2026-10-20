@@ -73,7 +73,7 @@ and send the header itself.
 | GET | `/v1/entities/{entity_id}` | Bearer | An entity with its member artifacts and relationships | - |
 | GET | `/v1/cases/{case_id}/relationships` | Bearer | Correlations (not proof of causation); each cites its rule and supporting artifacts | - |
 | GET | `/v1/relationships/{relationship_id}` | Bearer | A relationship with supporting artifacts and sources | - |
-| GET | `/v1/cases/{case_id}/timeline` | Bearer | Deterministic timeline of anchored timestamps; unanchored ones listed apart | - |
+| GET | `/v1/cases/{case_id}/timeline` | Bearer | Deterministic, bounded timeline: dated entries in explicit order, undated/uncertain listed apart (not causation) | - |
 
 Jobs: `POST /v1/evidence/{id}/analyses` validates, authorizes and **enqueues** a durable job (`202`); it executes nothing.
 A separate worker process claims it (see `docs/spec/WORKER.md`). Poll `GET /v1/jobs/{job_id}`; status is one of `queued`,
@@ -143,3 +143,7 @@ The runtime (starlette, uvicorn, pydantic) was tested here with system packages;
 
 ## Phase 13 additions
 No new endpoint and no new request fields (`args`, `offset`, `crosscheck` are rejected with 422). Existing observation and artifact endpoints now return `fls:states`, `fls:crosscheck` and `filesystem_entry` artifacts. Authorization and case scoping are unchanged (403 for other cases and other roles). The report states the counts per state and "Recovered file content: 0".
+
+
+## Phase 14 additions
+`GET /v1/cases/{case_id}/timeline` (permission GRAPH_READ, case-scoped; 403 for other cases/roles, 401 without a token). New optional query parameters: `limit` (1-1000, default 200), `offset` (0-100000), `undated_limit`, `undated_offset`; `start`/`end` UTC bounds, `evidence_id`, `include_history` as before. Invalid values (non-integers, out of range, `start` after `end`, bad UTC text) are 422; a case with more than 250000 timeline candidates is refused with 422 unless narrowed by `evidence_id`. Response additions: `sorting`, `limitations`, `totals` (all matches per section) and `paging`; every entry adds `interpretation`, `recorded_resolution`, `normalizer(_version)`, `job_id`, `partition_start_sector`, `partition_artifact_id`, `quality`, `allocation`, `limitations`, `same_instant_count` (dated). `unanchored` now also lists `filesystem_entry` artifacts as `no_time_attributed`. Entities of the new types `fs_listing_entry` and `disk_partition` appear in the existing entity endpoints. No new endpoint; no new request body fields.
