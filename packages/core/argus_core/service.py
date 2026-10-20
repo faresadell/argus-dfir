@@ -728,7 +728,7 @@ class EvidenceService:
             status[a.id] = st
             arts.append(a)
         for ev, nz, nv, ty, sv, cnt in self.repo.untimed_artifact_heads(case_id, evidence_id=evidence_id):   # not loaded: judged by their heads
-            if fr.artifact_head(ev, nz, nv, ty, sv)["status"] not in VISIBLE_BY_DEFAULT:
+            if not include_history and fr.artifact_head(ev, nz, nv, ty, sv)["status"] not in VISIBLE_BY_DEFAULT:
                 omitted += cnt
         t = build_timeline(arts, start_utc=start, end_utc=end, limit=limit, offset=offset, undated_limit=undated_limit,
                            undated_offset=undated_offset)
