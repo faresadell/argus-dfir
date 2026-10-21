@@ -41,6 +41,7 @@ from argus_core.auth import ROLE_PERMISSIONS, Permission, Role
 from argus_core.errors import (EvidenceIntegrityError, LeaseLostError, NotFoundError, ToolUnavailableError,
                                ValidationError)
 from argus_core.models import AnalysisRun, JobView, Observation, RunProvenance
+from argus_core.sandbox import owner
 from argus_core.sandbox.backend import Backend, SandboxStartError, SandboxUnavailable
 
 from .rawstore import RawStore
@@ -65,6 +66,7 @@ class Worker:
         self.stop = threading.Event()
         self._versions: dict = {}        # (tool, rootfs digest) -> version
         self._last_status = 0.0
+        self._last_reap = -1e9
         self._last_status_doc: Optional[str] = None
         self.started_at = svc.clock()
 
@@ -202,11 +204,35 @@ class Worker:
             return True
         return False
 
+    def reap_dead_owners(self, force: bool = False) -> dict:
+        """Phase 16: reclaim what a KILLED worker process on this host left behind (containers, sandbox bundles, job workspaces whose owning process
+        no longer exists). Throttled; touches only directories with a valid ownership record of a provably dead process (sandbox/owner.py)."""
+        now = time.monotonic()
+        if not force and now - self._last_reap < 5.0:
+            return {}
+        self._last_reap = now
+        out = {"containers": [], "workspaces": []}
+        try:
+            reap = getattr(self.backend, "reap_orphans", None)
+            if reap is not None:
+                out["containers"] = reap()
+            for d in sorted(self.cfg.work_dir.glob("job-*")):
+                rec = owner.read(d) if d.is_dir() and not d.is_symlink() else None
+                if rec is not None and owner.is_dead(rec):
+                    shutil.rmtree(d, ignore_errors=True)
+                    out["workspaces"].append(d.name)
+        except Exception:  # noqa: BLE001 - reclaiming leftovers must never stop the worker
+            log.exception("reaping leftovers of dead workers failed")
+        if out["containers"] or out["workspaces"]:
+            log.warning("reclaimed leftovers of dead worker processes: %s", out)
+        return out
+
     def run_once(self) -> bool:
         """Claim and fully process at most one job. Returns False when nothing was claimable. A worker whose isolation
         backend is not usable claims nothing (fail closed) so queued work is not burned through attempts."""
         if not self.usable():
             return False
+        self.reap_dead_owners()
         view, appended = self.repo.claim_job(self.cfg.worker_id, self.svc.clock(), self.cfg.lease_s,
                                              backoff_base_s=self.cfg.backoff_s)
         self.svc._anchor(appended)
@@ -247,13 +273,13 @@ class Worker:
         return None
 
     def _fail(self, v: JobView, reason: str, **detail) -> None:
-        self.svc._anchor(self.repo.fail_job(v.job.id, self.cfg.worker_id, self.svc.clock(), reason, detail))
+        self.svc._anchor(self.repo.fail_job(v.job.id, self.cfg.worker_id, self.svc.clock(), reason, detail, attempt=v.attempt))
         log.warning("job %s failed: %s", v.job.id, reason)
 
     def _release(self, v: JobView, reason: str, detail: Optional[dict] = None) -> None:
         try:
             view, ap = self.repo.release_job(v.job.id, self.cfg.worker_id, self.svc.clock(), retryable=True,
-                                             reason=reason, detail=detail or {}, backoff_base_s=self.cfg.backoff_s)
+                                             reason=reason, detail=detail or {}, backoff_base_s=self.cfg.backoff_s, attempt=v.attempt)
             self.svc._anchor(ap)
             log.warning("job %s released (%s) -> %s", v.job.id, reason, view.state)
         except LeaseLostError:
@@ -267,6 +293,7 @@ class Worker:
         hb.start()
         ws = Path(tempfile.mkdtemp(prefix="job-", dir=self.cfg.work_dir))
         os.chmod(ws, 0o700)
+        owner.write(ws, {"job_id": job.id, "worker": self.cfg.worker_id})
         try:
             self._process(v, ws, user_cancel, kill, lost)
         except LeaseLostError:
@@ -305,7 +332,7 @@ class Worker:
         last_ok = time.monotonic()
         while not stop.wait(self.cfg.heartbeat_s):
             try:
-                cur = self.repo.heartbeat_job(v.job.id, self.cfg.worker_id, self.svc.clock(), self.cfg.lease_s)
+                cur = self.repo.heartbeat_job(v.job.id, self.cfg.worker_id, self.svc.clock(), self.cfg.lease_s, attempt=v.attempt)
                 last_ok = time.monotonic()
                 if cur.state == "cancel_requested":
                     user_cancel.set()
@@ -421,7 +448,7 @@ class Worker:
             log.warning("job %s: lease lost during execution; discarding the result", job.id)
             return
         if user_cancel.is_set():
-            svc._anchor(repo.finish_cancelled(job.id, self.cfg.worker_id, svc.clock(), {"stopped_during": "execution"}))
+            svc._anchor(repo.finish_cancelled(job.id, self.cfg.worker_id, svc.clock(), {"stopped_during": "execution"}, attempt=v.attempt))
             return
         if self.stop.is_set() and kill.is_set():
             return self._release(v, "worker_shutdown")

@@ -95,3 +95,7 @@ No migration and no new grants. After deploying, the latest correlation run of e
 
 ## 12. Phase 15 notes
 No migration and no new grants (measurements did not demonstrate a need for an index; see docs/spec/PHASE15_REVIEW.md). The timeline endpoint no longer refuses large cases; its per-request memory is bounded by the page size, its time still grows linearly with the number of timeline candidates (COUNT scans). The cost of the graph freshness input digest per request and of report generation on large cases is unchanged. Running the real-runc reliability tests needs root, runc, the verified rootfs, Sleuth Kit and e2fsprogs (PG variant: PostgreSQL 16). Not production-ready; see STATUS.md.
+
+
+## 13. Phase 16 notes
+No migration, no new grants, no new dependency. Running several worker processes on one host is now exercised with real processes (SQLite file and PostgreSQL 16 split roles): give each process its own `ARGUS_WORKER_ID` (or leave the default) and let them share the state and work directories so a worker can reclaim the container, bundle and workspace of a killed peer. A killed worker's job returns to the queue after the lease (minimum 15 s). Not covered: several hosts, OOM, rootless runc, power loss (docs/spec/PHASE16_REVIEW.md). Not production-ready; see STATUS.md.

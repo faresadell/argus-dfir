@@ -34,3 +34,12 @@ Evidence content is treated as hostile at all times.
 ## Out of scope / residual risk
 Collection before ingestion (hence ARGUS Acquire); legal admissibility, which depends on
 jurisdiction and procedure; compromise of the host OS or container runtime.
+
+
+## Phase 16 addendum (worker crash and lease threats; see docs/spec/PHASE16_REVIEW.md)
+| ID | Threat | Mitigation | Verified by |
+|---|---|---|---|
+| T20 | Killed worker leaves a running container with no timeout enforcement, its bundle and a private evidence copy | ownership records + reaper on the same host before each claim | tests/isolation/test_multiprocess_reliability.py (SIGKILL with live container), tests/unit/test_sandbox_owner.py |
+| T21 | A stale or paused worker (same or other worker id) records a result or extends a lease for an attempt it lost | lease check + attempt fencing on heartbeat/release/fail/cancel/result | test_worker_fencing.py, real-process stale-worker tests |
+| T22 | Reaper used to delete foreign directories (other hosts, symlinks, forged container ids) | provably-dead-owner rule, same host only, strict container-id pattern, symlinks ignored | tests/unit/test_sandbox_owner.py |
+Residual: an attacker able to write into the worker's state directory could forge ownership records; that directory is root-only (0700) and inside the trusted worker host. Dead workers on OTHER hosts and OOM/power-loss are not covered.

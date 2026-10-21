@@ -14,6 +14,7 @@ from support_pg import get_cluster  # noqa: E402
 
 import test_worker_lifecycle as base  # noqa: E402
 import test_worker_reliability as reliability  # noqa: E402
+import test_worker_fencing as fencing  # noqa: E402
 
 try:
     import psycopg  # noqa: F401
@@ -23,7 +24,7 @@ except ImportError:
 
 TEST_CLASSES = [base.HappyPath, base.Integrity, base.FailureSemantics, base.MaliciousOutput, base.Retries,
                 base.Cancellation, base.Authorization, base.DuplicatesAndConcurrency, base.CrashRecovery,
-                base.StatusReporting, base.ReportsReflectJobs, reliability.Reliability]
+                base.StatusReporting, base.ReportsReflectJobs, reliability.Reliability, fencing.Fencing]
 
 
 class PgMixin:

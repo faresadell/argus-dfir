@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -24,6 +25,7 @@ from typing import Optional
 
 from ..analysis.runner import Limits, RunResult
 from .backend import BackendStatus, SandboxRun, SandboxStartError, SandboxUnavailable
+from . import owner
 from .oci import FIXED_ENV, GID, UID, build_spec
 from .rootfs import EXIFTOOL_DIR, verify_rootfs
 from .seccomp import MODES, profile_id, profile_sha256
@@ -175,6 +177,7 @@ class RuncBackend:
         cid = f"argus-{uuid.uuid4().hex[:16]}"
         job_dir = Path(tempfile.mkdtemp(prefix="job-", dir=self.state))
         os.chmod(job_dir, 0o700)
+        owner.write(job_dir, {"cid": cid})          # lets another worker reclaim this container/bundle if THIS process is killed (Phase 16)
         bundle = job_dir / "bundle"
         bundle.mkdir()
         spec = self._spec(argv, str(input_dir), limits, f"/argus/{cid}", hostname="argus-job")
@@ -228,6 +231,30 @@ class RuncBackend:
             return SandboxRun(result, iso)
         finally:
             self._cleanup(cid, root, job_dir)
+
+    def reap_orphans(self) -> list:
+        """Stop and remove containers and bundle directories whose owning worker process no longer exists (it was killed and could not run its own
+        `finally`). Only directories with a valid ownership record of a provably dead process on this host are touched; the container is the one
+        named in the record. Returns the reclaimed container ids."""
+        out = []
+        if not self.state.is_dir():
+            return out
+        root = str(self.state / "root")
+        for d in sorted(self.state.glob("job-*")):
+            if d.is_symlink() or not d.is_dir():
+                continue
+            rec = owner.read(d)
+            cid = rec.get("cid") if rec else None
+            if rec is None or not isinstance(cid, str) or not re.fullmatch(r"argus-[0-9a-f]{16}", cid) or not owner.is_dead(rec):
+                continue
+            env = _clean_env()
+            try:
+                subprocess.run([self.runc, "--root", root, "kill", cid, "KILL"], capture_output=True, timeout=20, env=env)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            self._cleanup(cid, root, d)
+            out.append(cid)
+        return out
 
     def _kill(self, cid: str, root: str, p: subprocess.Popen) -> None:
         env = _clean_env()

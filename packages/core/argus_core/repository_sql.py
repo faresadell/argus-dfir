@@ -549,9 +549,13 @@ class SqlRepositoryBase(GraphRepositoryMixin):
     def _plus(ts: str, seconds: int) -> str:
         return (datetime.fromisoformat(ts) + timedelta(seconds=seconds)).isoformat(timespec="microseconds")
 
-    def _holder(self, tx, job_id: str, worker: str, now: str) -> JobView:
+    def _holder(self, tx, job_id: str, worker: str, now: str, attempt: Optional[int] = None) -> JobView:
+        """The job's current state, if `worker` holds its lease. `attempt` is a FENCING token (Phase 16): a worker that lost the job and (e.g. after a
+        restart with the same worker id) sees a NEWER attempt of it running must not act on it, so a given attempt that differs from the current
+        one is refused as a lost lease. Callers that do not pass it keep the Phase 15 behaviour."""
         v = self._view(tx, job_id)
-        if v.state not in JOB_ACTIVE or v.worker != worker or (v.lease_expires_at and v.lease_expires_at <= now):
+        if v.state not in JOB_ACTIVE or v.worker != worker or (v.lease_expires_at and v.lease_expires_at <= now) \
+                or (attempt is not None and v.attempt != attempt):
             raise LeaseLostError(f"worker {worker!r} does not hold job {job_id}")
         return v
 
@@ -633,10 +637,10 @@ class SqlRepositoryBase(GraphRepositoryMixin):
             claimed = self._view(tx, v.job.id)
         return claimed, tx.appended
 
-    def heartbeat_job(self, job_id: str, worker: str, now: str, lease_s: int) -> JobView:
+    def heartbeat_job(self, job_id: str, worker: str, now: str, lease_s: int, *, attempt: Optional[int] = None) -> JobView:
         with self._tx() as tx:
             self._lock_jobs(tx.conn)
-            v = self._holder(tx, job_id, worker, now)
+            v = self._holder(tx, job_id, worker, now, attempt)
             if v.state == "cancel_requested":
                 return v  # the lease is not extended: the worker must stop promptly
             self._event(tx, v, job_id, "heartbeat", now, f"worker:{worker}", worker=worker, attempt=v.attempt,
@@ -661,21 +665,21 @@ class SqlRepositoryBase(GraphRepositoryMixin):
             out = self._view(tx, job_id)
         return out, tx.appended
 
-    def finish_cancelled(self, job_id: str, worker: str, now: str, detail: dict) -> Appended:
+    def finish_cancelled(self, job_id: str, worker: str, now: str, detail: dict, *, attempt: Optional[int] = None) -> Appended:
         with self._tx() as tx:
             self._lock_jobs(tx.conn)
-            v = self._holder(tx, job_id, worker, now)
+            v = self._holder(tx, job_id, worker, now, attempt)
             actor = f"worker:{worker}"
             self._event(tx, v, job_id, "cancelled", now, actor, worker=worker, attempt=v.attempt, detail=detail)
             tx.audit(now, actor, "job_cancelled", "evidence", v.job.evidence_id, {"job_id": job_id, "while": "running"})
         return tx.appended
 
     def release_job(self, job_id: str, worker: str, now: str, *, retryable: bool, reason: str, detail: dict,
-                    backoff_base_s: int = 15) -> tuple[JobView, Appended]:
+                    backoff_base_s: int = 15, attempt: Optional[int] = None) -> tuple[JobView, Appended]:
         """Infrastructure failure or shutdown: back to the queue if attempts remain (and retryable), else failed."""
         with self._tx() as tx:
             self._lock_jobs(tx.conn)
-            v = self._holder(tx, job_id, worker, now)
+            v = self._holder(tx, job_id, worker, now, attempt)
             actor = f"worker:{worker}"
             d = {**detail, "reason": reason}
             if v.state == "cancel_requested":
@@ -693,11 +697,11 @@ class SqlRepositoryBase(GraphRepositoryMixin):
             out = self._view(tx, job_id)
         return out, tx.appended
 
-    def fail_job(self, job_id: str, worker: str, now: str, reason: str, detail: dict) -> Appended:
+    def fail_job(self, job_id: str, worker: str, now: str, reason: str, detail: dict, *, attempt: Optional[int] = None) -> Appended:
         """Terminal failure that must not be retried (not authorized, integrity failure, unsupported type...)."""
         with self._tx() as tx:
             self._lock_jobs(tx.conn)
-            v = self._holder(tx, job_id, worker, now)
+            v = self._holder(tx, job_id, worker, now, attempt)
             actor = f"worker:{worker}"
             self._event(tx, v, job_id, "failed", now, actor, worker=worker, attempt=v.attempt,
                         detail={**detail, "reason": reason})
@@ -711,7 +715,7 @@ class SqlRepositoryBase(GraphRepositoryMixin):
         output index + the final job event, all in one transaction (a second result for a job violates a UNIQUE key)."""
         with self._tx() as tx:
             self._lock_jobs(tx.conn)
-            v = self._holder(tx, job_id, worker, now)
+            v = self._holder(tx, job_id, worker, now, provenance.attempt)      # fenced by the attempt the result was produced for
             if (run.case_id, run.evidence_id) != (v.job.case_id, v.job.evidence_id) or provenance.run_id != run.id \
                     or provenance.job_id != job_id:
                 raise ValidationError("result does not belong to this job")
