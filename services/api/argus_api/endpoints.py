@@ -474,6 +474,15 @@ def _int_q(q: dict, name: str, default: int) -> int:
     return int(v)
 
 
+def _cursor_q(q: dict, name: str):
+    v = q.get(name)
+    if v in (None, ""):
+        return None
+    if len(v) > 700 or not _re.fullmatch(r"[A-Za-z0-9_\-]+\.[0-9a-f]{16}", v):
+        raise ValidationError(f"{name} is not a valid cursor")
+    return v
+
+
 def h_timeline(c: Ctx):
     q = c.query
     for k in ("start", "end"):
@@ -481,7 +490,7 @@ def h_timeline(c: Ctx):
             raise ValidationError(f"{k} must be a UTC time like 2024-01-31T12:00:00Z")
     t = c.svc.graph_timeline(c.principal, c.params["case_id"], q.get("evidence_id") or None, q.get("start") or None, q.get("end") or None,
                              _history(c), _int_q(q, "limit", 200), _int_q(q, "offset", 0), _int_q(q, "undated_limit", 200),
-                             _int_q(q, "undated_offset", 0))
+                             _int_q(q, "undated_offset", 0), _cursor_q(q, "cursor"), _cursor_q(q, "undated_cursor"))
     return S.TimelineOut.model_validate(t).model_dump(mode="json")
 
 
@@ -621,5 +630,6 @@ ENDPOINTS: list[Endpoint] = [
       query=(("evidence_id", "one evidence item"), ("start", "UTC lower bound, e.g. 2024-01-31T12:00:00Z"), ("end", "UTC upper bound"),
              ("limit", "1-1000, default 200 (dated entries)"), ("offset", "0-100000"), ("undated_limit", "1-1000, default 200"),
              ("undated_offset", "0-100000"),
+             ("cursor", "position token from paging.entries.next_cursor (instead of offset)"), ("undated_cursor", "same for the undated section"),
              ("include_history", "true: also superseded / source_unavailable artifacts (default false)"))),
 ]

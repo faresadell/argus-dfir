@@ -46,6 +46,44 @@ class TimelineApi(SleuthKitApi):
         self.graph(case)
         return case, other, multi, mine, jobs
 
+    def test_cursor_paging_over_http_is_strict_bound_to_case_and_query_and_authorized(self):
+        """Phase 15: keyset cursors over real HTTP with real tool output. One page at a time reproduces the full timeline exactly; malformed,
+        tampered and mismatched cursors are 422 with one generic message; a cursor is not a capability (another user / another case -> 403/422)."""
+        case, other, multi, mine, jobs = self.prepare()
+        full = self.tl(case, limit=1000).json()
+        ids = [e["artifact_id"] for e in full["entries"]]
+        self.assertGreater(len(ids), 6)
+        got, c, pages = [], None, 0
+        while True:
+            used = c
+            r = self.tl(case, limit=3, **({"cursor": c} if c else {}))
+            self.assertEqual(r.status_code, 200, r.text)
+            p = r.json()
+            got += [e["artifact_id"] for e in p["entries"]]
+            pages += 1
+            c = p["paging"]["entries"]["next_cursor"]
+            if used:
+                self.assertIsNone(p["paging"]["entries"]["next_offset"])         # a cursor request is continued by cursor only
+            if c is None:
+                break
+        self.assertEqual(got, ids)
+        self.assertEqual(pages, -(-len(ids) // 3))
+        first = self.tl(case, limit=3).json()
+        cur = first["paging"]["entries"]["next_cursor"]
+        und = first["paging"]["unanchored"]["next_cursor"]
+        generic = set()
+        for name, params in (("garbage", {"cursor": "not-a-cursor"}), ("oversize", {"cursor": "A" * 5000}), ("tampered", {"cursor": cur[:-1] + ("0" if cur[-1] != "0" else "1")}),
+                             ("other query", {"cursor": cur, "evidence_id": multi["id"]}), ("other window", {"cursor": cur, "start": "2000-01-01T00:00:00Z"}),
+                             ("history flag", {"cursor": cur, "include_history": "true"}), ("both modes", {"cursor": cur, "offset": 3}),
+                             ("wrong section", {"undated_cursor": cur}), ("wrong section 2", {"cursor": und})):
+            r = self.tl(case, **params)
+            self.assertEqual(r.status_code, 422, (name, r.text))
+            generic.add(json.dumps(r.json().get("detail")) if name in ("garbage", "tampered", "other query", "wrong section") else "")
+        self.assertEqual(self.tl(other, "bob", cursor=cur).status_code, 422)     # another case (Bob's own), same cursor: bound to Alice's case
+        self.assertEqual(self.tl(case, "bob", cursor=cur).status_code, 403)      # a valid cursor does not authorize anyone
+        self.assertEqual(self.call("GET", f"/v1/cases/{case}/timeline", params={"cursor": cur}).status_code, 401)
+        self.assertEqual(self.tl(case, cursor=cur).status_code, 200)             # still valid for its owner after all that
+
     def test_real_partition_timeline_correlation_provenance_and_history(self):
         case, other, multi, mine, jobs = self.prepare()
 
@@ -102,13 +140,15 @@ class TimelineApi(SleuthKitApi):
         self.assertEqual(self.tl(case, evidence_id=multi["id"]).json()["totals"], t["totals"])
         self.assertEqual(self.tl(case, evidence_id=other).json()["totals"], {"anchored": 0, "unanchored": 0})   # another case's id: nothing, no oracle
 
-        # ---- the number of artifacts one request may load is bounded: over the limit it is refused, never truncated silently
+        # ---- memory is bounded by the page, not by the case (Phase 15: the database filters, orders and limits; nothing else is materialised)
         from unittest import mock
-        with mock.patch("argus_core.graph.timeline.MAX_SCAN", 1):
-            over = self.tl(case)
-            self.assertEqual(over.status_code, 422)
-            self.assertIn("narrow it with evidence_id", over.text)
-        self.assertEqual(self.tl(case).status_code, 200)
+        from argus_core.repository_graph import GraphRepositoryMixin
+        built = []
+        orig = GraphRepositoryMixin._artifact
+        with mock.patch.object(GraphRepositoryMixin, "_artifact", lambda self, r, o: (built.append(1), orig(self, r, o))[1]):
+            self.assertEqual(self.tl(case, limit=2, undated_limit=1).status_code, 200)
+        self.assertLessEqual(len(built), 2 + 1 + 2)                                  # limit+1 per section at most (3 + 2)
+        self.assertGreater(t["totals"]["anchored"] + t["totals"]["unanchored"], len(built))
 
         # ---- authorization and case isolation
         self.assertEqual(self.tl(case, "bob").status_code, 403)

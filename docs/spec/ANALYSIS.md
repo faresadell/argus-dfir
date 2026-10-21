@@ -152,3 +152,7 @@ Scope is unchanged: raw ext2/3/4 and validated primary DOS/MBR partitions (8 GiB
 
 ## Phase 14: timestamp semantics used by the timeline
 No new tool and no change to execution. Timestamps keep their raw text; a UTC value exists only when the source states an offset (or defines the value as epoch seconds, ext2/3/4 inode times through fls, or a companion field states it). Timezone-less text is local time of unknown zone, never UTC; invalid or missing values yield no time and no substitute. Filesystem times are what the filesystem recorded: not deletion times, subject to clock skew and software changes, with the resolution of the recorded text only. See docs/spec/GRAPH.md section 8h.
+
+
+## Phase 15: second-pass timeout and retry semantics
+The second (cross-check) execution shares the adapter's limits; if it times out or fails, the job still succeeds on the strength of the complete first pass, the cross-check is `not_available`, the listing quality is `uncertain` and the partial second output is kept as raw evidence. A failed first pass fails the job; nothing is retried automatically except infrastructure failures (bounded). Demonstrated with real runc in tests/isolation/test_worker_reliability.py; see WORKER.md section 16.

@@ -706,41 +706,84 @@ class EvidenceService:
     @requires(Permission.GRAPH_READ, "case", "case_id")
     def graph_timeline(self, principal: Principal, case_id: str, evidence_id: Optional[str] = None, start: Optional[str] = None,
                        end: Optional[str] = None, include_history: bool = False, limit: int = 200, offset: int = 0,
-                       undated_limit: int = 200, undated_offset: int = 0) -> dict:
-        """Timeline over artifacts (rule `timeline` v2, see graph/timeline.py). Unless `include_history`, artifacts whose freshness is
-        `superseded` or `source_unavailable` are left out (counted in `history_omitted`); every entry carries its `freshness` status, and
-        entries on the returned page carry the analysis job that produced them. Only artifacts that can appear on a timeline are loaded, and
-        a request that would load more than MAX_SCAN is refused (narrow it with evidence_id) instead of reading an unbounded history."""
+                       undated_limit: int = 200, undated_offset: int = 0, cursor: Optional[str] = None,
+                       undated_cursor: Optional[str] = None) -> dict:
+        """Timeline over artifacts (rule `timeline` v2, see graph/timeline.py), one bounded page per section.
+
+        Filtering, ordering and bounding are done by the database (Phase 15): memory is bounded by the page, not by the case. Unless
+        `include_history`, artifacts whose freshness is `superseded` or `source_unavailable` are left out (counted in `history_omitted`); the
+        SQL predicate is Freshness.visible_sql() and every returned entry is checked again with Freshness.artifact_head. Entries carry their
+        `freshness`, and (for the returned page only) the analysis job of their run.
+
+        Paging: `cursor`/`undated_cursor` (keyset position, preferred) or `offset`/`undated_offset` (row count, O(offset) and it shifts when
+        rows appear or disappear). Neither is a snapshot: each request reads the current state, a row inserted after the position shows up
+        on a later page, a row that became hidden stops being listed, and no row that stays visible is repeated by a cursor."""
+        from .graph import cursor as cur
         from .graph.freshness import VISIBLE_BY_DEFAULT, Freshness
-        from .graph.timeline import MAX_SCAN, build_timeline, check_paging
+        from .graph.timeline import canon_utc, check_paging, entry_for
         check_paging(limit, offset)
         check_paging(undated_limit, undated_offset, "undated_")
-        n = self.repo.count_timed_artifacts(case_id, evidence_id=evidence_id)
-        if n > MAX_SCAN:
-            raise ValidationError(f"{n} timeline candidates exceed the limit of {MAX_SCAN} for one request; narrow it with evidence_id")
-        fr = Freshness(self.repo, case_id)
-        arts, status, omitted = [], {}, 0
-        for a in self.repo.artifacts_for_case(case_id, evidence_id=evidence_id, timed=True):
-            st = fr.artifact(a)["status"]
-            if st not in VISIBLE_BY_DEFAULT and not include_history:
-                omitted += 1
+        start_c = canon_utc(start) if start else None
+        end_c = canon_utc(end) if end else None
+        if start_c and end_c and start_c > end_c:
+            raise ValidationError("start must not be after end")
+        pos = {}
+        for section, token, off in (("entries", cursor, offset), ("unanchored", undated_cursor, undated_offset)):
+            if token is None:
+                pos[section] = None
                 continue
-            status[a.id] = st
-            arts.append(a)
-        for ev, nz, nv, ty, sv, cnt in self.repo.untimed_artifact_heads(case_id, evidence_id=evidence_id):   # not loaded: judged by their heads
-            if not include_history and fr.artifact_head(ev, nz, nv, ty, sv)["status"] not in VISIBLE_BY_DEFAULT:
-                omitted += cnt
-        t = build_timeline(arts, start_utc=start, end_utc=end, limit=limit, offset=offset, undated_limit=undated_limit,
-                           undated_offset=undated_offset)
+            if off:
+                raise ValidationError("use either a cursor or an offset, not both")
+            pos[section] = cur.decode(token, case_id=case_id, section=section,
+                                      digest=cur.query_digest(section, evidence_id, start_c, end_c, include_history))
+        fr = Freshness(self.repo, case_id)
+        visible = None if include_history else fr.visible_sql()
+        kw = dict(evidence_id=evidence_id, visible=visible)
+        out: dict = {}
+        for section, lim, off in (("entries", limit, offset), ("unanchored", undated_limit, undated_offset)):
+            rows = self.repo.timeline_page(case_id, section, start=start_c, end=end_c, after=pos[section], limit=lim + 1, offset=off, **kw)
+            more = len(rows) > lim
+            out[section] = (rows[:lim], more)
+        counts = {s: self.repo.timeline_count(case_id, s, start=start_c, end=end_c, **kw) for s in ("entries", "unanchored")}
+        ties = self.repo.timeline_instant_counts(case_id, sorted({a.time["utc"] for a in out["entries"][0]}), **kw)
         jobs: dict = {}
-        for e in t["entries"] + t["unanchored"]:
-            e["freshness"] = status[e["artifact_id"]]
-            rid = e["run_id"]
-            if rid is not None and rid not in jobs:
-                p = self.repo.get_provenance(rid)
-                jobs[rid] = None if p is None else p.job_id
-            e["job_id"] = jobs.get(rid)
-        return {**t, "freshness": fr.latest_status, "history_omitted": omitted}
+        sections: dict = {}
+        for section, (arts, more) in out.items():
+            items = []
+            for a in arts:
+                st = fr.artifact(a)["status"]
+                if visible is not None and st not in VISIBLE_BY_DEFAULT:
+                    raise RuntimeError("timeline SQL visibility predicate disagrees with the freshness rules")   # a bug, never silently shown
+                e = entry_for(a)
+                if section == "entries":
+                    e = {**e, "utc": a.time["utc"], "same_instant_count": ties[a.time["utc"]]}
+                e["freshness"] = st
+                if a.run_id is not None and a.run_id not in jobs:
+                    p = self.repo.get_provenance(a.run_id)
+                    jobs[a.run_id] = None if p is None else p.job_id
+                e["job_id"] = jobs.get(a.run_id)
+                items.append(e)
+            last = arts[-1] if arts else None
+            nxt = None
+            if more and last is not None:
+                digest = cur.query_digest(section, evidence_id, start_c, end_c, include_history)
+                if section == "entries":
+                    position = (last.time["utc"], last.id)
+                else:
+                    position = (last.evidence_id, items[-1]["interpretation"], last.id)
+                nxt = cur.encode(case_id, section, digest, position)
+            sections[section] = (items, more, nxt)
+        omitted = 0 if visible is None else self.repo.count_hidden_artifacts(case_id, visible, evidence_id=evidence_id)
+        paging = {}
+        for section, lim, off in (("entries", limit, offset), ("unanchored", undated_limit, undated_offset)):
+            items, more, nxt = sections[section]
+            paging[section] = {"limit": lim, "offset": off, "next_offset": off + lim if (more and pos[section] is None) else None,
+                               "next_cursor": nxt}
+        from .graph.timeline import GENERAL_LIMITATIONS, SORTING, TIMELINE_RULE
+        return {"rule": TIMELINE_RULE, "sorting": SORTING, "limitations": list(GENERAL_LIMITATIONS),
+                "entries": sections["entries"][0], "unanchored": sections["unanchored"][0],
+                "totals": {"anchored": counts["entries"], "unanchored": counts["unanchored"]}, "paging": paging,
+                "freshness": fr.latest_status, "history_omitted": omitted}
 
     # ---- accounts (needs the password/session authenticator) ---------------------------------------------------------
     def _accounts(self):

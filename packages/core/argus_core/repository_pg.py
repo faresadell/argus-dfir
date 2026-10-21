@@ -69,6 +69,12 @@ class PostgresRepository(SqlRepositoryBase):
     def _q(self, sql: str) -> str:
         return sql.replace("?", "%s")
 
+    def _json_text(self, column: str, key: str) -> str:
+        return f"({column}::json->>'{key}')"
+
+    def _bin(self, expr: str) -> str:
+        return f'{expr} COLLATE "C"'
+
     def _lock_custody(self, conn: Any, evidence_id: str) -> None:
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"argus:custody:{evidence_id}",))
 

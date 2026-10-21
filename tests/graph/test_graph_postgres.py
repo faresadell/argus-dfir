@@ -20,6 +20,7 @@ import test_graph_sleuthkit as tsk  # noqa: E402
 import test_graph_mmls as tmm  # noqa: E402
 import test_graph_fs_states as tfs  # noqa: E402
 import test_graph_timeline_real as trl  # noqa: E402
+import test_graph_timeline_db as tdb  # noqa: E402
 import test_worker_postgres as pgw  # noqa: E402
 import test_worker_postgres_split_roles as split  # noqa: E402
 from support_graph import GraphCase, hev  # noqa: E402
@@ -30,7 +31,7 @@ except ImportError:  # the mixins skip loudly
     psycopg = None
 
 LOGIC = [base.FileHashes, base.Network, base.Conflicts, base.Timestamps, base.Normalization, base.Provenance, base.Authorization,
-         base.Idempotence, base.Reports, fresh.FreshnessLogic, tqpdf.RealQpdfGraph, tsk.RealFlsGraph, tmm.RealMmlsGraph, tfs.FsStates, trl.RealTimeline]
+         base.Idempotence, base.Reports, fresh.FreshnessLogic, tqpdf.RealQpdfGraph, tsk.RealFlsGraph, tmm.RealMmlsGraph, tfs.FsStates, trl.RealTimeline, tdb.TimelineDb]
 
 
 class AdminSql:

@@ -231,34 +231,111 @@ class GraphRepositoryMixin:
             out.append(self._artifact(r, obs))
         return out
 
-    _TIMED = " AND (time_json IS NOT NULL OR type='filesystem_entry')"
-
-    def count_timed_artifacts(self, case_id: str, *, evidence_id: Optional[str] = None) -> int:
-        """How many artifacts the timeline would consider (those with a time block, plus filesystem_entry): lets the caller refuse before loading."""
-        sql, params = "SELECT COUNT(*) FROM artifacts WHERE case_id=?" + self._TIMED, [case_id]
-        if evidence_id:
-            sql, params = sql + " AND evidence_id=?", params + [evidence_id]
-        return int(self._fetchone(sql, tuple(params))[0])
-
-    def untimed_artifact_heads(self, case_id: str, *, evidence_id: Optional[str] = None) -> list:
-        """(evidence_id, normalizer, normalizer_version, type, schema_version, count) of the artifacts the timeline does NOT load: enough to
-        judge their freshness (which never looks at attributes) without reading them."""
-        sql = ("SELECT evidence_id,normalizer,normalizer_version,type,schema_version,COUNT(*) FROM artifacts WHERE case_id=? "
-               "AND NOT (time_json IS NOT NULL OR type='filesystem_entry')")
-        params = [case_id]
-        if evidence_id:
-            sql, params = sql + " AND evidence_id=?", params + [evidence_id]
-        return [tuple(r) for r in self._fetchall(sql + " GROUP BY evidence_id,normalizer,normalizer_version,type,schema_version", tuple(params))]
-
-    def artifacts_for_case(self, case_id: str, *, type: Optional[str] = None, evidence_id: Optional[str] = None, timed: bool = False) -> list:
+    def artifacts_for_case(self, case_id: str, *, type: Optional[str] = None, evidence_id: Optional[str] = None) -> list:
         where, params = " WHERE case_id=?", [case_id]
-        if timed:
-            where += self._TIMED
         if type:
             where, params = where + " AND type=?", params + [type]
         if evidence_id:
             where, params = where + " AND evidence_id=?", params + [evidence_id]
         return self._artifacts(where, tuple(params))
+
+    # ---- timeline queries (Phase 15): filtering, ordering and bounding happen in the database ----------------------------------
+    # The two sections of the timeline as SQL conditions over `artifacts` (mirrors graph/timeline.py: an artifact with a UTC value is
+    # dated; an artifact with a time block but no UTC value, or a filesystem_entry with no time block, is undated; the rest is not listed).
+    def _tl_where(self, section: str, case_id: str, evidence_id, start, end, visible) -> tuple:
+        utc = self._json_text("artifacts.time_json", "utc")
+        where, params = ["artifacts.case_id=?"], [case_id]
+        if evidence_id:
+            where.append("artifacts.evidence_id=?")
+            params.append(evidence_id)
+        if section == "entries":
+            where.append(f"artifacts.time_json IS NOT NULL AND {utc} IS NOT NULL")
+            if start:
+                where.append(self._bin(utc) + " >= ?")
+                params.append(start)
+            if end:
+                where.append(self._bin(utc) + " <= ?")
+                params.append(end)
+        else:
+            where.append(f"((artifacts.time_json IS NULL AND artifacts.type='filesystem_entry') OR "
+                         f"(artifacts.time_json IS NOT NULL AND {utc} IS NULL))")
+        if visible is not None:
+            where.append(visible[0])
+            params += list(visible[1])
+        return " AND ".join(where), params
+
+    def _tl_interp(self) -> str:
+        return (f"(CASE WHEN artifacts.time_json IS NULL THEN 'no_time_attributed' WHEN {self._json_text('artifacts.time_json', 'basis')}"
+                f"='no_timezone' THEN 'ambiguous_no_timezone' ELSE 'uninterpretable' END)")
+
+    def timeline_page(self, case_id: str, section: str, *, evidence_id=None, start=None, end=None, visible=None, after=None,
+                      limit: int, offset: int = 0) -> list:
+        """At most `limit` artifacts of one timeline section in the section's order, after the keyset position `after` (or after `offset`
+        rows when no position is given). The caller asks for limit+1 to learn whether more follow. `visible` is Freshness.visible_sql()
+        or None (history included). Only the columns the timeline needs are read (the raw source records are not)."""
+        if section not in ("entries", "unanchored") or not (isinstance(limit, int) and 1 <= limit <= 1001) or offset < 0:
+            raise ValidationError("bad timeline page request")
+        where, params = self._tl_where(section, case_id, evidence_id, start, end, visible)
+        utc = self._json_text("artifacts.time_json", "utc")
+        if section == "entries":
+            keys = [self._bin(utc), self._bin("artifacts.id")]
+        else:
+            keys = [self._bin("artifacts.evidence_id"), self._bin(self._tl_interp()), self._bin("artifacts.id")]
+        if after is not None:
+            if len(after) != len(keys):
+                raise ValidationError("bad timeline position")
+            ors = []
+            for i in range(len(keys)):       # lexicographic "greater than": key0>a0 OR (key0=a0 AND key1>a1) OR ...
+                ors.append("(" + " AND ".join([f"{keys[j]}=?" for j in range(i)] + [f"{keys[i]}>?"]) + ")")
+                params += list(after[:i + 1])
+            where += " AND (" + " OR ".join(ors) + ")"
+        sql = (f"SELECT id,case_id,evidence_id,run_id,source_kind,schema_version,type,attrs_json,time_json,'[]',normalizer,normalizer_version,tool,"
+               f"tool_version,record_ref,fingerprint FROM artifacts WHERE {where} ORDER BY {', '.join(keys)} LIMIT ? OFFSET ?")
+        rows = self._fetchall(sql, tuple(params) + (limit, 0 if after is not None else offset))
+        return self._artifacts_from_rows(rows)
+
+    def _artifacts_from_rows(self, rows: list) -> list:
+        """Artifacts for already selected rows with their source observation ids, read in a few batched queries (not one per row)."""
+        if not rows:
+            return []
+        obs: dict = {r[0]: [] for r in rows}
+        ids = list(obs)
+        conn = self._connect()
+        try:
+            for i in range(0, len(ids), 400):
+                chunk = ids[i:i + 400]
+                for aid, oid in conn.execute(self._q("SELECT artifact_id,observation_id FROM artifact_sources WHERE artifact_id IN ("
+                                                    + ",".join("?" for _ in chunk) + ")"), tuple(chunk)).fetchall():
+                    obs[aid].append(oid)
+        finally:
+            conn.close()
+        return [self._artifact(r, obs[r[0]]) for r in rows]
+
+    def timeline_count(self, case_id: str, section: str, *, evidence_id=None, start=None, end=None, visible=None) -> int:
+        where, params = self._tl_where(section, case_id, evidence_id, start, end, visible)
+        return int(self._fetchone(f"SELECT COUNT(*) FROM artifacts WHERE {where}", tuple(params))[0])
+
+    def timeline_instant_counts(self, case_id: str, utcs: list, *, evidence_id=None, visible=None) -> dict:
+        """How many dated entries (same filters, no time bounds needed: equal instants are inside or outside together) share each instant."""
+        if not utcs:
+            return {}
+        where, params = self._tl_where("entries", case_id, evidence_id, None, None, visible)
+        utc = self._json_text("artifacts.time_json", "utc")
+        out: dict = {}
+        for i in range(0, len(utcs), 400):
+            chunk = utcs[i:i + 400]
+            rows = self._fetchall(f"SELECT {utc}, COUNT(*) FROM artifacts WHERE {where} AND {utc} IN (" + ",".join("?" for _ in chunk)
+                                  + f") GROUP BY {utc}", tuple(params) + tuple(chunk))
+            out.update({r[0]: int(r[1]) for r in rows})
+        return out
+
+    def count_hidden_artifacts(self, case_id: str, visible, *, evidence_id=None) -> int:
+        """All artifacts of the case (timed or not) whose freshness is superseded or source_unavailable (= NOT visible)."""
+        sql, params = "SELECT COUNT(*) FROM artifacts WHERE case_id=?", [case_id]
+        if evidence_id:
+            sql, params = sql + " AND evidence_id=?", params + [evidence_id]
+        sql += f" AND NOT {visible[0]}"
+        return int(self._fetchone(sql, tuple(params) + tuple(visible[1]))[0])
 
     def get_artifact(self, artifact_id: str) -> Artifact:
         found = self._artifacts(" WHERE id=?", (artifact_id,))

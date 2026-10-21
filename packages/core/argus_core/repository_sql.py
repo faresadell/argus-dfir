@@ -77,6 +77,15 @@ class SqlRepositoryBase(GraphRepositoryMixin):
     def _q(self, sql: str) -> str:
         return sql
 
+    def _json_text(self, column: str, key: str) -> str:
+        """SQL expression: the text value of a top-level key of a JSON text column (NULL when the key or the column is NULL). `key` is a
+        literal chosen by the code, never client input."""
+        return f"json_extract({column},'$.{key}')"
+
+    def _bin(self, expr: str) -> str:
+        """The expression compared/ordered byte-wise (the order Python's string comparison gives)."""
+        return expr
+
     def _lock_custody(self, conn: Any, evidence_id: str) -> None:
         """Serialize appends to one evidence's custody chain (no-op if the transaction already does)."""
 

@@ -116,6 +116,25 @@ class Freshness:
         st, why = self._inherit([])
         return self._row(st, why, normalizer_version=normalizer_version)
 
+    def visible_sql(self) -> tuple:
+        """The SQL form of "this artifact row's freshness is current or stale" (`artifact_head` is the authority; tests compare the two on
+        the same data). A predicate over the columns of `artifacts` (table name `artifacts`) and its parameters. `0=1` when no run exists."""
+        if self.latest is None:
+            return "0=1", ()
+        parts = ["NOT EXISTS (SELECT 1 FROM evidence_items ev WHERE ev.id=artifacts.evidence_id AND ev.case_id=artifacts.case_id "
+                 "AND ev.state<>'available')"]
+        params: list = []
+        for name, ver in sorted(self.nver.items()):
+            parts.append("NOT (artifacts.normalizer=? AND artifacts.normalizer_version<>?)")
+            params += [name, str(ver)]
+        for t in sorted(TYPES):
+            parts.append("NOT (artifacts.type=? AND artifacts.schema_version<>?)")
+            params += [t, type_version(t)]
+        if self.schema is not None:       # a type unknown to this code is judged against the run's global schema version
+            parts.append("(artifacts.type IN (" + ",".join("?" for _ in TYPES) + ") OR artifacts.schema_version=?)")
+            params += sorted(TYPES) + [self.schema]
+        return "(" + " AND ".join(parts) + ")", tuple(params)
+
     def membership(self, m) -> dict:
         arts = self._artifacts()
         a = arts.get(m.artifact_id)

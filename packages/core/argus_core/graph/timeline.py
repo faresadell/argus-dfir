@@ -22,7 +22,7 @@ clock or filesystem, which can be coarser or finer and is not known from the tex
 ORDER (explicit)
   anchored: ascending UTC instant (fixed-width text, so text order = time order), then artifact id. The artifact id is a deterministic
   tie-break that carries NO meaning; entries with the same instant are marked with `same_instant_count` (> 1). Undated: evidence id, then
-  interpretation, then artifact id. Paging is by `limit`/`offset` over that order (bounded); `totals` always says how many exist.
+  interpretation, then artifact id. Paging is by keyset `cursor` (position after the last returned row; preferred) or `limit`/`offset` (bounded); `totals` always says how many exist now.
 
 LIMITATIONS (also returned with every response, per entry where they depend on the entry)
   Ordering by UTC does not imply causal order. Clocks of different sources can be skewed; a filesystem time is whatever the system clock
@@ -38,10 +38,9 @@ from .schema import Artifact
 
 TIMELINE_RULE = {"id": "timeline", "version": "2"}
 DEFAULT_LIMIT, MAX_LIMIT, MAX_OFFSET = 200, 1000, 100000
-MAX_SCAN = 250000        # most timed artifacts one request will load into memory; more -> ask for a narrower evidence_id
 SORTING = {"anchored": "utc ascending, then artifact_id (tie-break without meaning)",
            "undated": "evidence_id, interpretation, artifact_id",
-           "paging": "limit/offset over the order above; totals count all matches"}
+           "paging": "keyset cursor (preferred) or limit/offset over the order above; totals count all matches; pages are not a snapshot"}
 GENERAL_LIMITATIONS = (
     "Ordering by UTC does not imply causal order, and a correlation is not causation.",
     "Clocks of different sources can be skewed; no skew is modelled or corrected.",
@@ -111,6 +110,11 @@ def _limitations(a: Artifact, interp: str) -> list:
         if x.get("listing") in ("uncertain", "known_incomplete"):
             out.append(f"The listing it came from was assessed '{x['listing']}'; see its quality observation.")
     return out
+
+
+def entry_for(a: Artifact) -> dict:
+    """The timeline entry of one artifact (no position-dependent fields: `utc` and `same_instant_count` are added by the caller)."""
+    return _entry(a)
 
 
 def _entry(a: Artifact) -> dict:

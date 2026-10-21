@@ -90,4 +90,8 @@ Apply migration `0009_raw_output_crosscheck_stream.sql` (extends the `run_raw_ou
 
 
 ## 11. Phase 14 notes
-No migration and no new grants. After deploying, the latest correlation run of each case is reported `stale` (`version_changed`: two new rules, timeline 2) until a new graph request is computed; earlier rows are kept as history. The timeline endpoint refuses requests over 250000 candidates (narrow with `evidence_id`). Not production-ready; see STATUS.md.
+No migration and no new grants. After deploying, the latest correlation run of each case is reported `stale` (`version_changed`: two new rules, timeline 2) until a new graph request is computed; earlier rows are kept as history. (The 250000-candidate refusal described in earlier drafts no longer exists after Phase 15.) Not production-ready; see STATUS.md.
+
+
+## 12. Phase 15 notes
+No migration and no new grants (measurements did not demonstrate a need for an index; see docs/spec/PHASE15_REVIEW.md). The timeline endpoint no longer refuses large cases; its per-request memory is bounded by the page size, its time still grows linearly with the number of timeline candidates (COUNT scans). The cost of the graph freshness input digest per request and of report generation on large cases is unchanged. Running the real-runc reliability tests needs root, runc, the verified rootfs, Sleuth Kit and e2fsprogs (PG variant: PostgreSQL 16). Not production-ready; see STATUS.md.
