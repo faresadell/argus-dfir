@@ -83,4 +83,7 @@ Unit/logic tests (new): tests/unit/test_sandbox_owner.py (10, scripted `runc` st
 - Not production-ready.
 
 ## Final Git state and regression
-(Filled in after the full regression ran; a commit cannot contain its own hash, so the numbers below are those of the run on the commit named there, and the final report states whether the final HEAD differs only by this section.)
+Branch feature/phase16-multiprocess-reliability, created from feature/phase15-reliability-scalability at a263f90cb90c544d0f14a434357942730f03d76c (baseline 1319 tests, 0 failures, 0 skips). master 18d5239 untouched; no merge, rebase or PR.
+Complete regression on commit a2ae26a4f49e3d5c87da7ef77991c9be245a02ac (all code and tests of this phase; the only later change is this section), `python3 -I -m unittest discover -s tests/<group> -p "test_*.py" -v` per group, all exit status 0, 4038 s in total:
+unit 191, integration 264, security 70, isolation 240, worker 227, graph 277, e2e 18, api 79 = 1366 tests (baseline 1319 + 47), 0 failures, 0 errors, 0 skips.
+Because a commit cannot contain its own hash and this section was added after that run, the regression was run AGAIN on the final HEAD (the commit that adds this section); its result is stated in the final report, not here.
