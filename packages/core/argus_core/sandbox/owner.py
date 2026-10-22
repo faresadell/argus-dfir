@@ -1,19 +1,24 @@
-"""Ownership records for per-job leftovers (Phase 16).
+"""Ownership records for per-attempt leftovers (Phase 16, hardened in Phase 17).
 
-A worker process that is killed (SIGKILL, OOM-kill of the worker, power loss of the process) cannot run its own cleanup: its sandbox container
-keeps running with nobody enforcing the timeout, and its sandbox bundle and job workspace stay on disk. Every such directory therefore carries an
-`owner` record naming the process that created it. Any worker on the SAME host may reclaim a directory whose owner process no longer exists.
+A worker process that is killed (SIGKILL, OOM-kill of the worker, host reboot) cannot run its own cleanup: its sandbox container keeps running
+with nobody enforcing the timeout, and its sandbox bundle, job workspace and raw output stay on disk. Every such directory therefore carries an
+`owner` record naming the process that created it, and any process ON THE SAME NODE (a worker, or the stand-alone reconciler) may reclaim a
+directory whose owner is PROVABLY dead.
 
-Safety rules (each is tested):
-  * the record identifies a process by (host, pid, start time from /proc): a reused pid has a different start time, so it never looks "alive";
-  * a record from ANOTHER host is never judged (the pid means nothing here) and the directory is left alone;
-  * a directory WITHOUT a readable record is never reclaimed by this mechanism (the existing age-gated sweep still applies to workspaces);
-  * nothing is judged dead unless /proc says the process is gone (or a zombie): when in doubt the owner is considered alive."""
+A record identifies its owner by (host, boot id, PID-namespace id, pid, process start time). `classify` returns:
+  alive      same host, same boot, same PID namespace (or a legacy record without them) and the process exists with the recorded start time
+  dead       same host and the process is gone, is a zombie or has another start time (pid reuse); OR the record is from a PREVIOUS BOOT of this
+             host: no process survives a reboot
+  ambiguous  everything else: another host, another PID namespace on the same boot (the pid means nothing here), a record from a boot we cannot
+             compare, malformed or missing records. Ambiguous resources are never touched.
+Only `dead` allows destructive cleanup. When in doubt the owner is not dead."""
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -30,9 +35,23 @@ def _starttime(pid: int) -> Optional[str]:
     return rest[19] if len(rest) > 19 else None          # field 22 (starttime): index 19 after state
 
 
+def boot_id() -> Optional[str]:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError:
+        return None
+
+
+def pid_namespace() -> Optional[str]:
+    try:
+        return os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return None
+
+
 def current(extra: Optional[dict] = None) -> dict:
     pid = os.getpid()
-    return {"host": socket.gethostname(), "pid": pid, "start": _starttime(pid), **(extra or {})}
+    return {"host": socket.gethostname(), "boot": boot_id(), "pidns": pid_namespace(), "pid": pid, "start": _starttime(pid), **(extra or {})}
 
 
 def write(directory: Path, extra: Optional[dict] = None) -> None:
@@ -46,22 +65,92 @@ def read(directory: Path) -> Optional[dict]:
         rec = json.loads((directory / OWNER_FILE).read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(rec, dict) or not isinstance(rec.get("pid"), int) or not isinstance(rec.get("host"), str) or not rec.get("start"):
+    if not isinstance(rec, dict) or not isinstance(rec.get("pid"), int) or isinstance(rec.get("pid"), bool) or not isinstance(rec.get("host"), str) \
+            or not isinstance(rec.get("start"), str) or not rec["start"]:
+        return None
+    if any(rec.get(k) is not None and not isinstance(rec.get(k), str) for k in ("boot", "pidns")):
         return None
     return rec
 
 
-def is_dead(rec: dict) -> bool:
-    """True only when the owning process is provably gone on THIS host."""
-    if rec["host"] != socket.gethostname():
-        return False
+def classify(rec: dict) -> str:
+    """"alive" | "dead" | "ambiguous" (see the module docstring)."""
+    if rec.get("host") != socket.gethostname():
+        return "ambiguous"
+    boot = rec.get("boot")
+    if boot is not None:
+        here = boot_id()
+        if here is None:
+            return "ambiguous"
+        if boot != here:
+            return "dead"                                  # a previous boot of this host: nothing survives a reboot
+    ns = rec.get("pidns")
+    if ns is not None and ns != pid_namespace():
+        return "ambiguous"                                 # the pid is meaningless from another PID namespace
     try:
         stat = Path(f"/proc/{rec['pid']}/stat").read_text()
     except FileNotFoundError:
-        return True
+        return "dead"
     except OSError:
-        return False
+        return "ambiguous"
     rest = stat.rsplit(")", 1)[1].split()
     if rest and rest[0] in ("Z", "X"):
-        return True                                        # a zombie has released everything the record is about
-    return len(rest) > 19 and rest[19] != rec["start"]     # same pid, different process
+        return "dead"                                      # a zombie has released everything the record is about
+    if len(rest) > 19 and rest[19] != rec["start"]:
+        return "dead"                                      # same pid, different process
+    return "alive"
+
+
+def is_dead(rec: dict) -> bool:
+    """True only when the owning process is provably gone (see `classify`)."""
+    return classify(rec) == "dead"
+
+
+def make_dir(parent: Path, prefix: str, extra: Optional[dict] = None) -> Path:
+    """Create `parent/<prefix><random>` (mode 0700) that ALREADY holds its ownership record: the directory is built under a hidden name and renamed
+    into place, so a `job-*` directory never exists without a record (a crash in between leaves only a hidden `.new-*` directory WITH a record)."""
+    tmp = Path(tempfile.mkdtemp(prefix=".new-", dir=parent))
+    os.chmod(tmp, 0o700)
+    try:
+        write(tmp, extra)
+        for _ in range(100):
+            final = parent / (prefix + os.urandom(6).hex())
+            try:
+                os.rename(tmp, final)                      # atomic; fails if `final` exists (never overwrites)
+                return final
+            except OSError:
+                if not final.exists():
+                    raise
+        raise OSError("could not allocate a directory name")
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+
+def remove_tree(directory: Path) -> bool:
+    """Remove a directory so that an interruption can be resumed: everything EXCEPT the ownership record goes first, the record last. A crash in
+    the middle leaves a directory that still names its (dead) owner and is finished by the next reconciliation. Never follows symlinks.
+    Returns True when the directory is gone."""
+    ok = True
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return not directory.exists()
+    for e in entries:
+        if e.name == OWNER_FILE:
+            continue
+        try:
+            if e.is_dir() and not e.is_symlink():
+                shutil.rmtree(e)
+            else:
+                e.unlink()
+        except OSError:
+            ok = False
+    if not ok:
+        return False
+    try:
+        (directory / OWNER_FILE).unlink(missing_ok=True)
+        directory.rmdir()
+    except OSError:
+        return False
+    return True

@@ -28,6 +28,7 @@ from support_worker import PW, upw  # noqa: E402
 
 PSYCOPG = os.environ.get("ARGUS_PSYCOPG_PATH", "/home/claude/thirdparty/psycopg/psycopg")      # same default as tests/support.py
 MAIN = ROOT / "tests" / "isolation" / "mp_worker_main.py"
+RECMAIN = ROOT / "tests" / "isolation" / "mp_reconciler_main.py"
 LEASE_S = 15            # the smallest lease the configuration accepts
 FILES = {"a/keep.txt": (b"AAAA\n", 1700000000), "b/other.txt": (b"BBB\n", 1700000002)}
 
@@ -144,6 +145,23 @@ class MpCase(unittest.TestCase):
         self.addCleanup(log.close)
         p = subprocess.Popen(args, env=self.env_for(wid, fault, **extra), stdout=log, stderr=subprocess.STDOUT, cwd=str(self.tmp),
                              stdin=subprocess.DEVNULL)
+        self.procs[wid] = p
+        return p
+
+    def reconciler(self, *args, fault=None, wid="rec", timeout=120, **extra) -> subprocess.CompletedProcess:
+        """Runs the node reconciler as a real OS process and waits for it (`--once`). With `fault` the TEST-ONLY entry point kills it at that point."""
+        argv = [sys.executable, "-I", str(RECMAIN), *(args or ("--once",))] if fault else [sys.executable, "-m", "argus_worker", "reconcile", *(args or ("--once",))]
+        env = self.env_for(wid, **extra)
+        if fault:
+            env["ARGUS_TEST_RECONCILE_FAULT"] = fault
+        return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout, cwd=str(self.tmp), stdin=subprocess.DEVNULL)
+
+    def start_reconciler(self, wid="rec", *args, **extra) -> subprocess.Popen:
+        """The stand-alone supervisor: `python -m argus_worker reconcile --loop` as a real OS process."""
+        log = open(self.logs / f"{wid}.log", "ab")
+        self.addCleanup(log.close)
+        p = subprocess.Popen([sys.executable, "-m", "argus_worker", "reconcile", *(args or ("--loop",))], env=self.env_for(wid, **extra), stdout=log,
+                             stderr=subprocess.STDOUT, cwd=str(self.tmp), stdin=subprocess.DEVNULL)
         self.procs[wid] = p
         return p
 

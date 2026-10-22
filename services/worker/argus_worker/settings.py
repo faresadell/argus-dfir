@@ -16,6 +16,8 @@ from the core configuration (ARGUS_DATABASE_URL[_FILE]).
   ARGUS_WORKER_WORK_DIR            private per-job workspaces (default <data>/worker/work; created 0700)
   ARGUS_WORKER_RAW_DIR             untrusted raw tool output store (default <data>/raw-output)
   ARGUS_WORKER_LEASE_SECONDS       15..3600 (default 60); heartbeat every lease/3
+  ARGUS_WORKER_QUARANTINE_DAYS     1..365 (default 14): retention of raw output left by a dead attempt (Phase 17)
+  ARGUS_RECONCILE_INTERVAL_SECONDS 0.5..3600 (default 10): period of `argus_worker reconcile --loop` (Phase 17)
   ARGUS_WORKER_POLL_SECONDS        0.2..60 (default 2)
   ARGUS_WORKER_STATUS_SECONDS      5..600 (default 30): how often tool/backend status is reported to the database
   ARGUS_WORKER_BACKOFF_SECONDS     1..3600 (default 15): base of the exponential retry delay
@@ -52,6 +54,8 @@ class WorkerSettings:
     raw_quota_bytes: Optional[int] = None
     sweep_min_age_s: float = 3600
     sweep_interval_s: float = 600
+    quarantine_days: int = 14                    # Phase 17: retention of raw output left by a dead attempt (never deleted earlier)
+    reconcile_interval_s: float = 10.0           # Phase 17: stand-alone reconciler loop period
     seccomp_mode: str = "denylist"
     user_namespace: bool = False                 # optional runc user namespace; the backend self-test fails closed if it cannot work
 
@@ -112,4 +116,6 @@ class WorkerSettings:
                    num("ARGUS_WORKER_CPUS", 1.0, 0.1, 64, float),
                    user_namespace=userns == "1", seccomp_mode=seccomp,
                    raw_quota_bytes=(num("ARGUS_WORKER_RAW_QUOTA_MB", 10240, 0, 10_000_000) * 1024 * 1024) or None,
-                   sweep_min_age_s=num("ARGUS_WORKER_SWEEP_MIN_AGE_SECONDS", 3600, 60, 604800))
+                   sweep_min_age_s=num("ARGUS_WORKER_SWEEP_MIN_AGE_SECONDS", 3600, 60, 604800),
+                   quarantine_days=num("ARGUS_WORKER_QUARANTINE_DAYS", 14, 1, 365),
+                   reconcile_interval_s=num("ARGUS_RECONCILE_INTERVAL_SECONDS", 10.0, 0.5, 3600, float))

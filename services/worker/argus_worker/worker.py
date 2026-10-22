@@ -45,6 +45,7 @@ from argus_core.sandbox import owner
 from argus_core.sandbox.backend import Backend, SandboxStartError, SandboxUnavailable
 
 from .rawstore import RawStore
+from .reconcile import Reconciler
 from .settings import WorkerSettings
 
 log = logging.getLogger("argus.worker")
@@ -67,8 +68,10 @@ class Worker:
         self._versions: dict = {}        # (tool, rootfs digest) -> version
         self._last_status = 0.0
         self._last_reap = -1e9
+        self._active_ws: set = set()            # workspaces of jobs this process is executing right now
         self._last_status_doc: Optional[str] = None
         self.started_at = svc.clock()
+        self.reconciler = Reconciler(settings, backend, repo=self.repo, svc=svc, raw=self.raw)
 
     # ---- status reporting (the API reads this; it never probes tools itself) -------------------------------------
     def _tool_infos(self) -> tuple[dict, dict]:
@@ -205,24 +208,23 @@ class Worker:
         return False
 
     def reap_dead_owners(self, force: bool = False) -> dict:
-        """Phase 16: reclaim what a KILLED worker process on this host left behind (containers, sandbox bundles, job workspaces whose owning process
-        no longer exists). Throttled; touches only directories with a valid ownership record of a provably dead process (sandbox/owner.py)."""
+        """Reclaim what a KILLED worker process on this node left behind (containers, sandbox bundles, workspaces, raw output of abandoned attempts).
+        The rules live in reconcile.Reconciler (shared with the stand-alone `argus_worker reconcile`); this is the same pass, throttled, so a node
+        with a live worker needs no extra process, and a node without one is served by the stand-alone reconciler."""
         now = time.monotonic()
         if not force and now - self._last_reap < 5.0:
             return {}
         self._last_reap = now
         out = {"containers": [], "workspaces": []}
         try:
-            reap = getattr(self.backend, "reap_orphans", None)
-            if reap is not None:
-                out["containers"] = reap()
-            for d in sorted(self.cfg.work_dir.glob("job-*")):
-                rec = owner.read(d) if d.is_dir() and not d.is_symlink() else None
-                if rec is not None and owner.is_dead(rec):
-                    shutil.rmtree(d, ignore_errors=True)
-                    out["workspaces"].append(d.name)
+            s = self.reconciler.sweep()
+            for it in s["items"]:
+                if it["action"] == "reclaimed" and it["resource"] == "bundle" and it.get("cid"):
+                    out["containers"].append(it["cid"])
+                elif it["action"] == "reclaimed" and it["resource"] == "workspace":
+                    out["workspaces"].append(it["name"])
         except Exception:  # noqa: BLE001 - reclaiming leftovers must never stop the worker
-            log.exception("reaping leftovers of dead workers failed")
+            log.exception("reconciling leftovers of dead workers failed")
         if out["containers"] or out["workspaces"]:
             log.warning("reclaimed leftovers of dead worker processes: %s", out)
         return out
@@ -291,9 +293,8 @@ class Worker:
         hb_stop = threading.Event()
         hb = threading.Thread(target=self._heartbeat, args=(v, hb_stop, user_cancel, kill, lost), daemon=True)
         hb.start()
-        ws = Path(tempfile.mkdtemp(prefix="job-", dir=self.cfg.work_dir))
-        os.chmod(ws, 0o700)
-        owner.write(ws, {"job_id": job.id, "worker": self.cfg.worker_id})
+        ws = owner.make_dir(self.cfg.work_dir, "job-", {"job_id": job.id, "attempt": v.attempt, "worker": self.cfg.worker_id})   # born with its record
+        self._active_ws.add(ws.name)
         try:
             self._process(v, ws, user_cancel, kill, lost)
         except LeaseLostError:
@@ -305,11 +306,13 @@ class Worker:
         finally:
             hb_stop.set()
             hb.join(timeout=5)
+            self._active_ws.discard(ws.name)
             self._remove_workspace(ws)
 
     def _remove_workspace(self, ws: Path) -> None:
         try:
-            shutil.rmtree(ws)
+            if not owner.remove_tree(ws):           # the ownership record goes last, so an interruption here is finished by the reconciler
+                shutil.rmtree(ws)
         except OSError:
             log.exception("could not remove job workspace %s; it will be swept later", ws)
 
@@ -321,6 +324,9 @@ class Worker:
         now = time.time()
         for d in sorted(self.cfg.work_dir.glob("job-*")):
             try:
+                rec = owner.read(d) if d.is_dir() and not d.is_symlink() else None
+                if rec is not None and owner.classify(rec) == "alive" and (rec["pid"] != os.getpid() or d.name in self._active_ws):
+                    continue                        # Phase 17: a workspace in use (this job, or another live process's) is never swept, however old
                 if d.is_dir() and not d.is_symlink() and now - d.lstat().st_mtime >= self.cfg.sweep_min_age_s:
                     shutil.rmtree(d)
                     out["workspaces"].append(d.name)

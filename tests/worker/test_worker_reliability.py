@@ -19,7 +19,8 @@ from argus_core.sandbox.backend import SandboxRun  # noqa: E402
 
 
 def files(root: Path) -> list:
-    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+    """Stream/temp files under a raw-output root. The per-run `owner` record (Phase 17 bookkeeping, removed together with its run directory) is not output."""
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and p.name != "owner")
 
 
 class Reliability(WorkerCase):

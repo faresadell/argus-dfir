@@ -14,6 +14,9 @@ Environment=PYTHONPATH=/opt/argus/packages/core:/opt/argus/services/worker
 EnvironmentFile=/etc/argus/worker.env
 Environment=ARGUS_DATABASE_URL_FILE=%d/database_url
 ExecStartPre=/opt/argus/venv/bin/python -m argus_worker check
+# Phase 17: reclaim what a previous (killed) worker or a previous boot left behind before claiming anything. The '-' makes a failure here non-fatal:
+# the worker also reconciles before each claim.
+ExecStartPre=-/opt/argus/venv/bin/python -m argus_worker reconcile --once
 ExecStart=/opt/argus/venv/bin/python -m argus_worker run
 Restart=on-failure
 RestartSec=10

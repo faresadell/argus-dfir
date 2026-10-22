@@ -32,12 +32,38 @@ def build_worker(core: Config, ws: WorkerSettings) -> Worker:
     return Worker(svc, make_backend(ws), ws)
 
 
+def reconcile_main(core: Config, ws: WorkerSettings, a, hooks=None) -> int:
+    import threading
+    from .reconcile import Reconciler, health
+    if a.status:
+        code, doc = health(ws.state_dir)
+        print(json.dumps(doc, indent=1, sort_keys=True))
+        return code
+
+    def open_db():
+        svc = EvidenceService.from_config(core, lambda repo: UnconfiguredAuthenticator(), inprocess_analysis=False)
+        return svc.repo, svc
+    rec = Reconciler(ws, make_backend(ws), open_db=open_db, hooks=hooks)
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    code = rec.run(stop, once=not a.loop)
+    if not a.loop and code == 0:
+        print(json.dumps({k: v for k, v in rec.last.items() if k != "items"}, indent=1, sort_keys=True, default=str))
+    return code
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="argus_worker")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="claim and process jobs until stopped")
     sub.add_parser("once", help="process at most one job and exit")
     sub.add_parser("sweep", help="remove orphan raw outputs and stale job workspaces (age-gated) and exit")
+    r = sub.add_parser("reconcile", help="node-local reconciliation of what dead worker processes left behind (no jobs are processed)")
+    g = r.add_mutually_exclusive_group()
+    g.add_argument("--once", action="store_true", help="one pass, then exit (default)")
+    g.add_argument("--loop", action="store_true", help="run until stopped (the stand-alone supervisor; one per node)")
+    g.add_argument("--status", action="store_true", help="print the supervisor's health and exit (0 healthy, 1 unhealthy, 2 no status)")
     sub.add_parser("check", help="report whether the isolation backend is usable (exit 0 only if it is)")
     b = sub.add_parser("build-rootfs", help="build the minimal ExifTool rootfs into ARGUS_WORKER_ROOTFS_DIR")
     b.add_argument("--exiftool", required=True, help="path of the ExifTool Perl script (its lib/ is copied)")
@@ -62,6 +88,8 @@ def main(argv=None) -> int:
             write_manifest(base, m)
             print(json.dumps(m, indent=1))
             return 0
+        if a.cmd == "reconcile":
+            return reconcile_main(core, ws, a)
         w = build_worker(core, ws)
         if a.cmd == "check":
             st = w.backend.status()

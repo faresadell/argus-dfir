@@ -87,3 +87,7 @@ Branch feature/phase16-multiprocess-reliability, created from feature/phase15-re
 Complete regression on commit a2ae26a4f49e3d5c87da7ef77991c9be245a02ac (all code and tests of this phase; the only later change is this section), `python3 -I -m unittest discover -s tests/<group> -p "test_*.py" -v` per group, all exit status 0, 4038 s in total:
 unit 191, integration 264, security 70, isolation 240, worker 227, graph 277, e2e 18, api 79 = 1366 tests (baseline 1319 + 47), 0 failures, 0 errors, 0 skips.
 Because a commit cannot contain its own hash and this section was added after that run, the regression was run AGAIN on the final HEAD (the commit that adds this section); its result is stated in the final report, not here.
+
+
+## Update (Phase 17)
+The limitation "the orphan reaper only runs inside another job-processing worker" no longer holds as of Phase 17: a stand-alone reconciler does the reclamation with no worker alive, with stricter identity checks (boot id, PID namespace) and bundle validation before any kill. See docs/spec/PHASE17_REVIEW.md. This file is otherwise unchanged.

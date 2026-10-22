@@ -36,3 +36,40 @@ Interrupted reconciliation resumes: every step is idempotent (`runc delete --for
 3. The reconciler works with no job-processing worker alive; two reconcilers cannot run concurrently (lock); it is safe to rerun after its own crash; a DB outage defers only the DB-dependent steps.
 4. Cleanup outcomes and errors are journaled locally (survives DB outage) and audited in the database when available.
 5. Full regression on the exact final HEAD with 0 failures and 0 skips; local and remote Phase 17 HEAD equal; master untouched; no merge/rebase/PR; no production-readiness claim; every claim in this file backed by an exercised test.
+
+## Threat model and trust boundaries (Phase 17)
+Trusted: the worker host's root, its state/work/raw directories (0700, root), runc and the kernel's /proc. Untrusted: the content of evidence and everything a sandboxed tool prints. Threats addressed (T23-T27 in docs/THREAT_MODEL.md): orphans with no peer worker; killing a live attempt (pid reuse, namespace, boot semantics, races); forged owner records steering kill/delete; crash mid-cleanup and loss of forensic raw output; concurrent reconcilers and DB outage. Boundary kept: no cross-host control, no job-state writes, no evidence-store access.
+
+## Implementation (what changed)
+- `sandbox/owner.py`: record = host, boot id, PID-namespace id, pid, start time; `classify` (alive/dead/ambiguous); `make_dir` (atomic creation with record); `remove_tree` (record last, no symlink following).
+- `sandbox/runc.py`: `reconcile_bundles` (validates cid pattern and `runc state` bundle before any kill; resumable), `reap_orphans` kept as a compatible wrapper, `unmatched_containers` (report only).
+- `worker/rawstore.py`: owner record in raw run directories, `quarantine`, `purge_quarantine`; the age-gated sweep ignores dot-entries.
+- `worker/reconcile.py` (new): `Reconciler` (pass lock, journal, audit replay, supervisor lock, status/health), CLI `argus_worker reconcile [--once|--loop|--status]`. `worker.py` calls the same pass before each claim (throttled 5 s). `settings.py`: `ARGUS_RECONCILE_INTERVAL_SECONDS`, `ARGUS_WORKER_QUARANTINE_DAYS`.
+- Deployment: `deploy/systemd/argus-reconciler.service` (template), `ExecStartPre=-... reconcile --once` in the worker unit. No migration, no new dependency, no new grants, no new privileges.
+- Bugs found by the tests while building this: (1) the new owner file inside raw run directories broke four Phase 15 file-count/quota assertions (the helper and `usage_bytes` now ignore it: an intended layout change); (2) the workspace sweep skipped workspaces owned by any live pid, including the sweeping process's own finished work (now only another live process or this process's active workspace); (3) the Phase 16 reaper unit tests assumed no `runc state` validation (rewritten against a scripted runc stand-in); (4) `write_status` failed when the state directory did not exist.
+
+## Test matrix (brief categories 1-16)
+| # | Category | Test(s) |
+|---|---|---|
+| 1 | SIGKILL, live container, no other worker | test_node_recovery: `test_sigkill_with_a_live_container_and_no_other_worker_...`, supervisor test |
+| 2 | Termination during claim / execution / result persistence / cleanup | `..killed_right_after_claim..`, hung-tool kill, `..before_the_result_commit..`, `..right_after_the_commit..`, `..while_deleting_the_container_state..`, `..middle_of_workspace_cleanup..` |
+| 3 | Supervisor restart / crash during reconciliation | `reconciler_killed_mid_sweep` (after_kill, before_remove), `a_sigkilled_supervisor_never_blocks_its_replacement`, supervisor restart in the loop test |
+| 4 | Reboot recovery | SIMULATED: `test_simulated_reboot_pid_reuse_and_ambiguous_records`; tests/worker/test_reconcile.py previous-boot case |
+| 5 | Concurrent reconciliation with active workers | `a_running_supervisor_never_touches_live_workers_and_nine_jobs_complete_exactly_once`, forged-record test with a live worker |
+| 6 | Cancellation racing with cleanup | `cancellation_of_a_job_whose_worker_died_races_with_reconciliation` |
+| 7 | Retry and fencing | `supervisor_and_a_worker_that_is_killed_mid_job_the_job_is_retried_and_fenced`, A1 (job state/events untouched, attempt 2 recorded) |
+| 8 | PID reuse and stale records | simulated-reboot test (other start time, no such pid, live pid), unit tests |
+| 9 | Missing / corrupt / ambiguous records | same test (corrupt, no record, other host, other PID namespace), unit tests |
+| 10 | DB outage and recovery | `database_outage_defers_raw_and_audit...` (PG: real role LOGIN withdrawal; SQLite: write lock held by another process), `without_the_database_...` (reconciler starts with an unusable data dir: SIMULATED unreachable database) |
+| 11 | Evidence integrity, custody, case isolation | A1, post-commit, pre-commit and quarantine tests (hashes, custody and audit chains verified; another case's evidence and a live owner's output untouched) |
+| 12 | Bundle / workspace / raw retention | quarantine retention and purge test, pre-commit quarantine test, post-commit test (referenced output kept) |
+| 13 | Duplicate supervisor, idempotent sweeps | supervisor test (exit 75), `repeated_sweeps_and_a_torn_journal_line...`, mid-sweep test (third sweep reclaims 0) |
+| 14 | SQLite and PG16 split roles | every test_node_recovery scenario runs on both; tests/worker/test_reconcile.py on SQLite, PG16 and split roles |
+| 15 | Both seccomp modes | the allowlist class runs the SIGKILL, pre-commit-quarantine and mid-sweep scenarios; the remaining scenarios run in denylist mode only (they do not depend on the profile) |
+| 16 | Existing regressions | full regression (see Results) |
+
+## Real versus simulated
+REAL: all processes, containers, signals, the database, the raw store, the audit chain, the journal replay, PG role LOGIN withdrawal. SIMULATED (labelled in the tests): reboot (boot ids and pids rewritten in records), other host and other PID namespace (records rewritten), "database unreachable" for the no-database reconciler start (an unusable data directory), 15 days of quarantine retention (manifest timestamp rewritten). Test-only fault injection lives in tests/isolation/mp_worker_main.py and mp_reconciler_main.py and is not importable by product code.
+
+## Limitations (not solved, not tested)
+A real reboot, power loss and filesystem corruption; other hosts (their leftovers are ambiguous and are never touched; shared state directories over a network filesystem are unsupported); a reconciler in a different PID namespace than the workers sees only ambiguous records and reclaims nothing; OOM/cgroup kills and kernel resource exhaustion; rootless runc; time skew (retention uses the node's clock); a reconciler that dies between the journal write and its replay only delays the audit entry (at-least-once replay: after a crash between the audit append and the offset update an entry can be audited twice, which is visible, never lost); the quarantine is not size-capped; an attacker with root on the worker host can forge records; a container that no bundle claims is only reported, never removed; recovery of a job whose lease has not yet expired waits for the lease (the reconciler does not shorten it).

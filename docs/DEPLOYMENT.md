@@ -99,3 +99,16 @@ No migration and no new grants (measurements did not demonstrate a need for an i
 
 ## 13. Phase 16 notes
 No migration, no new grants, no new dependency. Running several worker processes on one host is now exercised with real processes (SQLite file and PostgreSQL 16 split roles): give each process its own `ARGUS_WORKER_ID` (or leave the default) and let them share the state and work directories so a worker can reclaim the container, bundle and workspace of a killed peer. A killed worker's job returns to the queue after the lease (minimum 15 s). Not covered: several hosts, OOM, rootless runc, power loss (docs/spec/PHASE16_REVIEW.md). Not production-ready; see STATUS.md.
+
+
+## 14. Phase 17: node reconciler (supervisor) deployment
+No migration, no new grants, no new dependency; the worker database role already suffices. Files: `deploy/systemd/argus-reconciler.service` (template) and an `ExecStartPre=-... reconcile --once` in `argus-worker.service`. A unit file is only a template: verify with `systemctl is-active argus-reconciler` AND `python -m argus_worker reconcile --status` (0 = healthy; the status is trusted only if the process that wrote it still exists on this boot and wrote it within 3 intervals + 5 s).
+- Startup: the worker unit reconciles once before it claims anything (also after a reboot: everything owned by a previous boot is provably dead). The reconciler unit starts independently (it does not require the worker; a worker crash must not stop it).
+- Shutdown: SIGTERM ends the loop after the current pass (exit 0). SIGKILL is safe: the supervisor lock is released by the kernel and the next start finishes any half-done pass.
+- Privileges: root, like the worker (it deletes rootful runc containers and root-owned directories). Nothing was added or weakened: no extra capability, runc configuration unchanged. Compromise of the reconciler = compromise of the host, as for the worker. Run both on a dedicated host.
+- Ownership validation: only directories directly under the configured state/work/raw roots whose own record names a dead owner are touched; the container is killed only after its bundle path is verified. Share `ARGUS_WORKER_STATE_DIR`, `ARGUS_WORKER_WORK_DIR`, `ARGUS_WORKER_RAW_DIR` and the runc root (under the state dir) between worker(s) and reconciler; a reconciler in a different PID namespace or container sees records as ambiguous and does nothing (safe, but useless).
+- Duplicates: a second `reconcile --loop` exits 75 (the unit does not restart on it).
+- Database outage: local reclamation continues; raw-output decisions and audit replay resume on recovery (the journal `state/reconcile-journal.jsonl` is the durable record meanwhile; do not delete it while `reconcile-journal.synced` is behind).
+- Ambiguity: items left alone are listed in the journal (`left_alone_*`); an operator decides. `argus_worker reconcile --once` prints a summary; `unmatched_containers` lists containers no bundle claims (reported only, never killed).
+- Quarantine: `raw/.quarantine` is part of the retained evidence-adjacent data: include it in backups; it is purged only after the retention.
+Real reboot recovery was NOT performed (simulated by rewriting boot ids); see docs/spec/PHASE17_REVIEW.md. Not production-ready; see STATUS.md.

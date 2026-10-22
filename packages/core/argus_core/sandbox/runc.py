@@ -175,9 +175,7 @@ class RuncBackend:
                  cancel: Optional[threading.Event] = None, digest: str = "", spec_hook=None) -> SandboxRun:
         self._prepare_state()
         cid = f"argus-{uuid.uuid4().hex[:16]}"
-        job_dir = Path(tempfile.mkdtemp(prefix="job-", dir=self.state))
-        os.chmod(job_dir, 0o700)
-        owner.write(job_dir, {"cid": cid})          # lets another worker reclaim this container/bundle if THIS process is killed (Phase 16)
+        job_dir = owner.make_dir(self.state, "job-", {"cid": cid})    # born with its ownership record: reclaimable if THIS process is killed (Phase 16/17)
         bundle = job_dir / "bundle"
         bundle.mkdir()
         spec = self._spec(argv, str(input_dir), limits, f"/argus/{cid}", hostname="argus-job")
@@ -232,28 +230,93 @@ class RuncBackend:
         finally:
             self._cleanup(cid, root, job_dir)
 
-    def reap_orphans(self) -> list:
-        """Stop and remove containers and bundle directories whose owning worker process no longer exists (it was killed and could not run its own
-        `finally`). Only directories with a valid ownership record of a provably dead process on this host are touched; the container is the one
-        named in the record. Returns the reclaimed container ids."""
+    def _runc_state(self, cid: str, root: str):
+        """The container's runc state document, None when runc has no such container, False when it could not be determined."""
+        try:
+            r = subprocess.run([self.runc, "--root", root, "state", cid], capture_output=True, timeout=20, env=_clean_env())
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if r.returncode != 0:
+            err = (r.stderr or b"").decode("utf-8", "replace").lower()
+            return None if ("does not exist" in err or "not found" in err) else False
+        try:
+            doc = json.loads(r.stdout)
+        except ValueError:
+            return False
+        return doc if isinstance(doc, dict) else False
+
+    def reconcile_bundles(self, hooks: Optional[dict] = None) -> list:
+        """Phase 17: reconcile the sandbox bundle directories (`state/job-*`, and hidden `.new-*` ones) with their ownership records. Returns one dict
+        per directory that is NOT alive: {"resource", "name", "cid", "verdict", "action", "ok", "error"}. Destructive steps happen only for a DEAD
+        owner and only after validation: the container id must match `argus-<16 hex>` AND runc must report that container's bundle to be exactly this
+        directory's bundle (so a forged or stale record can never name somebody else's container). Every step is idempotent and the record is removed
+        last, so a crash anywhere is finished by the next call. `hooks` (tests only) are called at named points: after_validate, after_kill, before_remove."""
         out = []
         if not self.state.is_dir():
             return out
+        hook = lambda name: (hooks or {}).get(name, lambda *a: None)
         root = str(self.state / "root")
-        for d in sorted(self.state.glob("job-*")):
+        for d in sorted([*self.state.glob("job-*"), *self.state.glob(".new-*")]):
             if d.is_symlink() or not d.is_dir():
                 continue
             rec = owner.read(d)
-            cid = rec.get("cid") if rec else None
-            if rec is None or not isinstance(cid, str) or not re.fullmatch(r"argus-[0-9a-f]{16}", cid) or not owner.is_dead(rec):
+            verdict = "ambiguous" if rec is None else owner.classify(rec)
+            if verdict == "alive":
                 continue
-            env = _clean_env()
+            item = {"resource": "bundle", "name": d.name, "cid": rec.get("cid") if rec else None, "verdict": verdict, "action": "none", "ok": True, "error": None}
+            out.append(item)
+            if verdict != "dead":
+                item["action"] = "left_alone_ambiguous"
+                continue
+            cid = item["cid"]
+            if cid is not None and (not isinstance(cid, str) or not re.fullmatch(r"argus-[0-9a-f]{16}", cid)):
+                item.update(action="left_alone_invalid_container_id", ok=False)
+                continue
             try:
-                subprocess.run([self.runc, "--root", root, "kill", cid, "KILL"], capture_output=True, timeout=20, env=env)
-            except (OSError, subprocess.SubprocessError):
-                pass
-            self._cleanup(cid, root, d)
-            out.append(cid)
+                if cid is not None:
+                    st = self._runc_state(cid, root)
+                    if st is False:
+                        item.update(action="left_alone_state_unknown", ok=False, error="runc state could not be determined")
+                        continue
+                    if st is not None:
+                        if os.path.realpath(str(st.get("bundle", ""))) != os.path.realpath(str(d / "bundle")):
+                            item.update(action="left_alone_bundle_mismatch", ok=False, error="container belongs to another bundle")
+                            continue
+                        hook("after_validate")(cid)
+                        subprocess.run([self.runc, "--root", root, "kill", cid, "KILL"], capture_output=True, timeout=20, env=_clean_env())
+                        hook("after_kill")(cid)
+                        subprocess.run([self.runc, "--root", root, "delete", "--force", cid], capture_output=True, timeout=30, env=_clean_env())
+                        item["container_removed"] = True
+                hook("before_remove")(cid)
+                if owner.remove_tree(d):
+                    item["action"] = "reclaimed"
+                else:
+                    item.update(action="partial", ok=False, error="directory could not be removed completely; the record was kept")
+            except (OSError, subprocess.SubprocessError) as e:
+                item.update(action="error", ok=False, error=f"{type(e).__name__}: {e}"[:200])
+        return out
+
+    def reap_orphans(self) -> list:
+        """Phase 16 interface: the container ids reclaimed by `reconcile_bundles`."""
+        return [i["cid"] for i in self.reconcile_bundles() if i["action"] == "reclaimed" and i["cid"]]
+
+    def unmatched_containers(self) -> list:
+        """Containers in OUR runc root named like ours (`argus-<16 hex>`) whose bundle directory no longer exists or holds no valid record. They are
+        only REPORTED: with no verifiable owner they are never killed."""
+        root = str(self.state / "root")
+        try:
+            r = subprocess.run([self.runc, "--root", root, "list", "-f", "json"], capture_output=True, timeout=20, env=_clean_env())
+            docs = json.loads(r.stdout or b"[]") if r.returncode == 0 else []
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return []
+        out = []
+        for c in docs if isinstance(docs, list) else []:
+            cid, bundle = c.get("id"), str(c.get("bundle", ""))
+            if not isinstance(cid, str) or not re.fullmatch(r"argus-[0-9a-f]{16}", cid):
+                continue
+            d = Path(bundle).parent
+            if d.parent.resolve() != self.state.resolve() or not (d.is_dir() and owner.read(d) is not None):
+                out.append({"cid": cid, "bundle": bundle, "status": c.get("status")})
         return out
 
     def _kill(self, cid: str, root: str, p: subprocess.Popen) -> None:
@@ -273,7 +336,8 @@ class RuncBackend:
                            env=_clean_env())
         except (OSError, subprocess.SubprocessError):
             pass
-        shutil.rmtree(job_dir, ignore_errors=True)
+        if not owner.remove_tree(job_dir):
+            shutil.rmtree(job_dir, ignore_errors=True)
 
     def isolation_report(self, spec: dict, digest: str, cancelled: bool = False) -> dict:
         """What was ACTUALLY configured for this run (derived from the spec that was executed, not from defaults)."""

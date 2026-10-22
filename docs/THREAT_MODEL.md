@@ -43,3 +43,14 @@ jurisdiction and procedure; compromise of the host OS or container runtime.
 | T21 | A stale or paused worker (same or other worker id) records a result or extends a lease for an attempt it lost | lease check + attempt fencing on heartbeat/release/fail/cancel/result | test_worker_fencing.py, real-process stale-worker tests |
 | T22 | Reaper used to delete foreign directories (other hosts, symlinks, forged container ids) | provably-dead-owner rule, same host only, strict container-id pattern, symlinks ignored | tests/unit/test_sandbox_owner.py |
 Residual: an attacker able to write into the worker's state directory could forge ownership records; that directory is root-only (0700) and inside the trusted worker host. Dead workers on OTHER hosts and OOM/power-loss are not covered.
+
+
+## Phase 17 addendum (node recovery; see docs/spec/PHASE17_REVIEW.md)
+| ID | Threat | Mitigation | Verified by |
+|---|---|---|---|
+| T23 | No other worker exists, so a killed worker's container/bundle/workspace stay forever | stand-alone reconciler (one-shot before worker start, or supervisor) | tests/isolation/test_node_recovery.py |
+| T24 | Reconciler kills a LIVE attempt (pid reuse, other PID namespace, other boot semantics, race with a worker) | record = host+boot+pidns+pid+start; only provably dead is acted on; ambiguity is never touched; shared node-wide pass lock | test_node_recovery.py, tests/unit/test_sandbox_owner.py, tests/worker/test_reconcile.py |
+| T25 | Forged owner record steers `runc kill`/delete at another container or directory | container id pattern + `runc state` bundle must equal the directory; symlinks never followed; only direct children of the configured roots | test_node_recovery.py (forged record), tests/unit/test_sandbox_owner.py |
+| T26 | Crash mid-cleanup leaves a directory nothing can reclaim, or deletes forensic raw output | record created atomically with the directory and removed last; unreferenced raw output is quarantined with retention, referenced output is never touched | test_node_recovery.py, tests/worker/test_reconcile.py |
+| T27 | Two reconcilers race; database outage loses reclamation records | supervisor lock + pass lock; local fsync journal replayed into the audit chain | test_node_recovery.py (duplicate, outage), test_reconcile.py |
+Residual: whoever can write the state/work/raw directories as root can forge records (they are root-only, on the trusted worker host). Another host's leftovers and a real reboot are not covered.
