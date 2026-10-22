@@ -234,6 +234,7 @@ class ExtraScenarios:
         self.assertEqual(self.svc.repo.runs_for_evidence(rec.id), [], "nothing was recorded by the dead attempt")
         orphans = self.orphan_raw_runs()
         self.assertEqual(len(orphans), 1, "the dead attempt's raw files exist but no database row refers to them")
+        dead_run = orphans[0]
         self.start_worker("w2")
         j = self.wait_state(v.job.id, ("succeeded", "failed"), 120)
         self.finish("w2")
@@ -241,7 +242,12 @@ class ExtraScenarios:
         runs = self.svc.repo.runs_for_evidence(rec.id)
         self.assertEqual([r.id for r in runs], [j.run_id])
         self.assertNotIn(runs[0].id, orphans, "the retry made a NEW run; the dead attempt's files are never attached to it")
-        self.assertEqual(self.orphan_raw_runs(), orphans, "orphans are removed only by the age-gated sweep (documented), never while young")
+        # Phase 17 (was: "left in place until the age-gated sweep"): the worker's pre-claim reconciliation sees the dead owner and moves the run
+        # directory into the retained quarantine; it is kept, never deleted, and never attached to the retry's run
+        self.assertEqual(self.orphan_raw_runs(), [".quarantine"])
+        kept = list((self.raw_dir / ".quarantine").glob(f"{dead_run}.*"))
+        self.assertEqual(len(kept), 1)
+        self.assertTrue(any(p.suffix == ".bin" for p in kept[0].iterdir()))
         for r in self.raws(j.run_id).values():
             self.assertTrue((self.raw_dir / r.relpath).is_file())
         self.settle(rec)
