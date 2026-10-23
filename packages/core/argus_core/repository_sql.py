@@ -246,6 +246,12 @@ class SqlRepositoryBase(GraphRepositoryMixin):
             state[case_id] = action
         return [self.get_case(c) for c in sorted(c for c, a in state.items() if a == "grant")]
 
+    def all_evidence(self) -> list[EvidenceRecord]:
+        """Every evidence row of every case, oldest first (Phase 18: node-level store reconciliation; read-only)."""
+        rows = self._fetchall("SELECT id,case_id,original_filename,storage_relpath,size_bytes,sha256,sha1,md5,"
+                              "source_description,acquisition_json,uploaded_by,uploaded_at,state FROM evidence_items ORDER BY uploaded_at,id")
+        return [EvidenceRecord(*r[:9], json.loads(r[9]), *r[10:]) for r in rows]
+
     def list_evidence(self, case_id: str) -> list[EvidenceRecord]:
         rows = self._fetchall("SELECT id FROM evidence_items WHERE case_id=? ORDER BY uploaded_at,id", (case_id,))
         return [self.get_evidence(r[0]) for r in rows]

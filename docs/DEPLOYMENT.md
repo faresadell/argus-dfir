@@ -112,3 +112,6 @@ No migration, no new grants, no new dependency; the worker database role already
 - Ambiguity: items left alone are listed in the journal (`left_alone_*`); an operator decides. `argus_worker reconcile --once` prints a summary; `unmatched_containers` lists containers no bundle claims (reported only, never killed).
 - Quarantine: `raw/.quarantine` is part of the retained evidence-adjacent data: include it in backups; it is purged only after the retention.
 Real reboot recovery was NOT performed (simulated by rewriting boot ids); see docs/spec/PHASE17_REVIEW.md. Not production-ready; see STATUS.md.
+
+## 15. Phase 18: evidence store reconciler
+`python -m argus_core.storecheck` (read-only; exit 0 consistent, 1 findings, 2 cannot determine/bad usage). Run as the user that owns the store (the API/store user) with the same environment as the API; pass `--upload-dir` (= `ARGUS_API_UPLOAD_TMP_DIR`) so upload spool files are checked. `--repair` is explicit: quarantines confirmed orphan objects, removes dead-owner staging/spool leftovers, purges expired quarantine (after a reference re-check); `--retry-anchors` replays journaled anchors; `--case ID` restricts scope. After any restore, run with `--verify-hashes`: a consistent result needs DB, objects and anchors from the same point in time. `ARGUS_STORE_QUARANTINE_DAYS` (1..365, default 14).

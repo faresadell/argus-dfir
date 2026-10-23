@@ -54,3 +54,11 @@ Residual: an attacker able to write into the worker's state directory could forg
 | T26 | Crash mid-cleanup leaves a directory nothing can reclaim, or deletes forensic raw output | record created atomically with the directory and removed last; unreferenced raw output is quarantined with retention, referenced output is never touched | test_node_recovery.py, tests/worker/test_reconcile.py |
 | T27 | Two reconcilers race; database outage loses reclamation records | supervisor lock + pass lock; local fsync journal replayed into the audit chain | test_node_recovery.py (duplicate, outage), test_reconcile.py |
 Residual: whoever can write the state/work/raw directories as root can forge records (they are root-only, on the trusted worker host). Another host's leftovers and a real reboot are not covered.
+
+## Phase 18 addendum: evidence store crash consistency
+| # | Threat | Control | Tests |
+|---|---|---|---|
+| T28 | Committed evidence bytes deleted after a post-commit failure (anchor ENOSPC) | hard boundary: after registration no handler deletes/moves; anchor failure is journaled and surfaced | tests/worker/test_store_consistency.py (IngestBoundary), tests/isolation/test_store_crash*.py |
+| T29 | Reconciler deletes referenced evidence or a live upload | DB reference check first (fail closed), ownership records (dead only), quarantine instead of delete, purge re-checks references | test_store_consistency.py (Repair), test_store_crash*.py |
+| T30 | Restored DB/objects/anchors out of step silently accepted | distinct finding codes; `consistent` only without findings above info; no automatic anchoring | test_store_consistency.py (RestoreAsOneLogicalSet, AnchorIntegrity) |
+Residual: crash between registration and the journal write is detected (tail lag) but not auto-recoverable; legacy pre-Phase-18 orphans (no intent) are reported only; fsync of the cross-directory rename is not separately verified; single-host store only.

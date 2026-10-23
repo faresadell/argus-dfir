@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Optional
 
 from pydantic import ValidationError as PydanticValidationError
@@ -20,6 +21,7 @@ from starlette.routing import Route
 
 from argus_core.errors import (ArgusError, AuthenticationError, AuthorizationError, EvidenceIntegrityError,
                                NotFoundError, QueueFullError, QuotaExceededError, ToolUnavailableError, ValidationError)
+from argus_core.store import write_owner_record
 from argus_core.session_auth import PasswordSessionAuthenticator
 from argus_core.errors import ConfigError
 
@@ -111,7 +113,9 @@ class Api:
         cap = self.svc.max_bytes
         self._check_length(request, cap)
         fd, path = tempfile.mkstemp(dir=self.upload_dir, prefix="up-")
+        sidecar = Path(path + ".owner")
         try:
+            write_owner_record(sidecar, {"kind": "api_upload_spool"})   # Phase 18: lets storecheck tell a live upload from the leftover of a killed API process
             total = 0
             with os.fdopen(fd, "wb") as f:
                 async for c in request.stream():
@@ -121,10 +125,11 @@ class Api:
                     await run_in_threadpool(f.write, c)
             return path
         except BaseException:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
+            for q in (path, str(sidecar)):
+                try:
+                    os.unlink(q)
+                except OSError:
+                    pass
             raise
 
     @staticmethod
@@ -192,10 +197,11 @@ class Api:
             return error_response(500, "internal_error", "internal error", rid)
         finally:
             if upload_path:
-                try:
-                    os.unlink(upload_path)
-                except OSError:
-                    pass
+                for q in (upload_path, upload_path + ".owner"):
+                    try:
+                        os.unlink(q)
+                    except OSError:
+                        pass
 
     @staticmethod
     def _map(e: ArgusError, rid: str) -> JSONResponse:

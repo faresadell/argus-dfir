@@ -54,6 +54,14 @@ def current(extra: Optional[dict] = None) -> dict:
     return {"host": socket.gethostname(), "boot": boot_id(), "pidns": pid_namespace(), "pid": pid, "start": _starttime(pid), **(extra or {})}
 
 
+def write_to(path: Path, extra: Optional[dict] = None) -> None:
+    """Atomically write an ownership record to `path` (a regular file next to the thing it describes; Phase 18 uses it for ingest intents and API
+    upload spool files). The record is complete or absent: it is written under a temporary name and renamed."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(current(extra)))
+    os.replace(tmp, path)
+
+
 def write(directory: Path, extra: Optional[dict] = None) -> None:
     tmp = directory / f".{OWNER_FILE}.tmp"
     tmp.write_text(json.dumps(current(extra)))
@@ -61,8 +69,13 @@ def write(directory: Path, extra: Optional[dict] = None) -> None:
 
 
 def read(directory: Path) -> Optional[dict]:
+    return read_file(directory / OWNER_FILE)
+
+
+def read_file(path: Path) -> Optional[dict]:
+    """The validated record stored in `path`, or None when it is missing, unreadable or malformed (a caller must treat None as ambiguous)."""
     try:
-        rec = json.loads((directory / OWNER_FILE).read_text())
+        rec = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
     if not isinstance(rec, dict) or not isinstance(rec.get("pid"), int) or isinstance(rec.get("pid"), bool) or not isinstance(rec.get("host"), str) \

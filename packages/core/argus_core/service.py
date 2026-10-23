@@ -4,6 +4,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import inspect
+import logging
 import os
 import re
 import shutil
@@ -13,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .anchors import AnchorLog
+from .anchors import AnchorLog, analyze as analyze_anchors
 from .auth import Authenticator, Permission, Principal
 from .config import Config
 from .analysis import AdapterRegistry, default_registry, identify, run_isolated
@@ -57,6 +58,9 @@ def requires(permission: Permission, target_kind: Optional[str] = None, target_a
     return deco
 
 
+log = logging.getLogger("argus.service")
+
+
 def sanitize_filename(name: str) -> str:
     base = _CTRL.sub("", name.replace("\\", "/").split("/")[-1]).strip()
     if base in ("", ".", ".."):
@@ -80,6 +84,8 @@ class EvidenceService:
         self.inprocess_analysis, self.max_queued_jobs = inprocess_analysis, max_queued_jobs
         self.job_max_attempts, self.worker_report_ttl_s = job_max_attempts, worker_report_ttl_s
         self.max_pending_graph = max_pending_graph
+        self._anchor_unjournaled: list = []          # anchor tuples that failed AND could not even be journaled (lost on process exit; detection remains)
+        self._anchor_last_error: Optional[str] = None
         if hasattr(authenticator, "set_anchor"):
             authenticator.set_anchor(self._anchor)  # login/logout/user events land in the external anchor log too
 
@@ -157,8 +163,34 @@ class EvidenceService:
                 self._deny(principal, permission, target_kind, target, "unknown_or_no_access")
 
     def _anchor(self, appended: Appended) -> None:
+        """Write the external anchor lines for entries that are ALREADY committed. Phase 18: an OSError here (full disk, permissions, anchor medium
+        gone) can no longer turn a committed operation into a reported failure (which invited unsafe retries and, for ingest, deleted evidence).
+        The failed tuples are journaled for an explicit, verified replay (`storecheck --repair --retry-anchors`); the chain entries stay in the
+        database, so an un-anchored entry is always detectable by comparing the chain with the anchor log (docs/spec/PHASE18_REVIEW.md, I2/I3)."""
+        failed: list = []
+        err: Optional[BaseException] = None
         for chain, seq, h in appended:
-            self.anchors.append(chain, seq, h)
+            try:
+                self.anchors.append(chain, seq, h)
+            except OSError as e:
+                failed.append((chain, seq, h))
+                err = e
+        if not failed:
+            return
+        self._anchor_last_error = f"{type(err).__name__}: {err}"[:200]
+        log.error("anchor write failed after commit (%d entr%s not anchored): %s", len(failed), "y" if len(failed) == 1 else "ies", self._anchor_last_error)
+        try:
+            self.anchors.journal_add(failed, self.clock())
+        except OSError as e2:
+            self._anchor_unjournaled.extend(failed)
+            log.critical("anchor journal write failed as well (%s): the un-anchored entries remain detectable from the database chain only", type(e2).__name__)
+
+    def anchor_status(self) -> dict:
+        """Honest anchor state of THIS process/node: pending journal lines, lost-from-journal tuples, last error. `fully_anchored` is only a statement
+        about these lists; whether every chain entry has an anchor is decided by comparing chains with the anchor log (storecheck)."""
+        pend = self.anchors.journal_read()
+        return {"pending_journal": len(pend), "pending_unjournaled": len(self._anchor_unjournaled), "last_error": self._anchor_last_error,
+                "fully_anchored": not pend and not self._anchor_unjournaled}
 
     # ---- cases -------------------------------------------------------------
     @requires(Permission.CASE_CREATE, "case")
@@ -187,8 +219,9 @@ class EvidenceService:
             self._anchor(self.repo.append_audit(self.clock(), actor, "ingest_rejected", "case", case_id,
                                                 {"reason": reason, "filename": filename, **extra}))
 
+        evidence_id = str(uuid.uuid4())          # allocated first: the in-flight ownership record names it (Phase 18)
         try:
-            staged = self.store.stage(source, max_bytes=limit, chunk_size=self.chunk_size)
+            staged = self.store.stage(source, max_bytes=limit, chunk_size=self.chunk_size, evidence_id=evidence_id)
         except (QuotaExceededError, ValidationError) as e:
             reject(type(e).__name__)
             raise
@@ -204,8 +237,13 @@ class EvidenceService:
             reject(problem, computed_sha256=d.sha256, computed_size=d.size)
             raise EvidenceIntegrityError(f"{problem}: computed sha256={d.sha256} size={d.size}")
 
-        evidence_id = str(uuid.uuid4())
-        relpath = self.store.commit(staged, evidence_id)
+        try:
+            relpath = self.store.commit(staged, evidence_id)
+        except BaseException:
+            self.store.remove_uncommitted(evidence_id)       # nothing was registered yet: whatever this call created is its own
+            self.store.discard(staged)
+            raise
+        appended: Appended = []
         try:
             # Read back what is now on disk to catch storage-layer corruption before registering.
             back = hash_file(str(self.store.path_for(relpath)), self.chunk_size)
@@ -213,11 +251,45 @@ class EvidenceService:
                 raise EvidenceIntegrityError("stored bytes differ from streamed bytes (storage fault)")
             rec = EvidenceRecord(evidence_id, case_id, filename, relpath, d.size, d.sha256, d.sha1, d.md5,
                                  source_description, dict(acquisition or {}), actor, self.clock(), "available")
-            self._anchor(self.repo.register_evidence(rec))
+            appended = self.repo.register_evidence(rec)
         except BaseException:
-            self.store.remove_uncommitted(evidence_id)
-            raise
+            # The registration may or may not have committed (a connection can drop after COMMIT). The database decides, never the exception.
+            row = self._abandon_ingest(evidence_id, staged)
+            if row is None:
+                raise
+            log.error("evidence %s: registration reported a failure but IS committed; returning the stored record", evidence_id)
+            return row
+        # ---- HARD BOUNDARY (Phase 18, I1): the registration is committed. Nothing below may delete or move the object. ----
+        try:
+            self.store.release(staged)
+        except OSError:
+            log.warning("could not remove the ingest ownership record for %s; storecheck --repair removes it", evidence_id)
+        self._anchor(appended)
         return rec
+
+    def _abandon_ingest(self, evidence_id: str, staged):
+        """Clean up after a failure around the commit/registration. Returns the stored EvidenceRecord when the database HAS the row (then nothing is
+        deleted), else None. The object is removed only when the database positively says there is no row; if that cannot be determined it is KEPT
+        (fail closed) together with its ownership record, and the reconciler classifies it later."""
+        try:
+            row = self.repo.get_evidence(evidence_id)
+        except NotFoundError:
+            row = None
+        except Exception:  # noqa: BLE001 - reference status unknown
+            log.error("evidence %s: reference status unknown after a failure; the stored object is KEPT for the reconciler", evidence_id)
+            return None
+        if row is not None:
+            try:
+                self.store.release(staged)
+            except OSError:
+                pass
+            return row
+        self.store.remove_uncommitted(evidence_id)            # confirmed: no row references it
+        try:
+            self.store.release(staged)
+        except OSError:
+            pass
+        return None
 
     # ---- integrity -------------------------------------------------------------
     @requires(Permission.EVIDENCE_VERIFY, "evidence", "evidence_id")
@@ -294,6 +366,10 @@ class EvidenceService:
                                    "anchored entry missing from chain (truncation or deletion)")
             if by_seq[seq] != h:
                 return ChainReport(chain, False, r.checked, len(anchors), seq, "anchored hash differs from chain")
+        a = analyze_anchors({e.seq: e.entry_hash for e in entries}, anchors)
+        if a["interior_gaps"]:
+            g = a["interior_gaps"]
+            notes.append(f"{len(g)} entr{'y' if len(g) == 1 else 'ies'} older than the newest anchor have NO anchor line (seq {g[:10]}{'...' if len(g) > 10 else ''}): not fully anchored")
         if entries and (not anchors or anchors[-1][0] < entries[-1].seq):
             notes.append("tail entries newer than the last anchor (e.g. crash between commit and anchor write)")
         return ChainReport(chain, True, r.checked, len(anchors), notes=notes)
