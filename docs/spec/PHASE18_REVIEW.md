@@ -55,3 +55,30 @@ Not closed: power loss / fsync durability of the rename (the file and `objects/`
 4. All restore-mismatch types are detected under distinct codes and none yields `consistent`.
 5. No new migration, dependency, grant or privilege (verified by diff); existing tests are not weakened (any deliberate assertion change is listed).
 6. Complete regression on the exact final HEAD: 0 failures, 0 errors, 0 skips; remote HEAD equals local HEAD; master untouched; no merge/rebase/PR; no production-readiness claim.
+
+## Implementation (as built)
+Files: `store.py` (intent records, discard/release, quarantine_object, purge_quarantine, write_owner_record), `anchors.py` (pending journal, `analyze`), `service.py` (hard post-registration boundary, `_abandon_ingest`, `_anchor`, `anchor_status`, interior-gap note in `_report`), `storecheck.py` (new reconciler + CLI), `sandbox/owner.py` (`write_to`, `read_file`), `repository_sql.py`/`repository_api.py` (read-only `all_evidence`), `services/api/argus_api/app.py` (upload spool owner sidecar). Tests: `tests/worker/test_store_consistency.py` (44 tests, SQLite; PG16 split-role variants via test_worker_postgres.py: 132 total), `tests/isolation/test_store_crash.py` and `test_store_crash_pg.py` (14 + 14 real-process tests). No migration, dependency or grant change; no existing test modified.
+
+## Defects found while building (all fixed, covered by tests)
+1. A torn journal line swallowed the next appended entry (newline repair in `journal_add`).
+2. Repairing an orphan removed the intent that its `.part` still needed, leaving the `.part` unowned (found by the real pre_rename kill test).
+3. Two product-code imports (`socket` in storecheck, `argus_core.sandbox` in the API) tripped the existing no-network / no-execution guard tests; the product code was changed, the tests were not.
+
+## Results (full regression, ARGUS_REQUIRE_POSTGRES=1, measured on 6fd054f; code-identical to the final docs-only HEAD, which was re-run, see the final report)
+| group | tests | result | seconds |
+|---|---|---|---|
+| unit | 200 | OK | 4 |
+| integration | 264 | OK | 158 |
+| security | 70 | OK | 11 |
+| isolation | 307 | OK | 2126 |
+| worker | 392 | OK | 470 |
+| graph | 277 | OK | 755 |
+| e2e | 18 | OK | 22 |
+| api | 79 | OK | 262 |
+| total | 1607 | 0 failures, 0 errors, 0 skips | 3808 |
+
+## Real vs simulated crash coverage
+REAL (SIGKILL of an OS process, SQLite and PG16 split roles): staging, pre-rename, post-rename, post-registration, post-anchor, mid-anchor; reconciler killed after its audit-started entry and after the quarantine rename; real database outage for PG. SIMULATED: ENOSPC on the anchor write, journal write failure, clock for retention, restore mismatches (constructed by copying/altering stores, SQLite backup API and pg_dump/pg_restore).
+
+## Limitations (not production-ready)
+Crash between registration and the journal write: detected as tail lag, not auto-recoverable. Journal write failure: in-memory only. Legacy pre-Phase-18 orphans (no intent): reported, never acted on. Power-loss durability of the cross-directory rename is untested. Single host only; several hosts sharing a store untested. Restore validation of bytes requires `--verify-hashes`. No production-readiness claim.
