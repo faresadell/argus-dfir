@@ -156,7 +156,7 @@ def build_capabilities(run_refs: list, limitations: list) -> dict:
 def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> dict:
     repo = svc.repo
     case = repo.get_case(case_id)
-    evidence_out, tools, limitations, run_refs = [], {}, [], []
+    evidence_out, tools, limitations, run_refs, no_provenance = [], {}, [], [], []
     obs_index: dict[str, dict] = {}
     for rec in repo.list_evidence(case_id):
         runs_out = []
@@ -170,6 +170,8 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
                                                    "path": run.tool_path, "adapter_version": run.adapter_version}
             d = dataclasses.asdict(run)
             prov = repo.get_provenance(run.id)       # None for runs recorded by the in-process (CLI/development) path
+            if prov is None:
+                no_provenance.append(run.id)
             if prov is not None:
                 d["provenance"] = {"job_id": prov.job_id, "worker": prov.worker, "attempt": prov.attempt,
                                    "backend": prov.backend, "rootfs_sha256": prov.rootfs_sha256, "profile": prov.profile,
@@ -268,12 +270,20 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
     if not any(f["status"] == "verified" for f in findings_out):
         limitations.append("No finding in this case is verified. Absence of findings does not mean the evidence is clean.")
 
+    from .analysis.registry import PLANNED, default_registry
+    integrated = ", ".join(default_registry().names())
+    planned = ", ".join(sorted(PLANNED))
     limitations += [
-        "Only the tools listed under 'tools' were run; each reports only what it can parse. Planned tools "
-        "(Volatility 3, YARA, TShark, Sleuth Kit, Autopsy, Plaso, KAPE, FTK Imager) are NOT integrated and were not used.",
-        "Tool execution is resource-limited and network-isolated but is not a full sandbox (no seccomp/container).",
+        f"Only the tools listed under 'tools' were run; each reports only what it can parse. Integrated tools (adapters): {integrated}. "
+        f"Planned tools ({planned}) are NOT integrated and were not used.",
         "Observations are tool output stored verbatim; the platform does not interpret or score them.",
     ]
+    if no_provenance:      # v3: stated per run, instead of a blanket sentence that was wrong for sandboxed worker runs
+        limitations.append(f"{len(no_provenance)} run(s) have no worker/sandbox provenance ({', '.join(sorted(no_provenance))}): they were executed by "
+                           "the in-process (CLI/development) path, whose isolation is resource limits, a timeout and a no-network namespace; it is not a full "
+                           "sandbox (no seccomp, no container).")
+    limitations.append("Runs executed by a worker record their backend in their provenance; a run whose backend is not the runc sandbox is listed above as "
+                       "NOT a sandbox. The sandbox is a containment measure, not a certification.")
     correlations = build_correlations(repo, case_id, limitations)
     capabilities_section = build_capabilities(run_refs, limitations)
     if type(svc.authenticator).__name__ == "DevIdentityAuthenticator":

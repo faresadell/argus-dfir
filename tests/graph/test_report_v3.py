@@ -154,5 +154,53 @@ class ReportV3(GraphCase):
             self.svc.get_report(self.alice, rp.id)
 
 
+class StaticLimitationText(GraphCase):
+    """U3: two blanket sentences of report format <= 2 were wrong (Sleuth Kit listed as NOT integrated; 'not a full sandbox (no seccomp/container)' for
+    every run although worker runs use the runc sandbox). v3 states both from facts. Stored v1/v2 reports are not rewritten."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = os.environ.get("ARGUS_CAPABILITY_DIR")
+        os.environ["ARGUS_CAPABILITY_DIR"] = str(self.tmp / "none")
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("ARGUS_CAPABILITY_DIR", None)
+        else:
+            os.environ["ARGUS_CAPABILITY_DIR"] = self.old
+        super().tearDown()
+
+    def lims(self):
+        return json.loads(self.svc.generate_report(self.alice, self.case.id).content_json)["limitations"]
+
+    def test_integrated_and_planned_tools_come_from_the_registry(self):
+        from argus_core.analysis.registry import PLANNED, default_registry
+        line = [x for x in self.lims() if x.startswith("Only the tools listed")][0]
+        for n in default_registry().names():
+            self.assertIn(n, line)
+        planned = line.split("Planned tools (")[1].split(")")[0]
+        self.assertEqual(planned.split(", "), sorted(PLANNED))
+        self.assertNotIn("Sleuth Kit", planned)
+        self.assertNotIn("sleuthkit", planned)
+
+    def test_the_false_blanket_sandbox_sentence_is_gone(self):
+        self.assertFalse([x for x in self.lims() if "no seccomp/container" in x and x.startswith("Tool execution")])
+
+    def test_runs_without_provenance_are_named_as_not_a_full_sandbox(self):
+        run, _ = self.exif_run(self.rec, **{"IFD0:Make": "x"})
+        lim = [x for x in self.lims() if "no worker/sandbox provenance" in x]
+        self.assertEqual(len(lim), 1)
+        self.assertIn(run.id, lim[0])
+        self.assertIn("not a full sandbox", lim[0])
+
+    def test_no_run_no_sandbox_claim(self):
+        self.assertFalse([x for x in self.lims() if "provenance (" in x])
+
+    def test_the_stored_v2_text_is_unchanged(self):
+        old = json.loads(V2["content_json"])["limitations"]
+        self.assertTrue(any("Sleuth Kit" in x and "NOT integrated" in x for x in old))
+        self.assertTrue(any("no seccomp/container" in x for x in old))
+
+
 if __name__ == "__main__":
     unittest.main()
