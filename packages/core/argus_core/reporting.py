@@ -23,7 +23,7 @@ from typing import Any, Optional
 from .errors import ToolUnavailableError
 from .models import finding_status
 
-REPORT_FORMAT_VERSION = 2   # 2 adds the `correlations` section (Phase 8); reports stored as version 1 stay valid and renderable
+REPORT_FORMAT_VERSION = 3   # 2 adds `correlations` (Phase 8); 3 adds `capabilities` (Phase 19). Reports stored as version 1 or 2 stay valid and renderable
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -127,10 +127,36 @@ def build_correlations(repo, case_id: str, limitations: list) -> dict:
         "timeline": tl}
 
 
+def build_capabilities(run_refs: list, limitations: list) -> dict:
+    """The `capabilities` section (report v3): what the Capability Registry says about the tools that produced THIS report's runs. Advisory only:
+    an unavailable registry is stated as such (no claim is made); an `unverified` label never changes a run, its observations or its status."""
+    from .analysis import capabilities as cap
+    view = cap.load()
+    if view.state != "available":
+        limitations.append("The Capability Registry is UNAVAILABLE (" + "; ".join(view.problems) + "): this report makes NO statement about how well "
+                           "any tool or capability has been verified. Analysis results are unaffected.")
+        return {"status": "unavailable", "registry": view.as_dict(), "capabilities": [], "run_labels": []}
+    used = {r["tool"] for r in run_refs}
+    caps = [{"capability": c["capability"], "adapter": c["adapter"], "adapter_version": c["adapter_version"], "status": c["status"],
+             "declared_ceiling": c["declared_ceiling"], "stale_components": c["stale_components"], "runtime_mismatch": c["runtime_mismatch"],
+             "reason_codes": sorted(x["code"] for x in c["reasons"]), "limitations": c["limitations"]} for c in view.capabilities if c["adapter"] in used]
+    labels = []
+    for r in sorted(run_refs, key=lambda r: r["run_id"]):
+        lab = cap.label_run(view, r["tool"], r["adapter_version"], r["tool_version"])
+        labels.append({"run_id": r["run_id"], "tool": r["tool"], "tool_version": r["tool_version"], "adapter_version": r["adapter_version"], **lab})
+        if lab["status"] == "unverified":
+            limitations.append(f"Run {r['run_id']} ({r['tool']} {r['tool_version']}): capability status UNVERIFIED - " + "; ".join(lab["reasons"]) +
+                               ". The run and its observations are recorded as produced; only the registry's verification claim does not cover them.")
+    if run_refs:
+        limitations.append("Capability statuses come from recorded tests (see the `capabilities` section). 'tested' means the recorded tests passed; it "
+                           "is not independent validation or a certification of forensic correctness.")
+    return {"status": "available", "registry": view.as_dict(), "capabilities": caps, "run_labels": labels}
+
+
 def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> dict:
     repo = svc.repo
     case = repo.get_case(case_id)
-    evidence_out, tools, limitations = [], {}, []
+    evidence_out, tools, limitations, run_refs = [], {}, [], []
     obs_index: dict[str, dict] = {}
     for rec in repo.list_evidence(case_id):
         runs_out = []
@@ -139,6 +165,7 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
             for o in obs:
                 obs_index[o.id] = {"id": o.id, "run_id": o.run_id, "evidence_id": o.evidence_id, "kind": o.kind,
                                    "key": o.key, "value": json.loads(o.value)}
+            run_refs.append({"run_id": run.id, "tool": run.tool, "tool_version": run.tool_version, "adapter_version": run.adapter_version})
             tools[(run.tool, run.tool_version)] = {"tool": run.tool, "version": run.tool_version,
                                                    "path": run.tool_path, "adapter_version": run.adapter_version}
             d = dataclasses.asdict(run)
@@ -248,6 +275,7 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
         "Observations are tool output stored verbatim; the platform does not interpret or score them.",
     ]
     correlations = build_correlations(repo, case_id, limitations)
+    capabilities_section = build_capabilities(run_refs, limitations)
     if type(svc.authenticator).__name__ == "DevIdentityAuthenticator":
         limitations.append("Actors are recorded from a DEVELOPMENT identity source that asserts, but does not "
                            "authenticate, identities.")
@@ -256,7 +284,7 @@ def build_content(svc, case_id: str, generated_by: str, generated_at: str) -> di
         "generated_at": generated_at, "generated_by": generated_by,
         "case": dataclasses.asdict(case), "members": repo.case_members(case_id),
         "evidence": evidence_out, "tools": sorted(tools.values(), key=lambda t: (t["tool"], t["version"])),
-        "findings": findings_out, "correlations": correlations,
+        "findings": findings_out, "correlations": correlations, "capabilities": capabilities_section,
         "summary": {"evidence_items": len(evidence_out),
                     "evidence_analyzed": sum(e["analysis_status"] == "analyzed" for e in evidence_out),
                     "findings": len(findings_out),
@@ -395,6 +423,18 @@ def render_pdf(content: dict, content_sha256: str, *, max_observations_per_run: 
         if len(cor["relationships"]) > 100:
             story.append(P(f"{len(cor['relationships']) - 100} more relationships are in the JSON report.", small))
         story.append(P(f"Timeline: {cor['timeline']['totals']['anchored']} anchored entries, {cor['timeline']['totals']['unanchored']} undated or uncertain (see JSON); order is not causal order.", small))
+    capsec = c.get("capabilities")          # absent in version-1 and version-2 reports
+    if capsec:
+        story.append(P("Capability registry", h2))
+        if capsec.get("status") != "available":
+            story.append(P("The capability registry was unavailable when this report was generated: no verification claim is made about any tool.", small))
+        else:
+            story.append(table([["Capability", "Status", "Ceiling", "Adapter version"]] +
+                               [[x["capability"], x["status"], x["declared_ceiling"], x["adapter_version"]] for x in capsec["capabilities"]]) if capsec["capabilities"]
+                         else P("No registered capability corresponds to a tool run in this report.", small))
+            for lab in capsec["run_labels"]:
+                if lab["status"] != "tested":
+                    story.append(P(f"Run {lab['run_id'][:8]} ({lab['tool']}): {lab['status']} - {'; '.join(lab['reasons'])}", small))
     story.append(P("Limitations", h2))
     for lim in c["limitations"]:
         story.append(P("- " + lim, body))

@@ -94,6 +94,14 @@ def h_tools(c: Ctx):
     return [S.ToolOut.model_validate(r).model_dump(mode="json", exclude_none=True) for r in rows]
 
 
+def h_capabilities(c: Ctx):
+    """Registry state + capabilities. HTTP 200 even when the registry is unavailable (then `capabilities` is empty and `registry.problems` says
+    why): the registry is advisory and its absence must not take investigation functions down. Errors unrelated to the registry still propagate."""
+    from argus_core.analysis import capabilities
+    v = capabilities.load()
+    return S.CapabilitiesOut.model_validate({"registry": v.as_dict(), "capabilities": v.capabilities}).model_dump(mode="json")
+
+
 # ---- authentication -----------------------------------------------------------------------------------------------
 def h_login(c: Ctx):
     s = c.api.settings
@@ -503,6 +511,10 @@ ENDPOINTS: list[Endpoint] = [
     E("GET", "/v1/openapi.json", "openapi", "This OpenAPI document", "meta", h_openapi, auth=False),
     E("GET", "/v1/tools", "tools", "Tool catalog and REAL integration status", "tools", h_tools, response=S.ToolOut,
       is_list=True, description="`integrated` is true only when an adapter with execution, parsing and tests exists."),
+    E("GET", "/v1/capabilities", "capabilities", "Capability Registry: evidence-derived status of each integrated analyzer capability",
+      "tools", h_capabilities, response=S.CapabilitiesOut,
+      description="Generated from recorded test evidence; never a certification. HTTP 200 with `capabilities: []` when the registry is missing, "
+                  "unreadable or inconsistent (see `registry.state`/`registry.problems`)."),
     # authentication
     E("POST", "/v1/auth/login", "login", "Log in; returns a bearer token (shown once)", "auth", h_login, auth=False,
       body=S.LoginIn, response=S.LoginOut, rate="login"),

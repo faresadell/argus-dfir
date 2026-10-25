@@ -1,6 +1,6 @@
 # Project Status (honest ledger)
 
-Updated: 2026-10-14 (Phase 6)
+Updated: 2026-10-25 (Phase 19)
 
 ## Implemented and tested
 Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/spec/EVIDENCE_INGEST.md, docs/spec/POSTGRES.md.
@@ -26,7 +26,7 @@ Branch `feature/evidence-ingest-integrity` (not merged to master). Specs: docs/s
 - Phase 4 (branch `feature/phase4-authentication`, based on Phase 3 head `2edffd8`; not merged; spec: docs/spec/AUTHENTICATION.md):
   Argon2id password verification (`cryptography`), opaque server-side sessions (hash stored, expiry, logout/revocation, lockout),
   admin-managed accounts with one role each, migration `0003` (append-only; verified on real PostgreSQL 16), CLI login/logout/whoami/passwd/user admin,
-  secret handling via owner-only files/stdin/prompt, dev identity mode isolated and refused in production. **No network API exists; not production-ready**
+  secret handling via owner-only files/stdin/prompt, dev identity mode isolated and refused in production. **No network API existed at this phase (one exists since Phase 7); not production-ready**
   (no MFA/SSO/idle timeout/rate limiting at network level; PostgresRepository unexercised with a driver). See "Remaining limitations" there.
 - Phase 5 (branch `feature/phase5-secure-api`, based on Phase 4 head `8e41e81`; not merged; spec: docs/spec/API.md):
   versioned HTTP API `/v1` (Starlette/uvicorn/pydantic) over the existing service: auth, accounts, cases/membership, evidence upload/verify/custody,
@@ -128,3 +128,7 @@ A node-local reconciler (`argus_worker reconcile`, one-shot or supervisor) now r
 
 ## Phase 18 (evidence store crash consistency and reconciliation; branch feature/phase18-evidence-store-consistency) - NOT production-ready
 Fixed a confirmed defect: an anchor-write failure (e.g. ENOSPC) AFTER the registering transaction committed used to delete the committed evidence bytes (row kept, bytes gone). After registration nothing deletes or moves evidence any more; a failed anchor is journaled (`anchor-pending.jsonl`, never a second source of truth: replay re-checks the database) and visible via `anchor_status()`. New read-only-by-default `python -m argus_core.storecheck` checks DB<->store<->anchors (distinct finding codes) and, only with `--repair`, quarantines confirmed orphan objects (14 days, `ARGUS_STORE_QUARANTINE_DAYS`), removes dead-owner staging/spool files and audits every action. No migration, dependency or grant change. Crash windows that cannot be closed and all limitations are in docs/spec/PHASE18_REVIEW.md. Final regression counts are in the final report.
+
+
+## Phase 19 (analyzer contract v1 + capability registry; branch feature/phase19-analyzer-contract-capability-registry) - NOT production-ready
+Adds a description/conformance layer over the 5 integrated adapters (no behaviour change: parser+normalizer output equals the Phase 18 baseline, asserted by test) and a generated, release-shipped Capability Registry (`capabilities/`, spec: docs/spec/CAPABILITY_REGISTRY.md). `GET /v1/capabilities` returns HTTP 200 with `capabilities: []` when the registry is missing or inconsistent. Report format v3 adds a `capabilities` section; v1/v2 reports stay readable. Every capability is capped at `tested` (declared ceiling); there is no parity test and no independent ground-truth fixture, so none can be `partial` or `supported`. Limits: see the spec. No migration, dependency or grant change.

@@ -270,6 +270,39 @@ class ReportOut(ReportMetaOut):
     content: dict[str, Any]
 
 
+class CapabilityOut(BaseModel):
+    """One capability of an integrated analyzer, as recorded by the generated Capability Registry. `status` is evidence-derived and capped by a
+    declared ceiling; it is NOT a certification. `unverified` = no usable evidence (or stale / runtime mismatch)."""
+    capability: str
+    adapter: str
+    adapter_version: str
+    status: Literal["unverified", "tested", "partial", "supported", "failed", "unsupported"]
+    recorded_status: str
+    declared_ceiling: str
+    reasons: list[dict[str, Any]]
+    stale_components: list[str]
+    runtime_mismatch: list[str]
+    tests: dict[str, Any]
+    failed_tests: list[str]
+    not_run_tests: list[str]
+    origins_passed: list[str]
+    fixture_tool_versions: list[str]
+    limitations: list[str]
+
+
+class RegistryStateOut(BaseModel):
+    state: Literal["available", "unavailable"]
+    problems: list[str]
+    registry_sha256: str
+    evidence_sha256: str
+
+
+class CapabilitiesOut(BaseModel):
+    """`capabilities` is EMPTY whenever the registry is unavailable (missing, unreadable, inconsistent): the API then makes no capability claim."""
+    registry: RegistryStateOut
+    capabilities: list[CapabilityOut]
+
+
 class ToolOut(BaseModel):
     tool: str
     integrated: bool

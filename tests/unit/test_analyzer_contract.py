@@ -85,6 +85,32 @@ class GoldenEquivalence(unittest.TestCase):
         self.assertEqual(ad.container_version_argv(), ["/usr/bin/perl", "/opt/exiftool/exiftool", "-ver"])
 
 
+class GoldenPerAdapter(unittest.TestCase):
+    """One regression test per adapter, so that a behaviour change flips only the capability of that adapter in the registry."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.now = golden.compute_golden()
+
+    def _same(self, n):
+        self.assertEqual(self.now[n]["digest"], BASE[n]["digest"], f"{n}: parser/normalizer behaviour differs from Phase 18")
+
+    def test_golden_exiftool(self):
+        self._same("exiftool")
+
+    def test_golden_qpdf(self):
+        self._same("qpdf")
+
+    def test_golden_sleuthkit(self):
+        self._same("sleuthkit")
+
+    def test_golden_sleuthkit_fls_partition(self):
+        self._same("sleuthkit_fls_partition")
+
+    def test_golden_sleuthkit_mmls(self):
+        self._same("sleuthkit_mmls")
+
+
 class Coverage(unittest.TestCase):
     def test_coverage_is_derived_and_never_claims_completeness(self):
         c = contract.compute_coverage("completed", False, [("metadata", "fls:quality", json.dumps({"listing_quality": "x", "completeness_verified": False, "reasons": [{"code": "a"}]}))])

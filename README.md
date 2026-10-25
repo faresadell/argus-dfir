@@ -14,7 +14,7 @@ generated Capability Registry (see docs/spec/CAPABILITY_REGISTRY.md).
 | Path | Purpose |
 |---|---|
 | `apps/web` | Web UI (Next.js + TypeScript, AR/EN with RTL) |
-| `services/api` | FastAPI: auth, RBAC, cases, evidence, jobs, findings, reports |
+| `services/api` | Starlette: auth, RBAC, cases, evidence, jobs, findings, reports |
 | `services/worker` | Queue workers, pipeline orchestrator, sandbox runner |
 | `packages/core` | Models, migrations, audit and custody hash chains, integrity |
 | `packages/plugin_sdk` | Plugin contract, manifest validation, Plugin Test Kit |

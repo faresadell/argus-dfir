@@ -25,6 +25,7 @@ and send the header itself.
 | GET | `/readyz` | none | Readiness: database reachable and schema present | - |
 | GET | `/v1/openapi.json` | none | This OpenAPI document | - |
 | GET | `/v1/tools` | Bearer | Tool catalog and REAL integration status | - |
+| GET | `/v1/capabilities` | Bearer | Capability Registry: evidence-derived status of each integrated analyzer capability | - |
 | POST | `/v1/auth/login` | none | Log in; returns a bearer token (shown once) | rate:login |
 | POST | `/v1/auth/logout` | Bearer | Revoke the current session | - |
 | GET | `/v1/auth/session` | Bearer | Who am I (resolved server-side from the token) | - |

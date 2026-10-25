@@ -398,7 +398,7 @@ class Reports(GraphCase):
         c = self.content(self.svc.generate_report(self.alice, self.case.id))
         self.assertEqual(c["correlations"], {"status": "not_computed"})
         self.assertTrue(any("NO correlations" in x for x in c["limitations"]))
-        self.assertEqual(c["report_format_version"], 2)
+        self.assertEqual(c["report_format_version"], 3)
 
     def test_report_lists_correlations_with_their_supporting_evidence(self):
         self.seed_interesting()
