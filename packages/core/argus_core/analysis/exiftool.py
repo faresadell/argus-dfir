@@ -89,15 +89,9 @@ class ExifToolAdapter(ToolAdapter):
             error = f"exiftool exit code {result.exit_code}"
         return ParsedOutput(obs, bool(error), error, truncated)
 
+    def container_argv(self, input_path: str) -> list:
+        """argv inside the rootfs built by sandbox.rootfs (fixed paths; the client never influences any of it)."""
+        return ["/usr/bin/perl", "/opt/exiftool/exiftool", "-j", "-G1", "-a", "-struct", input_path]
 
-def container_argv(self, input_path: str) -> list:
-    """argv inside the rootfs built by sandbox.rootfs (fixed paths; the client never influences any of it)."""
-    return ["/usr/bin/perl", "/opt/exiftool/exiftool", "-j", "-G1", "-a", "-struct", input_path]
-
-
-def container_version_argv(self) -> list:
-    return ["/usr/bin/perl", "/opt/exiftool/exiftool", "-ver"]
-
-
-ExifToolAdapter.container_argv = container_argv
-ExifToolAdapter.container_version_argv = container_version_argv
+    def container_version_argv(self) -> list:
+        return ["/usr/bin/perl", "/opt/exiftool/exiftool", "-ver"]
