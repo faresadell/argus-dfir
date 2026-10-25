@@ -1,0 +1,23 @@
+[{
+  "SourceFile": "<dir>/input.png",
+  "ExifTool:ExifToolVersion": 13.59,
+  "System:FileName": "input.png",
+  "System:Directory": "<dir>",
+  "System:FileSize": "77 bytes",
+  "System:FileModifyDate": "2026:10:25 12:39:21+00:00",
+  "System:FileAccessDate": "2026:10:25 12:39:21+00:00",
+  "System:FileInodeChangeDate": "2026:10:25 12:39:21+00:00",
+  "System:FilePermissions": "-rw-r--r--",
+  "File:FileType": "PNG",
+  "File:FileTypeExtension": "png",
+  "File:MIMEType": "image/png",
+  "PNG:ImageWidth": 10,
+  "PNG:ImageHeight": 7,
+  "PNG:BitDepth": 8,
+  "PNG:ColorType": "RGB",
+  "PNG:Compression": "Deflate/Inflate",
+  "PNG:Filter": "Adaptive",
+  "PNG:Interlace": "Noninterlaced",
+  "Composite:ImageSize": "10x7",
+  "Composite:Megapixels": 0.000070
+}]

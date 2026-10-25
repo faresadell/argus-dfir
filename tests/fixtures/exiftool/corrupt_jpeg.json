@@ -1,0 +1,15 @@
+[{
+  "SourceFile": "<dir>/input.jpg",
+  "ExifTool:ExifToolVersion": 13.59,
+  "ExifTool:Warning": "JPEG format error",
+  "System:FileName": "input.jpg",
+  "System:Directory": "<dir>",
+  "System:FileSize": "71 bytes",
+  "System:FileModifyDate": "2026:10:25 12:39:21+00:00",
+  "System:FileAccessDate": "2026:10:25 12:39:21+00:00",
+  "System:FileInodeChangeDate": "2026:10:25 12:39:21+00:00",
+  "System:FilePermissions": "-rw-r--r--",
+  "File:FileType": "JPEG",
+  "File:FileTypeExtension": "jpg",
+  "File:MIMEType": "image/jpeg"
+}]
