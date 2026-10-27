@@ -1,45 +1,113 @@
 {
  "components": {
   "disk.sleuthkit.fls_listing": {
-   "adapter_code": "2a7e8dc99497abd5b956fd03ee7cd5331034a6288f3632924e4ae6b8f25578a1",
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+    "file:packages/core/argus_core/analysis/sleuthkit.py": "453320c88008637fe7f3756190200ba6eb4b0928de44cc824843d276d439ca19",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f",
+    "symbols:packages/core/argus_core/graph/normalize.py[SleuthKitFlsNormalizer]": "8e44c04c065e1bbca0ca4beb313c76cf1bae6d37c5831784522c10b72a34601c"
+   },
    "descriptor": "3fe946acf2827cf0bce10263c29dec78d5faa956257fcb20f0cfa057680ab896",
    "fixtures": "80ec922b2c383a0ddfb5de5bfde4eff40084d1b82f65247728e0e9bf16229550",
    "golden": "98054c63b0cb104959ccd4fab9e42cc416c85184006f3780479b5c1eb9b58587",
-   "normalizer_code": "8f9463e6da6b79ef72f9505e5b079b882444a4a29b4e7d0284c30f680065cba7",
-   "test_code": "777b12c39ccdc7f86a3fe6d92caccc9cc5270669b6a9ceb394f27cd46ae6b9df"
+   "test_code": "9c1fc1dac7a3556dd3954ce66cf71f025fbbb86ef8552696b44bd509db33ee12"
   },
   "disk.sleuthkit_fls_partition.listing": {
-   "adapter_code": "2a7e8dc99497abd5b956fd03ee7cd5331034a6288f3632924e4ae6b8f25578a1",
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/mmls.py": "f8a491c27f7268698b80b167cb1d25171867fc1f9420de2c613f9012c98146bf",
+    "file:packages/core/argus_core/analysis/partition.py": "c5f0409931448b4080491802438c40470a7c82ac67a3ed034de6afe768aa70a7",
+    "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+    "file:packages/core/argus_core/analysis/sleuthkit.py": "453320c88008637fe7f3756190200ba6eb4b0928de44cc824843d276d439ca19",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f",
+    "symbols:packages/core/argus_core/graph/normalize.py[SleuthKitFlsPartitionNormalizer]": "674883750fe01135d757470c743d6a742a272ae9a41b49f1a2bac18e857b06af"
+   },
    "descriptor": "a08207465040a287aa12f252771b3f8b9679754042f0fb810580062edafe00b4",
    "fixtures": "80ec922b2c383a0ddfb5de5bfde4eff40084d1b82f65247728e0e9bf16229550",
    "golden": "99bcc1434e349ea4a51b7d63416a368593e29cdfd2b7bc7707b1de4c38dfb562",
-   "normalizer_code": "d4a4810ab5ff18c6439e0b835ec43184806a97067226c161ef8929858cfaafe5",
-   "test_code": "6b4f32fde00d38b9ebafa7fd8702648dfdca7593bb287126681849d0f73736db"
+   "test_code": "c072c7a57ad36911c7dfa9635dac8bba472bb303c1294b45e53fe74c1f60831a"
   },
   "disk.sleuthkit_mmls.mbr_table": {
-   "adapter_code": "25869f21d0657310febafad3454dc6a7e055c7ae5805819f0fed63d030381941",
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/mmls.py": "f8a491c27f7268698b80b167cb1d25171867fc1f9420de2c613f9012c98146bf",
+    "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/analysis/sleuthkit.py[EXIT_STATUS_MEANING,parse_version]": "14d8beb1e0a4cc6840e48b361a4c1bc51be6103728f64812044f90b98a9baf35",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f",
+    "symbols:packages/core/argus_core/graph/normalize.py[SleuthKitMmlsNormalizer]": "70bfbf522c8ddd3006d334fd446c0c368e8b27fbe15bb163b7c16622bd304332"
+   },
    "descriptor": "9dda6a91c62c9e2cb52832e9ba082431c936e4e975959afeb64a9fb75c096317",
    "fixtures": "279d8ba88f830d9b5687f20df591a2827e440f78223bdd731bcbc1dd78ae8a7f",
    "golden": "30e881c3d176c694cbf5a17a73cd6ac1d9a587e863947083040e991168bdd7fb",
-   "normalizer_code": "036be0eadf89ef6385ff83517c04936c7e598a6eff0daf763105dbf0b8b08931",
-   "test_code": "cfe08f78a1c6ab4baa4840ec64c201ce5eb71cba04c63b8feb78686af9fc5bc6"
+   "test_code": "3744df7ad905e8882365cfc182082cc76886149787866942c07aef73c5bc669d"
   },
   "metadata.exiftool.extract": {
-   "adapter_code": "d8211066446f7d6a3f887e2a2feb09334acfc6969f2eb5077bc167a1e351a98c",
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/exiftool.py": "20fd1ee925c089fc505261fdf2c3ffb0946e12d85db45b5abdad1195a2c64f97",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/graph/normalize.py[ExifToolNormalizer]": "51fb43b3dbe95a5f30240e9fcc3dd210f714bdc7a5e0a6ee83c79f01f5286e2f",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f"
+   },
    "descriptor": "ceb515572c0cc577d85beeb80d3bc4dfe0db719198ef723ba1a7c019cbf87f05",
    "fixtures": "f28846fac7f1bbdc161dbb0d4305c35123c979f6f2ee224db8f495db3a56f3a2",
    "golden": "fba03259c1ced4bd2eec302182b1cfb2262661d62b7b4d0cc832961d175d8d2e",
-   "normalizer_code": "3bb88bb404fe4cee53a3a074e46c636d56f721f676f3c4854c3331f5b73c2c66",
-   "test_code": "ef6ca5c42b453786dc83ac0d4ffcbf1ba771c6c81af7d2459cb7884895164931"
+   "test_code": "828ca02f1798dd4fef4ce3507c6f79bc6108f45b20873c8b0b0089fd253feba4"
   },
   "structure.qpdf.json": {
-   "adapter_code": "f0b0cb0c6d6ff9745147747d1e1735e74ede4e18cb58939ea9c69f785e4d8ad9",
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/qpdf.py": "afe9958199d3e9d3fdc6f524002d1169422bb14249f683e2aa98a77418eaf1f0",
+    "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f",
+    "symbols:packages/core/argus_core/graph/normalize.py[QpdfNormalizer]": "10bf5509b3123f6f865813db11b0cfdbad392ab4f9b0ba1a754203394bc2fc34"
+   },
    "descriptor": "99a96cc8965583132e57b0453ccba8cffe697d73085b5ff9b91feb9577441f2a",
    "fixtures": "a21290d98b708dd09d4241526645d0f4fc22e110598a8249f93a540554beeeff",
    "golden": "75cb50af66f29f14d9d743605050593455cd47a95b7c5518587e1ae684e86f0c",
-   "normalizer_code": "616b9421086fce6db3b80bf7af9e0a11b2f6ec5ca5dfc510ea68d2d20af1bc04",
-   "test_code": "6d1c4c94348a729cb9d68329f22f5bdc37f4e6ad6b6ac2ad6bfa2680e9b5ed85"
+   "test_code": "cb7c8ce63df0416b49aaa9c85b0bd7bfa6c9301b00d43df4ba7fb5577cf01db6"
   }
+ },
+ "environment": {
+  "observed_tool_versions": {
+   "exiftool": {
+    "version": "13.59"
+   },
+   "fls": {
+    "version": "4.14.0"
+   },
+   "mke2fs": {
+    "version": "1.47.0"
+   },
+   "mmls": {
+    "version": "4.14.0"
+   },
+   "qpdf": {
+    "version": "11.9.0"
+   }
+  },
+  "python": "3.13"
  },
  "results": {
   "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_corrupt_file_is_reported_as_failed_not_clean": {
@@ -129,6 +197,9 @@
   "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_hostile_inputs_fail_honestly": {
    "outcome": "passed"
   },
+  "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_live_run_parses_through_the_adapter_and_is_network_isolated": {
+   "outcome": "passed"
+  },
   "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_recorded_real_fixtures_still_match_the_installed_tool": {
    "outcome": "passed"
   },
@@ -214,5 +285,5 @@
    "outcome": "passed"
   }
  },
- "schema": 1
+ "schema": 2
 }
