@@ -56,8 +56,58 @@ Origins: `builder`, `independent`, `recorded` (tool output), `synthetic`. `recor
 5. `status = min(derived_status, declared_ceiling)`; `derived_status` is what the evidence alone allows. Every capability ships with `declared_ceiling = "tested"`; raising a ceiling needs explicit approval. No capability is `partial` or `supported`.
 6. Reasons per capability: `ceiling_applied` (derived status was above the ceiling), `no_parity_test`, `no_builder_ground_truth`, `no_hostile_test`, `no_limitations`, `no_independent_ground_truth`, `no_attestation`, `open_limitation`, `tests_not_run`, `stale_evidence`, `test_failed`, `runtime_mismatch`.
 
-### Reconciliation with the earlier documented contract (Phase 19.1, audit finding F2/F3)
-The pre-Phase-19 documents describe parity with the reference tool as a test-kit check feeding the registry (PLUGIN_CONTRACT.md, "Plugin Test Kit") and make the registry the only source of support statements (ADR 0009); they require evidence above plain "tested". The Phase 19 implementation allowed `partial` without any parity test, which is weaker. Phase 19.1 adopts the stricter reading: **`partial` requires parity**. Because no parity test exists, `derived_status` is `tested` for all five capabilities, no `ceiling_applied` reason appears, and the registry/API/report never say the evidence would justify `partial`. The documents do not define `supported` beyond the above; it remains unassigned. Decision not made by this phase: what independent implementation could serve as parity reference for each tool.
+### Original contract, current implementation and deferred requirements (Phase 19.1, audit finding F2/F3)
+**Where the original contract is.** It was written before any analyzer was integrated and is identical at `18d5239` (master) and at Phase 18 (`33266759`); it is part of the repository history, not something introduced by Phase 19:
+- `docs/spec/CAPABILITY_REGISTRY.md` (original text, quoted below): purpose, record, Rules 1-5 and the release gate. This is where `supported` and `partial` are defined.
+- `docs/adr/0001-0009-decisions.md`, ADR 0009: Supported/Partial/Unsupported status is generated from CI test results and is the only source for UI support pages and report limitation text.
+- `docs/spec/PLUGIN_CONTRACT.md`, "Plugin Test Kit": the kit checks, among others, hostile-input handling and parity with the reference tool, and "passing results feed the Capability Registry"; a plugin's `declared_support` is informational only.
+- `README.md` (rule 3: no format or feature is documented as supported before a passing test proves it), `docs/STATUS.md` (no module may be marked Supported or Partial until a test proves it) and `docs/THREAT_MODEL.md` T12 (report text is generated from the Capability Registry and findings only).
+
+**Original text, preserved verbatim from `18d5239:docs/spec/CAPABILITY_REGISTRY.md` (the whole file; its headings are shown as written):**
+~~~~
+# Capability Registry Specification
+
+## Purpose
+Single source of truth for what ARGUS supports. Generated from CI test results; never hand-edited.
+
+## Record
+```
+capability_id            e.g. memory.windows.pslist
+module                   one of the 21 modules
+subject                  format, artifact type or feature
+status                   supported | partial | unsupported
+limitations []           precise text, required for partial and unsupported
+evidence_of_support []   [{test_id, run_id, tool_version, fixture_id, result, at}]
+last_verified_at
+```
+
+## Rules
+1. `supported` requires at least one passing parity test, one ground-truth test and one hostile-input test
+   for that subject, all recorded against the current tool version.
+2. `partial` requires the same plus a non-empty limitations list.
+3. Any tool or plugin version change resets affected records to `unverified` until tests re-run.
+4. Status with no linked passing run is invalid and rejected by the generator.
+5. UI support pages, API `/capabilities` and report limitation sections read only from this registry.
+
+## Release gate
+The release build fails if any of the 21 modules has no registry entries, or any entry is `unverified`.
+~~~~
+
+**What changed in Phase 19 and what Phase 19.1 corrects.** The Phase 19 implementation derived `partial` without a parity test, which is weaker than original Rules 1-2 (both require a parity test). Phase 19.1 restores the parity requirement: **`partial` requires a passing parity test**. No parity test exists for any capability, so `derived_status` is `tested` for all five, no `ceiling_applied` reason appears, and the registry, API and report never say that the evidence would justify `partial`. The original documents DO define `supported` and `partial` (Rules 1-2); nothing in this phase redefines them, it only adds stricter conditions and a lower status.
+
+**Requirement by requirement.**
+| original requirement | current implementation | state |
+|---|---|---|
+| Rule 1: `supported` = parity + ground truth + hostile, against the current tool version | `supported` needs everything `partial` needs (parity, non-synthetic ground truth, hostile, limitations, nothing unrun) and in addition an `independent_source` ground-truth test, an attestation and no open limitation test. No capability reaches it | stricter than the original, not weaker. The "current tool version" part is the Rule 3 row |
+| Rule 2: `partial` = the same evidence plus a non-empty limitations list | `partial` = parity + non-synthetic ground truth (builder inputs or independent source) + hostile + non-empty limitations + no unrun test. No capability reaches it | satisfied, with the same Rule 3 caveat for "current tool version" (ground truth is additionally restricted to known inputs or an independent source; tool output never counts) |
+| Rule 3: any tool or plugin version change resets affected records to `unverified` until tests re-run | plugin = adapter: an adapter version change alters the descriptor digest (runtime mismatch lowers that capability) and the dependency/test digests (stale evidence). Tool version: the evidence records the versions DETECTED when the tests ran; a RUN made with another tool version is labelled `unverified` in report v3. The capability record itself is NOT reset by a change of the installed tool, and `check` does not probe the installed tools | partially satisfied; the tool-version part is deferred (see the Rule 3 row; installed-tool versions are not probed by `check`) |
+| Rule 4: a status with no linked passing run is invalid and rejected by the generator | the status is derived only from recorded test results; a capability without a passing golden test is `unverified`, a failed one is `failed`; the only hand-written inputs can lower a status (`declared_ceiling`) or declare `unsupported`; the generator accepts no hand-written higher status and `check` rejects a registry that differs from the derivation | satisfied by construction |
+| Rule 5: UI pages, API `/capabilities` and report limitation sections read only from the registry | `GET /v1/capabilities` and the report v3 `capabilities` section read only the registry. The report's other limitation lines are static text in `reporting.py`, not generated from the registry. There is no UI | partially implemented; report limitation text and UI pages are deferred |
+| Record fields (`module`, `evidence_of_support[{test_id, run_id, tool_version, fixture_id, result, at}]`, `last_verified_at`, status set supported, partial, unsupported) | `registry.json` has no `module` and no `evidence_of_support` list or timestamps: per-test outcomes are in `evidence.json`, volatile facts (time, commit, platform) are in `provenance.json`, by design, to keep generation deterministic. The status set adds `tested`, `unverified` and `failed` | different representation; not equivalent field for field |
+| Release gate: the build fails if any of the 21 modules has no entries or any entry is `unverified` | not implemented. `check` fails on an inconsistent or stale registry (a stale capability becomes `unverified`, so a stale registry does fail), but it does not know the 21 modules and does not fail on an `unverified` entry by itself; only 5 capabilities exist | deferred (listed under "Not implemented / limits") |
+
+**Ambiguities, left unresolved (no policy is invented here).** (1) Rule 2 says `partial` needs "the same plus" limitations, which can be read as `partial` being the same evidence as `supported` with limitations, so that a record with this evidence and limitations is `partial` and one without is `supported`. The implementation instead keeps `supported` strictly above `partial` (extra independent evidence and an attestation) and requires non-empty limitations for every capability. No capability reaches either status, so this affects no shipped status. (2) "The 21 modules" are only counted (`docs/STATUS.md`: "All 21 forensic modules: NOT STARTED"); no enumeration was found in the repository's Markdown files, so the release gate cannot be evaluated against them. (3) Whether an image-builder tool (`mke2fs`) counts as a "tool" under Rule 3 is not stated; the evidence records it as an observed tool of the capabilities whose tests build their images with it (the mmls and fls tests build ext images with `mke2fs`).
+Decision not made by this phase: which independent implementation could serve as parity reference for each tool.
 
 ### The five capabilities (evidence review, Phase 19.1)
 | capability | status / ceiling | ground-truth claims (builder inputs / hand-computed) | reclassified |
@@ -115,4 +165,4 @@ python3 -I scripts/capability_registry.py check [--strict]   # exit 1 on any inc
 - No attestation/signature of the registry or evidence (unsigned; integrity is by sha256 consistency only, which detects accidental or partial edits, not a deliberate rewrite of all files, and does not prove that the tests ran).
 - Dependency tracking is partial by construction (see the manifest section). Run-time loading verifies the descriptor digest only; dependency digests are verified by `check`.
 - Test scope of Phase 19.1: the unit, integration, API and report tests for the registry ran on SQLite-backed fixtures where a database is involved; they are NOT PostgreSQL evidence. PostgreSQL coverage is claimed only for the groups run with `ARGUS_REQUIRE_POSTGRES=1` as recorded in the phase report.
-- The long-term target (21 forensic modules, release gate on `unverified` entries, UI support pages) is not implemented.
+- The long-term target (21 forensic modules, the original release gate on missing or `unverified` entries, UI support pages, report limitation text generated from the registry, the tool-version reset of Rule 3) is not implemented; see the requirement table above.
