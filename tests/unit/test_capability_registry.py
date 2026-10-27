@@ -267,7 +267,7 @@ class ShippedRegistry(unittest.TestCase):
 class Provenance(unittest.TestCase):
     def test_observed_versions_are_recorded_by_detection_and_kept_apart_from_the_expected_ones(self):
         obs = EV["environment"]["observed_tool_versions"]
-        self.assertEqual(sorted(obs), ["exiftool", "fls", "mke2fs", "mmls", "qpdf"])
+        self.assertEqual(sorted(obs), ["debugfs", "exiftool", "fls", "mke2fs", "mmls", "qpdf"])
         for t, v in obs.items():
             self.assertTrue(v.get("version") or v.get("reason"), t)           # a version or an explicit reason, never blank
         reg = json.loads((CAP / "registry.json").read_text())["capabilities"]
@@ -276,7 +276,7 @@ class Provenance(unittest.TestCase):
         self.assertEqual(q["fixture_tool_versions"], ["11.9.0"])               # the fixture manifest's DECLARED version: a separate field
         self.assertNotEqual(FIX["fixtures"]["qpdf_recorded"].get("observed"), True)
         self.assertEqual(reg["disk.sleuthkit_fls_partition.listing"]["observed_tool_versions"],
-                         sorted(f"{t}={obs[t]['version']}" for t in ("fls", "mke2fs", "mmls")))
+                         sorted(f"{t}={obs[t]['version']}" for t in ("debugfs", "fls", "mke2fs", "mmls")))
 
     def test_provenance_names_the_source_commit_and_whether_the_tree_was_clean(self):
         prov = json.loads((CAP / "provenance.json").read_text())

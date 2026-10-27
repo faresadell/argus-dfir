@@ -94,11 +94,31 @@ def source_state() -> dict:
         return {"source_commit": None, "tree_clean_at_start": None, "dirty_paths": []}
 
 
-def observe_tools() -> dict:
-    """Versions of the tools the mapped tests execute, DETECTED here (not copied from fixtures.json)."""
+# e2fsprogs executables the mapped tests run to build/edit the disk-image fixtures (tools.json: role fixture_builder). The tests start them by bare name
+# (PATH); the probe also accepts the sbin directories (as tests/support_files.require_ext_tools does).
+E2FS_TOOLS = ("mke2fs", "debugfs")
+E2FS_FALLBACK_DIRS = ("/sbin", "/usr/sbin")
+
+
+def _probe_e2fs(name: str) -> dict:
+    """{"version": "1.47.0"} or {"version": None, "reason": "tool not found" | "version not detected" | "probe failed"}; never a guess."""
     import os
     import re
     import shutil
+    exe = shutil.which(name) or next((f"{d}/{name}" for d in E2FS_FALLBACK_DIRS if os.path.exists(f"{d}/{name}")), None)
+    if not exe:
+        return {"version": None, "reason": "tool not found"}
+    try:
+        r = subprocess.run([exe, "-V"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return {"version": None, "reason": "probe failed"}
+    m = re.search(rf"{name} (\d+(?:\.\d+)+)", r.stdout + r.stderr)
+    return {"version": m.group(1)} if m else {"version": None, "reason": "version not detected"}
+
+
+def observe_tools() -> dict:
+    """Versions of the tools the mapped tests execute, DETECTED here (not copied from fixtures.json)."""
+    import os
     sys.path.insert(0, str(ROOT / "tests"))
     import support_files as sf
     out = {}
@@ -123,16 +143,8 @@ def observe_tools() -> dict:
     probe("qpdf", sf.qpdf_path, "ARGUS_QPDF_PATH", QpdfAdapter)
     probe("fls", sf.fls_path, "ARGUS_FLS_PATH", SleuthKitFlsAdapter)
     probe("mmls", sf.mmls_path, "ARGUS_MMLS_PATH", SleuthKitMmlsAdapter)
-    mk = shutil.which("mke2fs") or ("/sbin/mke2fs" if os.path.exists("/sbin/mke2fs") else None)
-    if not mk:
-        out["mke2fs"] = {"version": None, "reason": "tool not found"}
-    else:
-        try:
-            r = subprocess.run([mk, "-V"], capture_output=True, text=True, timeout=10)
-            m = re.search(r"mke2fs (\d+(?:\.\d+)+)", r.stdout + r.stderr)
-            out["mke2fs"] = {"version": m.group(1)} if m else {"version": None, "reason": "version not detected"}
-        except (OSError, subprocess.SubprocessError):
-            out["mke2fs"] = {"version": None, "reason": "probe failed"}
+    for name in E2FS_TOOLS:
+        out[name] = _probe_e2fs(name)
     return dict(sorted(out.items()))
 
 
@@ -146,7 +158,8 @@ def main(argv) -> int:
     evmap = json.loads((ROOT / "capabilities" / "evidence_map.json").read_text())
     fixtures = json.loads((ROOT / "capabilities" / "fixtures.json").read_text())
     manifest = json.loads((ROOT / "capabilities" / "dependencies.json").read_text())
-    problems = capgen.validate_inputs(evmap, fixtures, manifest, ROOT)
+    tools = json.loads((ROOT / "capabilities" / "tools.json").read_text())
+    problems = capgen.validate_inputs(evmap, fixtures, manifest, ROOT, tools)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 2

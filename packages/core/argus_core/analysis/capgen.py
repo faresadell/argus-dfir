@@ -134,7 +134,37 @@ def stale_components(recorded: dict, current: dict) -> list:
     return out
 
 
-def validate_inputs(evmap: dict, fixtures: dict, manifest: dict = None, root: Path = None) -> list:
+TOOL_ROLES = ("analyzer", "fixture_builder")
+
+
+def validate_tools(evmap: dict, tools: dict) -> list:
+    """`tools.json` against the evidence map: a known role and a reason for every tool; every tool a capability lists is described; every described tool is used."""
+    p, desc = [], (tools or {}).get("tools")
+    if not isinstance(desc, dict) or not desc:
+        return ["tools.json has no `tools`"]
+    for name, d in sorted(desc.items()):
+        if d.get("role") not in TOOL_ROLES:
+            p.append(f"tool {name}: role must be one of {TOOL_ROLES}")
+        if not str(d.get("why", "")).strip():
+            p.append(f"tool {name}: `why` (the repository use that requires it) is required")
+    used = set()
+    for cid, c in evmap["capabilities"].items():
+        listed = c.get("observed_tools")
+        if not listed:
+            p.append(f"{cid}: observed_tools must list the executables its mapped tests run")
+            continue
+        if len(listed) != len(set(listed)):
+            p.append(f"{cid}: duplicate observed_tools")
+        for t in listed:
+            used.add(t)
+            if t not in desc:
+                p.append(f"{cid}: observed tool {t!r} is not described in tools.json")
+    for name in sorted(set(desc) - used):
+        p.append(f"tool {name}: described in tools.json but used by no capability")
+    return p
+
+
+def validate_inputs(evmap: dict, fixtures: dict, manifest: dict = None, root: Path = None, tools: dict = None) -> list:
     p = []
     from .registry import default_registry
     names = set(default_registry().names())
@@ -181,6 +211,8 @@ def validate_inputs(evmap: dict, fixtures: dict, manifest: dict = None, root: Pa
         p.append(f"{c}: declared by an adapter but absent from evidence_map.json")
     if manifest is not None:
         p += depmanifest.validate(manifest, root if root is not None else Path("."), sorted(evmap["capabilities"]))
+    if tools is not None:
+        p += validate_tools(evmap, tools)
     return p
 
 

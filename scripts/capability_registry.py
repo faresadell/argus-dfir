@@ -9,7 +9,13 @@
                                     without .git. Exit 1 on any problem. It verifies CONSISTENCY between files and the current tree; the files are unsigned,
                                     so a passing check does NOT prove that the recorded tests genuinely ran - it proves nothing was edited out of step.
                                     Provenance (provenance.json) problems are WARNINGS (a release should use --strict).
-Options: --root DIR (repository root, default: this checkout), --dir DIR (capability directory, default <root>/capabilities), --strict.
+  capability_registry.py check --probe-tools
+                                    ALSO probe the tools installed HERE and compare their versions with the ones recorded in evidence.json (Rule 3 of the
+                                    original contract, enforced at the build/release boundary only). Names exactly which capabilities are affected and why
+                                    (version mismatch, missing executable, probe failure, unparseable version, no recorded baseline); exit 1 if any is.
+                                    Read-only: never rewrites evidence or registry, and `generate` alone does not clear a mismatch (only a rerun of
+                                    scripts/run_capability_tests.py records new observed versions). Probing is NOT part of `generate` or of loading.
+Options: --root DIR (repository root, default: this checkout), --dir DIR (capability directory, default <root>/capabilities), --strict, --probe-tools.
 """
 from __future__ import annotations
 
@@ -19,13 +25,18 @@ import sys
 from pathlib import Path
 
 
-def main(argv=None) -> int:
+def main(argv=None, observe=None) -> int:
+    """`observe`: tests inject a function returning {tool: {"version"|"reason"}}; by default scripts/run_capability_tests.observe_tools of the checkout."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=("generate", "check"))
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     ap.add_argument("--dir", default=None)
     ap.add_argument("--strict", action="store_true", help="check: provenance warnings (dirty tree, unknown commit, undetected tools) fail the check")
+    ap.add_argument("--probe-tools", action="store_true", help="check: compare the installed tool versions with the recorded evidence (see the module doc)")
     a = ap.parse_args(argv)
+    if a.probe_tools and a.command != "check":
+        print("FAIL: --probe-tools is a check option; generation never probes host tools", file=sys.stderr)
+        return 2
     root = Path(a.root).resolve()
     sys.path[:0] = [str(root / "packages" / "core")]
     from argus_core.analysis import capabilities, capgen
@@ -36,10 +47,11 @@ def main(argv=None) -> int:
         ev_text = (d / "evidence.json").read_text()
         evidence = json.loads(ev_text)
         manifest = json.loads((d / "dependencies.json").read_text())
+        tools = json.loads((d / "tools.json").read_text())
     except (OSError, ValueError) as e:
         print(f"FAIL: cannot read inputs: {e}", file=sys.stderr)
         return 1
-    problems = capgen.validate_inputs(evmap, fixtures, manifest, root)
+    problems = capgen.validate_inputs(evmap, fixtures, manifest, root, tools)
     if problems:
         print("FAIL:\n  " + "\n  ".join(problems), file=sys.stderr)
         return 1
@@ -67,13 +79,100 @@ def main(argv=None) -> int:
             if old.get(cid) != c:
                 bad.append(f"  differs: {cid} (now {c['status']}, stale {c['stale_components'] or '-'})")
     warn = provenance_warnings(d, evidence)
+    probe_lines = []
+    if a.probe_tools:
+        try:
+            current = observe() if observe is not None else load_observe(root)()
+        except Exception as e:  # noqa: BLE001 - a probe that cannot even run must fail the check, never pass it
+            current = None
+            bad.append(f"tool probe could not run ({type(e).__name__}: {e})")
+        if current is not None:
+            res = probe_tools(evmap, tools, evidence, current)
+            probe_lines = render_probe(res)
+            if res["affected"]:
+                bad.append("tool versions differ from the recorded evidence (Rule 3): affected capabilities: " + ", ".join(res["affected"]))
+                bad += ["  " + ln for ln in probe_lines if ln.startswith(("AFFECTED", "   "))]
+                bad.append("  Rerun scripts/run_capability_tests.py --require-clean on a clean tree (it rewrites evidence.json with the newly observed versions), "
+                           "then `generate`; regenerating the registry alone does not clear this.")
     if bad or (warn and a.strict):
         print("FAIL:\n  " + "\n  ".join(bad + (["(strict) " + w for w in warn] if a.strict else [])), file=sys.stderr)
         return 1
     for w in warn:
         print("WARN: " + w, file=sys.stderr)
     print(f"OK registry.json {sha} (consistency only: unsigned files do not prove the recorded tests ran)")
+    for ln in probe_lines:
+        print(ln)
     return 0
+
+
+# --- Rule 3: installed tool versions (build/release boundary only) -------------------------------------------------------------------------------
+OK, VERSION_MISMATCH, MISSING_EXECUTABLE, PROBE_FAILED, UNPARSEABLE_VERSION, BASELINE_MISSING, BASELINE_UNDETECTED = (
+    "ok", "version_mismatch", "missing_executable", "probe_failed", "unparseable_version", "baseline_missing", "baseline_undetected")
+
+
+def load_observe(root: Path):
+    """`observe_tools` of the checkout's own scripts/run_capability_tests.py (the implementation that recorded the baseline), loaded by path."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("argus_run_capability_tests", Path(root) / "scripts" / "run_capability_tests.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.observe_tools
+
+
+def classify_tool(recorded, current) -> dict:
+    """One tool of one capability. `recorded`/`current`: {"version": str|None, "reason"?: str} or None (nothing known). Unknown is never 'unchanged'."""
+    cur_v = (current or {}).get("version")
+    if not cur_v:
+        reason = str((current or {}).get("reason") or "")
+        if current is None:
+            state, why = PROBE_FAILED, "the probe reported nothing for this tool"
+        elif reason.startswith("tool not found"):
+            state, why = MISSING_EXECUTABLE, "executable not found"
+        elif reason.startswith("version not detected"):
+            state, why = UNPARSEABLE_VERSION, "the tool answered but no version could be parsed"
+        else:
+            state, why = PROBE_FAILED, reason or "probe failed"
+        return {"state": state, "recorded": (recorded or {}).get("version"), "current": None, "detail": why}
+    rec_v = (recorded or {}).get("version")
+    if recorded is None:
+        return {"state": BASELINE_MISSING, "recorded": None, "current": cur_v, "detail": "the evidence recorded no entry for this tool (it predates the mapping)"}
+    if not rec_v:
+        return {"state": BASELINE_UNDETECTED, "recorded": None, "current": cur_v,
+                "detail": "the evidence run could not detect this tool's version (" + str(recorded.get("reason") or "unknown") + "): nothing to compare with"}
+    if rec_v != cur_v:
+        return {"state": VERSION_MISMATCH, "recorded": rec_v, "current": cur_v, "detail": f"recorded {rec_v}, installed {cur_v}"}
+    return {"state": OK, "recorded": rec_v, "current": cur_v, "detail": ""}
+
+
+def probe_tools(evmap: dict, tools: dict, evidence: dict, current: dict) -> dict:
+    """Per capability, compare the versions in `current` (observed now) with `evidence.environment.observed_tool_versions` for exactly the tools that
+    capability lists in `observed_tools`. Pure: no I/O. Tools a capability does not list are `not_applicable` to it and never affect it."""
+    recorded = (evidence.get("environment") or {}).get("observed_tool_versions") or {}
+    desc = (tools or {}).get("tools", {})
+    caps, affected = {}, []
+    for cid, c in sorted(evmap["capabilities"].items()):
+        rows = {t: classify_tool(recorded.get(t), (current or {}).get(t)) for t in sorted(c.get("observed_tools", []))}
+        bad = sorted(t for t, r in rows.items() if r["state"] != OK)
+        for t, r in rows.items():
+            r["role"] = desc.get(t, {}).get("role")
+        caps[cid] = {"affected": bool(bad), "problems": bad, "tools": rows,
+                     "not_applicable": sorted(t for t in set(recorded) | set(current or {}) if t not in rows)}
+        if bad:
+            affected.append(cid)
+    return {"affected": affected, "capabilities": caps}
+
+
+def render_probe(res: dict) -> list:
+    out = []
+    for cid, c in res["capabilities"].items():
+        if c["affected"]:
+            out.append(f"AFFECTED {cid}")
+            for t in c["problems"]:
+                r = c["tools"][t]
+                out.append(f"   {t} ({r['role']}): {r['state']} - {r['detail']}")
+        else:
+            out.append(f"probe ok {cid}: " + ", ".join(f"{t}={r['current']}" for t, r in c["tools"].items()))
+    return out
 
 
 def provenance_warnings(d: Path, evidence: dict) -> list:

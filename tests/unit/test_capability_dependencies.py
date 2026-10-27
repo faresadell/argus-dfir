@@ -166,7 +166,7 @@ class Descriptor(Mutating):
 class Untracked(Mutating):
     def test_irrelevant_files_invalidate_nothing(self):
         for rel in ("services/api/argus_api/app.py", "services/api/argus_api/endpoints.py", "docs/STATUS.md", "tests/support_graph.py",
-                    "tests/graph/test_graph_correlation.py", "capabilities/provenance.json"):
+                    "tests/graph/test_graph_correlation.py", "capabilities/provenance.json", "capabilities/tools.json"):
             p = Scratch.root / rel
             if not p.exists():
                 self.fail(f"{rel} is expected to exist")

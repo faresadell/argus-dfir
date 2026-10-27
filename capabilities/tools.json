@@ -1,0 +1,36 @@
+{
+ "schema": 1,
+ "note": "Human-reviewed. Every external executable the mapped tests of a capability run, with its role. The capability -> tool mapping is `observed_tools` in evidence_map.json; tests/integration/test_capability_tool_trace.py proves it against the executables the mapped tests actually start. Roles: analyzer = the analyzed tool (an adapter runs it); fixture_builder = used only to build or edit test images. A version change of either role invalidates the capabilities that list the tool (see docs/spec/CAPABILITY_REGISTRY.md, 'Tool-version probe').",
+ "tools": {
+  "exiftool": {
+   "role": "analyzer",
+   "package": "ExifTool",
+   "why": "ExifToolAdapter runs it on the files of metadata.exiftool.extract; its output is the parsed result."
+  },
+  "qpdf": {
+   "role": "analyzer",
+   "package": "qpdf",
+   "why": "QpdfAdapter runs it (--json) on the PDFs of structure.qpdf.json; its output is the parsed result."
+  },
+  "fls": {
+   "role": "analyzer",
+   "package": "The Sleuth Kit",
+   "why": "SleuthKitFlsAdapter runs it on ext images (disk.sleuthkit.fls_listing) and on the bounded partition view (disk.sleuthkit_fls_partition.listing)."
+  },
+  "mmls": {
+   "role": "analyzer",
+   "package": "The Sleuth Kit",
+   "why": "SleuthKitMmlsAdapter runs it on MBR images (disk.sleuthkit_mmls.mbr_table); the partition capability runs it to find the partition it maps (partition.py, mmls.py)."
+  },
+  "mke2fs": {
+   "role": "fixture_builder",
+   "package": "e2fsprogs",
+   "why": "tests/support_files.py make_ext_image builds the ext2/3/4 images every disk capability test analyses (the images are not analysed BY mke2fs, but their bytes depend on its version)."
+  },
+  "debugfs": {
+   "role": "fixture_builder",
+   "package": "e2fsprogs",
+   "why": "tests/support_files.py populates the images (debugfs -w -f) and tests/support_fls_fixtures.py reads block lists and edits inode times (debugfs -R); like mke2fs, it shapes the fixture bytes."
+  }
+ }
+}

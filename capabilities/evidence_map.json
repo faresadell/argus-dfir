@@ -8,6 +8,7 @@
     "Listing-content ground truth is ONE builder-written image whose expected set also contains tool-generated entries; the allocation-state tests compare the tool with its own second rendering (not independent). ext2/3/4 only. No parity test."
    ],
    "observed_tools": [
+    "debugfs",
     "fls",
     "mke2fs"
    ],
@@ -184,6 +185,7 @@
     "Offset correctness is validated against builder-known partition contents only; the offset/view tests are tool-consistency and integrity checks, not independent ground truth. The golden digest covers the parser only (the partition normalizer emits no artifacts on the recorded fixtures). No parity test."
    ],
    "observed_tools": [
+    "debugfs",
     "fls",
     "mke2fs",
     "mmls"
@@ -254,6 +256,7 @@
     "Ground truth is ONE builder-written layout family; no independent corpus, no parity test."
    ],
    "observed_tools": [
+    "debugfs",
     "mke2fs",
     "mmls"
    ],
