@@ -4,7 +4,12 @@
    "adapter": "sleuthkit",
    "declared_ceiling": "tested",
    "limitations": [
-    "Listing completeness is NEVER verified (fls has no completeness check); undetectable corruption stays invisible (documented by a test). ext2/3/4 only. The fls cross-check is the tool compared with itself, not parity with another tool. Builder images only."
+    "Listing completeness is NEVER verified (fls has no completeness check); an altered but well-formed listing is not detected (documented by a test).",
+    "Listing-content ground truth is ONE builder-written image whose expected set also contains tool-generated entries; the allocation-state tests compare the tool with its own second rendering (not independent). ext2/3/4 only. No parity test."
+   ],
+   "observed_tools": [
+    "fls",
+    "mke2fs"
    ],
    "tests": [
     {
@@ -13,6 +18,7 @@
       "sleuthkit_recorded",
       "golden_baseline_phase18"
      ],
+     "golden": true,
      "id": "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_sleuthkit",
      "origin": "recorded",
      "why": "parser+normalizer output equals the Phase 18 baseline; not ground truth"
@@ -89,11 +95,11 @@
      "why": ""
     },
     {
-     "class": "ground_truth",
+     "class": "integrity",
      "fixtures": [],
      "id": "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_the_tool_never_modifies_the_image",
      "origin": "builder",
-     "why": "independent sha256 before/after"
+     "why": "image sha256 before/after the run: an integrity property, says nothing about listing correctness"
     },
     {
      "class": "hostile",
@@ -159,6 +165,14 @@
      "id": "tests/integration/test_fls_states_real.py::RealStates::test_a_name_ending_in_deleted_is_not_silently_read_as_deleted",
      "origin": "builder",
      "why": ""
+    },
+    {
+     "basis": "builder_inputs",
+     "claim": "For ONE builder-written ext4 image, the files the builder created (and the one it deleted) appear in the listing; the set also contains tool-generated entries (/lost+found, /$OrphanFiles) that the builder did not create.",
+     "class": "ground_truth",
+     "fixtures": [],
+     "id": "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_live_run_parses_through_the_adapter_and_is_network_isolated",
+     "origin": "builder"
     }
    ]
   },
@@ -166,7 +180,13 @@
    "adapter": "sleuthkit_fls_partition",
    "declared_ceiling": "tested",
    "limitations": [
-    "Lists ONE partition per run from a bounded copy; other partitions are not covered. Same fls limits as the whole-image adapter. Builder images only."
+    "Lists ONE partition per run from a bounded copy; other partitions are not covered.",
+    "Offset correctness is validated against builder-known partition contents only; the offset/view tests are tool-consistency and integrity checks, not independent ground truth. The golden digest covers the parser only (the partition normalizer emits no artifacts on the recorded fixtures). No parity test."
+   ],
+   "observed_tools": [
+    "fls",
+    "mke2fs",
+    "mmls"
    ],
    "tests": [
     {
@@ -175,37 +195,40 @@
       "sleuthkit_recorded",
       "golden_baseline_phase18"
      ],
+     "golden": true,
      "id": "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_sleuthkit_fls_partition",
      "origin": "recorded",
      "why": "parser+normalizer output equals the Phase 18 baseline; not ground truth"
     },
     {
-     "class": "ground_truth",
+     "class": "tool_consistency",
      "fixtures": [],
      "id": "tests/integration/test_partition_real.py::PartitionReal::test_fls_offset_is_counted_in_512_byte_sectors_and_equals_the_bounded_view",
      "origin": "builder",
-     "why": "live fls with -o equals fls over the bounded view; wrong offsets must fail"
+     "why": "compares fls on the whole image with fls on a view built by the same implementation; not independent"
     },
     {
+     "basis": "builder_inputs",
+     "claim": "For builder-written ext2/3/4 single-partition images, the builder's known paths, mtime and size appear in the listing of the view.",
      "class": "ground_truth",
      "fixtures": [],
      "id": "tests/integration/test_partition_real.py::PartitionReal::test_known_entries_of_each_filesystem_type_inside_a_partition",
-     "origin": "builder",
-     "why": "known paths/mtime/size written by the builder"
+     "origin": "builder"
     },
     {
+     "basis": "builder_inputs",
+     "claim": "For ONE builder-written two-partition image, each partition's listing contains only that partition's builder files (checks the mapping against known contents).",
      "class": "ground_truth",
      "fixtures": [],
      "id": "tests/integration/test_partition_real.py::PartitionReal::test_two_partitions_give_two_distinct_listings",
-     "origin": "builder",
-     "why": ""
+     "origin": "builder"
     },
     {
-     "class": "ground_truth",
+     "class": "integrity",
      "fixtures": [],
      "id": "tests/integration/test_partition_real.py::PartitionReal::test_the_view_is_exactly_the_partition_bytes_read_only_and_the_evidence_is_untouched",
      "origin": "builder",
-     "why": "independent byte comparison and sha256"
+     "why": "byte slice offsets come from the same resolve(); proves the copy is exact and read-only, not that the mapping is right"
     },
     {
      "class": "hostile",
@@ -227,7 +250,12 @@
    "adapter": "sleuthkit_mmls",
    "declared_ceiling": "tested",
    "limitations": [
-    "MBR/DOS tables only (no GPT); 512-byte sectors assumed; table completeness is never verified. Verified on builder-made images only; no independent corpus, no parity test."
+    "MBR/DOS tables only (no GPT); 512-byte sectors assumed; table completeness is never verified.",
+    "Ground truth is ONE builder-written layout family; no independent corpus, no parity test."
+   ],
+   "observed_tools": [
+    "mke2fs",
+    "mmls"
    ],
    "tests": [
     {
@@ -236,6 +264,7 @@
       "mmls_recorded",
       "golden_baseline_phase18"
      ],
+     "golden": true,
      "id": "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_sleuthkit_mmls",
      "origin": "recorded",
      "why": "parser+normalizer output equals the Phase 18 baseline; not ground truth"
@@ -273,11 +302,12 @@
      "why": ""
     },
     {
+     "basis": "builder_inputs",
+     "claim": "For ONE builder-written two-partition MBR image, the listed partitions' start/length/type equal the construction inputs.",
      "class": "ground_truth",
      "fixtures": [],
      "id": "tests/integration/test_mmls_real.py::MmlsReal::test_healthy_two_partition_disk",
-     "origin": "builder",
-     "why": "the partition layout is the one the image builder wrote; 0xEF53 cross-checked"
+     "origin": "builder"
     },
     {
      "class": "hostile",
@@ -322,7 +352,11 @@
    "adapter": "exiftool",
    "declared_ceiling": "tested",
    "limitations": [
-    "Verified only against files built by the test suite and recorded ExifTool 13.59 output; no independent ground-truth corpus and no comparison with another tool (no parity test)."
+    "Verified on builder-written JPEG/PNG/PDF files and recorded ExifTool output only; no independent corpus, no parity test, no comparison with another tool.",
+    "Metadata is reported as the tool printed it; its correctness for real-world files is not established."
+   ],
+   "observed_tools": [
+    "exiftool"
    ],
    "tests": [
     {
@@ -331,23 +365,26 @@
       "exiftool_recorded",
       "golden_baseline_phase18"
      ],
+     "golden": true,
      "id": "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_exiftool",
      "origin": "recorded",
      "why": "parser+normalizer output equals the Phase 18 baseline; not ground truth"
     },
     {
+     "basis": "builder_inputs",
+     "claim": "For ONE builder-written JPEG, IFD0:Make, File:ImageWidth/ImageHeight and File:FileType equal the values the builder wrote.",
      "class": "ground_truth",
      "fixtures": [],
      "id": "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_jpeg_metadata_matches_what_was_written",
-     "origin": "builder",
-     "why": "expected Make/width/height/type come from the builder's inputs"
+     "origin": "builder"
     },
     {
+     "basis": "builder_inputs",
+     "claim": "For ONE builder-written PNG and ONE PDF, the PNG dimensions and PDF Title/Author equal the values the builder wrote.",
      "class": "ground_truth",
      "fixtures": [],
      "id": "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_png_and_pdf",
-     "origin": "builder",
-     "why": "expected PNG size and PDF title/author come from the builder's inputs"
+     "origin": "builder"
     },
     {
      "class": "hostile",
@@ -383,7 +420,11 @@
    "adapter": "qpdf",
    "declared_ceiling": "tested",
    "limitations": [
-    "Dates are anchored only when the file states a zone; no zone is ever assumed. Verified with builder-made PDFs and recorded qpdf 11.9.0 output only; no independent corpus, no parity test."
+    "Dates are anchored only when the file states a zone; no zone is ever assumed.",
+    "Verified on builder-written PDFs and recorded qpdf output only; no independent corpus, no parity test, no encrypted-content or XFA coverage."
+   ],
+   "observed_tools": [
+    "qpdf"
    ],
    "tests": [
     {
@@ -392,6 +433,7 @@
       "qpdf_recorded",
       "golden_baseline_phase18"
      ],
+     "golden": true,
      "id": "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_qpdf",
      "origin": "recorded",
      "why": "parser+normalizer output equals the Phase 18 baseline; not ground truth"
@@ -438,18 +480,20 @@
      "why": ""
     },
     {
+     "basis": "independent_computation",
+     "claim": "Offset arithmetic of the date rule on 4 hand-computed PDF dates (synthetic strings, not a PDF).",
      "class": "ground_truth",
      "fixtures": [],
      "id": "tests/unit/test_qpdf_adapter.py::PdfDates::test_stated_zone_is_anchored_and_converted",
-     "origin": "synthetic",
-     "why": "arithmetic on stated offsets, independently computable"
+     "origin": "synthetic"
     },
     {
+     "basis": "independent_computation",
+     "claim": "A PDF date without a zone yields no UTC value (rule check on a synthetic string).",
      "class": "ground_truth",
      "fixtures": [],
      "id": "tests/unit/test_qpdf_adapter.py::PdfDates::test_no_zone_is_never_assumed_to_be_utc",
-     "origin": "synthetic",
-     "why": ""
+     "origin": "synthetic"
     },
     {
      "class": "hostile",
@@ -459,11 +503,12 @@
      "why": ""
     },
     {
+     "basis": "builder_inputs",
+     "claim": "For ONE builder-written PDF, Info:CreationDate is reported verbatim including the zone the builder wrote.",
      "class": "ground_truth",
      "fixtures": [],
      "id": "tests/integration/test_qpdf_real.py::QpdfReal::test_live_run_parses_and_preserves_the_stated_zone",
-     "origin": "builder",
-     "why": "the zone is written by the builder and read back through live qpdf"
+     "origin": "builder"
     },
     {
      "class": "hostile",
@@ -484,6 +529,6 @@
    ]
   }
  },
- "note": "Test classification reviewed by reading each test body (see docs/spec/CAPABILITY_REGISTRY.md). Every declared_ceiling is 'tested'; raising one needs explicit approval.",
+ "note": "Test classification reviewed by reading each test body (Phase 19, re-reviewed in Phase 19.1 against the strict contract in docs/spec/CAPABILITY_REGISTRY.md). Every declared_ceiling is 'tested'; raising one needs explicit approval.",
  "schema": 1
 }

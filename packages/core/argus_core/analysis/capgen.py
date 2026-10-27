@@ -1,35 +1,53 @@
 """Capability Registry generator: a PURE derivation, run at build/release time (never in the API, worker or sandbox).
 
-    registry.json = derive(evidence_map.json, fixtures.json, evidence.json, digests computed NOW from the code and files in the tree)
+    registry.json = derive(evidence_map.json, fixtures.json, dependencies.json, evidence.json, digests computed NOW from the code and files in the tree)
 
-Rules (docs/spec/CAPABILITY_REGISTRY.md):
-  * lattice  unverified < tested < partial < supported ; separate states `failed` and `unsupported`;
-  * evidence can only LOWER or HOLD a status; a declared ceiling can only LOWER it; stale, missing, skipped or unmapped evidence never raises it;
-  * `tested` needs a passing regression/ground_truth test of the adapter's golden output, with every mapped test either passed or listed as not run;
-  * `partial` needs, in addition, a passing non-synthetic ground_truth test, a passing hostile test and no test left unrun;
-  * `supported` needs a passing non-synthetic INDEPENDENT ground_truth fixture, a passing parity test, no `limitation` open defect and an attestation
-    recorded in the evidence map. Nothing in the repository satisfies this today, and the generator never assigns it otherwise;
-  * evidence is bound to the code it ran against by component digests; if ANY component of a capability changed since the evidence was recorded, that
-    capability (only) is `unverified` with the stale components named.
-The evidence projection (evidence.json) holds no timestamps, durations, git state or platform, so two generations from the same inputs are byte-identical.
+STATUS CONTRACT (one definition; docs/spec/CAPABILITY_REGISTRY.md is the same text):
+  lattice  unverified < tested < partial < supported, plus the separate states `failed` and `unsupported`.
+  * `tested`    the adapter's golden regression test passed and no mapped test failed; evidence is current. It says the recorded regression evidence
+                holds. It does NOT say the output is analytically correct.
+  * `partial`   `tested` + a passing PARITY test (comparison with an independent implementation) + a passing ground-truth test whose expected values
+                come from known construction inputs or an independent source + a passing hostile-input test + a non-empty limitations list + no mapped
+                test left unrun.   (The pre-Phase-19 contract required parity for every status above `unverified`; Phase 19 had dropped it for
+                `partial`; Phase 19.1 restores the stricter rule.)
+  * `supported` `partial` + a passing ground-truth test over an INDEPENDENT source (basis `independent_source`, fixture marked independent) + an
+                `attestation` + no open `limitation` test.
+  Evidence can only lower or hold a status; the declared ceiling can only lower it; stale, missing, skipped or unmapped evidence never raises it.
+EVIDENCE TYPES (a test counts as exactly one):
+  ground_truth (basis: builder_inputs | independent_computation | independent_source)  expected value known from construction inputs / computed
+      independently / taken from an independent source. Never tool output, never the code under test, never an integrity check. A builder-made
+      fixture supports ONLY the narrow claim stated in the test's `claim`; it does not establish format coverage or real-world correctness.
+  regression   output compared with recorded tool output or the golden baseline (`golden: true` = the adapter's golden digest test). Tool-recorded.
+  integrity    safety/integrity property (evidence not modified, view read-only, bytes copied exactly). Says nothing about parser output.
+  tool_consistency   output compared with the same tool run another way, or with a view built by the same implementation. NOT independent.
+  internal_consistency   synthetic logic of the platform's own checks.
+  hostile      robustness against hostile or damaged input (fails honestly, no crash, no invented data).
+  parity       comparison with an independent implementation.     limitation   documents a limit that is NOT detected.
+Evidence is bound to the code it ran against by component digests (dependencies manifest, descriptor, fixtures, golden, test code); if any differs
+from the current tree only that capability becomes `unverified`, naming the stale entries.
+The evidence projection (evidence.json) holds no timestamps, durations or platform, so two generations from the same inputs are byte-identical; it
+does record the OBSERVED tool versions of the environment the tests ran in (a different environment is different evidence). Volatile facts live in
+provenance.json.
 """
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 from pathlib import Path
 
-from .adapter import ToolAdapter
+from . import depmanifest
 from .contract import CONTRACT_VERSION, canonical, describe, descriptor_sha256, sha256_text
 from .descriptors import DECLARATIONS
 
 LATTICE = ("unverified", "tested", "partial", "supported")
-COMPONENTS = ("adapter_code", "descriptor", "fixtures", "golden", "normalizer_code", "test_code")
-TEST_CLASSES = ("ground_truth", "regression", "hostile", "internal_consistency", "execution", "parity", "limitation")
+COMPONENTS = ("dependencies", "descriptor", "fixtures", "golden", "test_code")
+TEST_CLASSES = ("ground_truth", "regression", "hostile", "integrity", "tool_consistency", "internal_consistency", "execution", "parity", "limitation")
 ORIGINS = ("builder", "independent", "recorded", "synthetic")
 GROUND_TRUTH_ORIGINS = ("builder", "independent", "synthetic")   # `recorded` = tool output: never ground truth
+GROUND_TRUTH_BASES = ("builder_inputs", "independent_computation", "independent_source")
 OUTCOMES = ("passed", "failed", "error", "skipped")
+EVIDENCE_BASIS_KEYS = ("builder_ground_truth", "computed_ground_truth", "independent_ground_truth", "golden_regression", "recorded_regression",
+                       "integrity", "tool_consistency", "internal_consistency", "hostile", "parity", "limitation")
 
 
 def sha256_bytes(b: bytes) -> str:
@@ -53,53 +71,70 @@ def _tree_sha(root: Path, rels: list) -> str:
     return sha256_text(canonical(sorted(items)))
 
 
-def _adapter_source_files(adapter: ToolAdapter, root: Path) -> list:
-    out = set()
-    for c in type(adapter).__mro__:
-        if c in (ToolAdapter, object):
-            continue
-        f = inspect.getsourcefile(c)
-        if f and Path(f).resolve().is_relative_to(root.resolve()):      # standard-library bases (ABC, Generic...) are not our code
-            out.add(Path(f).resolve().relative_to(root.resolve()).as_posix())
-    return sorted(out)
-
-
-def _normalizer_source_digest(decl) -> str:
-    from ..graph.normalize import default_normalizers
-    by = {n.name: n for n in default_normalizers()}
-    return sha256_text(canonical([[n, inspect.getsource(type(by[n]))] for n in sorted(decl.normalizers) if n in by]))
-
-
 def test_files(cap_entry: dict) -> list:
     return sorted({t["id"].split("::")[0] for t in cap_entry["tests"]})
 
 
-def current_components(cap_id: str, cap_entry: dict, fixtures: dict, root: Path, golden_digests: dict) -> dict:
+def support_files(root: Path, tfiles: list) -> list:
+    """The `tests/support*.py` modules the mapped test files import, transitively (static `import`/`from ... import` statements). A support module no
+    mapped test reaches (e.g. support_graph.py) is NOT an input of the evidence."""
+    import ast
+    seen, todo = set(), list(tfiles)
+    while todo:
+        f = todo.pop()
+        try:
+            tree = ast.parse((root / f).read_text())
+        except (OSError, SyntaxError):
+            continue
+        for n in ast.walk(tree):
+            names = [a.name.split(".")[0] for a in n.names] if isinstance(n, ast.Import) else ([n.module.split(".")[0]] if isinstance(n, ast.ImportFrom) and n.module and not n.level else [])
+            for m in names:
+                rel = f"tests/{m}.py"
+                if m.startswith("support") and (root / rel).is_file() and rel not in seen:
+                    seen.add(rel)
+                    todo.append(rel)
+    return sorted(seen)
+
+
+def current_components(cid: str, cap_entry: dict, fixtures: dict, root: Path, golden_digests: dict, manifest: dict) -> dict:
     """Digests of everything the evidence of one capability depends on, computed from the tree at `root`."""
     from .registry import default_registry
     name = cap_entry["adapter"]
     adapter, decl = default_registry().get(name), DECLARATIONS[name]
     fx_ids = sorted({f for t in cap_entry["tests"] for f in t.get("fixtures", [])})
     fx_paths = sorted({"tests/fixtures/" + p for f in fx_ids for p in fixtures["fixtures"][f]["paths"]})
-    support = sorted(p.relative_to(root).as_posix() for p in (root / "tests").glob("support*.py"))
+    support = support_files(root, test_files(cap_entry))
     return {
-        "adapter_code": sha256_text(canonical([[f, _file_sha(root, f)] for f in _adapter_source_files(adapter, root)])),
+        "dependencies": depmanifest.dependencies(root, manifest, cid),
         "descriptor": descriptor_sha256(describe(adapter, decl)),
         "fixtures": _tree_sha(root, fx_paths),
         "golden": golden_digests[name],
-        "normalizer_code": _normalizer_source_digest(decl),
         "test_code": sha256_text(canonical([[f, _file_sha(root, f)] for f in test_files(cap_entry) + support])),
     }
 
 
-def all_components(evmap: dict, fixtures: dict, root: Path) -> dict:
+def all_components(evmap: dict, fixtures: dict, root: Path, manifest: dict) -> dict:
     from .golden import compute_golden
     names = sorted({c["adapter"] for c in evmap["capabilities"].values()})
     gd = {n: g["digest"] for n, g in compute_golden(names, root / "tests" / "fixtures").items()}
-    return {cid: current_components(cid, c, fixtures, root, gd) for cid, c in sorted(evmap["capabilities"].items())}
+    return {cid: current_components(cid, c, fixtures, root, gd, manifest) for cid, c in sorted(evmap["capabilities"].items())}
 
 
-def validate_inputs(evmap: dict, fixtures: dict) -> list:
+def stale_components(recorded: dict, current: dict) -> list:
+    """Names of the components that differ; `dependencies` is expanded to the exact manifest entries (`dependencies:file:...`)."""
+    out = []
+    for k in COMPONENTS:
+        a, b = recorded.get(k), current.get(k)
+        if k == "dependencies" and isinstance(a, dict) and isinstance(b, dict):
+            for e in sorted(set(a) | set(b)):
+                if a.get(e) != b.get(e):
+                    out.append(f"dependencies:{e}")
+        elif a != b:
+            out.append(k)
+    return out
+
+
+def validate_inputs(evmap: dict, fixtures: dict, manifest: dict = None, root: Path = None) -> list:
     p = []
     from .registry import default_registry
     names = set(default_registry().names())
@@ -111,93 +146,163 @@ def validate_inputs(evmap: dict, fixtures: dict) -> list:
             p.append(f"{cid}: not declared by adapter {c['adapter']}")
         if c.get("declared_ceiling") not in LATTICE:
             p.append(f"{cid}: invalid declared_ceiling")
+        if not c.get("limitations"):
+            p.append(f"{cid}: limitations must not be empty")
         ids = [t["id"] for t in c["tests"]]
         if len(ids) != len(set(ids)):
             p.append(f"{cid}: duplicate test ids")
+        if sum(1 for t in c["tests"] if t.get("golden")) != 1:
+            p.append(f"{cid}: exactly one test must be marked golden")
         for t in c["tests"]:
             if t["class"] not in TEST_CLASSES:
                 p.append(f"{cid}: {t['id']}: unknown class {t['class']!r}")
             if t.get("origin") not in ORIGINS:
                 p.append(f"{cid}: {t['id']}: unknown origin {t.get('origin')!r}")
-            if t["class"] == "ground_truth" and t.get("origin") not in GROUND_TRUTH_ORIGINS:
-                p.append(f"{cid}: {t['id']}: tool output (origin {t.get('origin')!r}) cannot be ground truth")
+            if t.get("golden") and t["class"] != "regression":
+                p.append(f"{cid}: {t['id']}: a golden test must be class regression")
+            if t["class"] == "ground_truth":
+                if t.get("origin") not in GROUND_TRUTH_ORIGINS:
+                    p.append(f"{cid}: {t['id']}: tool output (origin {t.get('origin')!r}) cannot be ground truth")
+                if t.get("basis") not in GROUND_TRUTH_BASES:
+                    p.append(f"{cid}: {t['id']}: ground_truth needs a basis in {GROUND_TRUTH_BASES}")
+                if not str(t.get("claim", "")).strip():
+                    p.append(f"{cid}: {t['id']}: ground_truth needs a narrow `claim` stating what it establishes")
+                if t.get("basis") == "independent_source" and not any(fixtures["fixtures"].get(f, {}).get("independent") for f in t.get("fixtures", [])):
+                    p.append(f"{cid}: {t['id']}: independent_source needs a fixture marked independent")
+                if t.get("basis") == "builder_inputs" and t.get("origin") != "builder":
+                    p.append(f"{cid}: {t['id']}: basis builder_inputs needs origin builder")
+            elif t.get("basis") or t.get("claim"):
+                p.append(f"{cid}: {t['id']}: only ground_truth tests carry basis/claim")
             for f in t.get("fixtures", []):
                 if f not in fixtures["fixtures"]:
                     p.append(f"{cid}: {t['id']}: unknown fixture {f!r}")
     declared = {c for d in DECLARATIONS.values() for c in d.capabilities}
     for c in sorted(declared - set(evmap["capabilities"])):
         p.append(f"{c}: declared by an adapter but absent from evidence_map.json")
+    if manifest is not None:
+        p += depmanifest.validate(manifest, root if root is not None else Path("."), sorted(evmap["capabilities"]))
     return p
+
+
+def _basis_counts(passed: list) -> dict:
+    c = dict.fromkeys(EVIDENCE_BASIS_KEYS, 0)
+    for t in passed:
+        k = t["class"]
+        if k == "ground_truth":
+            c[{"builder_inputs": "builder_ground_truth", "independent_computation": "computed_ground_truth",
+               "independent_source": "independent_ground_truth"}[t["basis"]]] += 1
+        elif k == "regression":
+            c["golden_regression" if t.get("golden") else "recorded_regression"] += 1
+        elif k in c:
+            c[k] += 1
+    return c
+
+
+REASON_TEXT = {
+    "no_parity_test": "no test compares the capability with an independent implementation; `partial` requires one",
+    "no_independent_ground_truth": "no ground-truth test over an independent source; `supported` requires one",
+    "no_attestation": "no attestation recorded; `supported` requires one",
+    "no_builder_ground_truth": "no passing ground-truth test whose expected values come from known inputs or an independent source; `partial` requires one",
+    "no_hostile_test": "no passing hostile-input test; `partial` requires one",
+    "tests_not_run": "mapped test(s) did not run (skipped or no recorded result)",
+    "open_limitation": "a documented, undetected limitation is open; `supported` is not possible",
+}
 
 
 def derive_capability(cid: str, cap: dict, fixtures: dict, evidence: dict, current: dict) -> dict:
     results = evidence.get("results", {})
     ev_comp = evidence.get("components", {}).get(cid) or {}
-    stale = sorted(k for k in COMPONENTS if ev_comp.get(k) != current.get(k))
+    stale = stale_components(ev_comp, current)
     tests = cap["tests"]
     outcome = {t["id"]: (results.get(t["id"]) or {}).get("outcome", "missing") for t in tests}
     passed = [t for t in tests if outcome[t["id"]] == "passed"]
     failed = sorted(t["id"] for t in tests if outcome[t["id"]] in ("failed", "error"))
     not_run = sorted(t["id"] for t in tests if outcome[t["id"]] in ("skipped", "missing"))
-    by_class = {}
-    for t in passed:
-        by_class[t["class"]] = by_class.get(t["class"], 0) + 1
     reasons = []
     ceiling = cap["declared_ceiling"]
+    basis = _basis_counts(passed)
 
-    def has(klass, nonsynthetic=False):
-        return any(t["class"] == klass and (not nonsynthetic or t["origin"] in ("builder", "independent")) for t in passed)
+    def why(code, detail=None):
+        reasons.append({"code": code, "detail": detail or REASON_TEXT[code]})
 
-    golden_ok = any(t["class"] == "regression" and "golden" in t["id"] for t in passed)
     if cap.get("unsupported"):
         derived, status = "unverified", "unsupported"
-        reasons.append({"code": "declared_unsupported", "detail": str(cap["unsupported"])})
+        why("declared_unsupported", str(cap["unsupported"]))
     elif stale:
         derived = status = "unverified"
-        reasons.append({"code": "stale_evidence", "detail": "recorded evidence was produced against different code or data: " + ", ".join(stale)})
+        why("stale_evidence", "recorded evidence was produced against different code or data: " + ", ".join(stale))
     elif failed:
         derived, status = "unverified", "failed"
-        reasons.append({"code": "test_failed", "detail": f"{len(failed)} mapped test(s) failed in the recorded evidence"})
+        why("test_failed", f"{len(failed)} mapped test(s) failed in the recorded evidence")
     else:
         derived = "unverified"
-        if golden_ok and (has("regression") or has("ground_truth")):
+        if basis["golden_regression"]:
             derived = "tested"
         else:
-            reasons.append({"code": "no_golden_regression_passed", "detail": "the adapter's golden regression test has no passing result"})
-        if derived == "tested" and has("ground_truth", True) and has("hostile") and not not_run:
-            derived = "partial"
-        independent = any(fixtures["fixtures"][f].get("independent") for t in passed if t["class"] == "ground_truth" for f in t.get("fixtures", []))
-        if (derived == "partial" and independent and has("parity") and not has("limitation") and cap.get("attestation")):
-            derived = "supported"
+            why("no_golden_regression_passed", "the adapter's golden regression test has no passing result")
+        known_gt = basis["builder_ground_truth"] + basis["computed_ground_truth"] + basis["independent_ground_truth"]
+        nonsynthetic_gt = basis["builder_ground_truth"] + basis["independent_ground_truth"]
+        if derived == "tested":
+            blockers = []
+            if not basis["parity"]:
+                blockers.append("no_parity_test")
+            if not nonsynthetic_gt:
+                blockers.append("no_builder_ground_truth")
+            if not basis["hostile"]:
+                blockers.append("no_hostile_test")
+            if not cap.get("limitations"):
+                blockers.append("no_limitations")
+            if not_run:
+                blockers.append("tests_not_run")
+            for b in blockers:
+                why(b, REASON_TEXT.get(b, "limitations list is empty; `partial` requires it"))
+            if not blockers:
+                derived = "partial"
+                sup = []
+                if not basis["independent_ground_truth"]:
+                    sup.append("no_independent_ground_truth")
+                if not cap.get("attestation"):
+                    sup.append("no_attestation")
+                if basis["limitation"]:
+                    sup.append("open_limitation")
+                for b in sup:
+                    why(b)
+                if not sup:
+                    derived = "supported"
         status = min(derived, ceiling, key=LATTICE.index)
         if status != derived:
-            reasons.append({"code": "ceiling_applied", "detail": f"evidence would allow '{derived}'; the declared ceiling is '{ceiling}'"})
-        if not_run:
-            reasons.append({"code": "tests_not_run", "detail": f"{len(not_run)} mapped test(s) did not run (skipped or no recorded result)"})
-        if derived == "tested" and not has("ground_truth", True):
-            reasons.append({"code": "no_nonsynthetic_ground_truth", "detail": "no passing ground_truth test over a non-synthetic fixture"})
-        if not has("parity"):
-            reasons.append({"code": "no_parity_test", "detail": "no test compares the capability with an independent implementation"})
-        if not any(f.get("independent") for f in fixtures["fixtures"].values()):
-            reasons.append({"code": "no_independent_fixture", "detail": "no fixture is independent evidence (all are recorded tool output, builder-made or synthetic)"})
+            why("ceiling_applied", f"evidence would allow '{derived}'; the declared ceiling is '{ceiling}'")
+        if not_run and "tests_not_run" not in [r["code"] for r in reasons]:
+            why("tests_not_run")
     return {"adapter": cap["adapter"], "status": status, "derived_status": derived, "declared_ceiling": ceiling, "reasons": reasons,
-            "stale_components": stale, "components": current,
-            "tests": {"mapped": len(tests), "passed": len(passed), "failed": len(failed), "not_run": len(not_run), "passed_by_class": dict(sorted(by_class.items()))},
+            "stale_components": stale, "components": current, "evidence_basis": basis,
+            "tests": {"mapped": len(tests), "passed": len(passed), "failed": len(failed), "not_run": len(not_run),
+                      "passed_by_class": dict(sorted(_class_counts(passed).items()))},
             "failed_tests": failed, "not_run_tests": not_run, "limitations": list(cap.get("limitations", [])),
             "fixture_tool_versions": sorted({fixtures["fixtures"][f]["tool_version"] for t in tests for f in t.get("fixtures", []) if fixtures["fixtures"][f].get("tool_version")}),
-            "origins_passed": sorted({t["origin"] for t in passed})}
+            "observed_tool_versions": [], "origins_passed": sorted({t["origin"] for t in passed})}
+
+
+def _class_counts(passed: list) -> dict:
+    by = {}
+    for t in passed:
+        by[t["class"]] = by.get(t["class"], 0) + 1
+    return by
 
 
 def build_registry(evmap: dict, fixtures: dict, evidence_text: str, evidence: dict, components: dict) -> dict:
     from .registry import default_registry
     reg = default_registry()
+    observed = (evidence.get("environment") or {}).get("observed_tool_versions", {})
     caps = {}
     for cid, c in sorted(evmap["capabilities"].items()):
         d = derive_capability(cid, c, fixtures, evidence, components[cid])
         d["adapter_version"] = reg.get(c["adapter"]).adapter_version
         d["capability"] = cid
+        d["observed_tool_versions"] = sorted({f"{t}={observed[t]['version']}" for t in c.get("observed_tools", []) if observed.get(t, {}).get("version")})
+        d["observed_tools_undetected"] = sorted(t for t in c.get("observed_tools", []) if not observed.get(t, {}).get("version"))
         caps[cid] = d
-    return {"schema": 1, "contract_version": CONTRACT_VERSION, "evidence_sha256": sha256_text(evidence_text), "capabilities": caps,
+    return {"schema": 2, "contract_version": CONTRACT_VERSION, "evidence_sha256": sha256_text(evidence_text), "capabilities": caps,
             "notice": "Statuses are derived from recorded test evidence; they are not certifications. See docs/spec/CAPABILITY_REGISTRY.md."}
 
 

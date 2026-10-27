@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Runs the tests mapped in capabilities/evidence_map.json and writes the evidence of the Capability Registry.
 
-  capabilities/evidence.json    canonical projection: per test outcome (passed|failed|error|skipped) + the component digests the run was made
-                                against. No timestamps, durations, git state or platform: regenerating from unchanged inputs is byte-identical.
-  capabilities/provenance.json  everything volatile (when, how long, git head, platform, failure text, skip reasons). NOT part of any digest.
+  capabilities/evidence.json    canonical projection: per test outcome (passed|failed|error|skipped), the component digests the run was made against
+                                and the OBSERVED versions of the tools in the environment the tests ran in (detected by running the tools; a tool that
+                                is missing or whose version cannot be parsed is recorded as such, never filled in). No timestamps, durations, git state or
+                                platform: regenerating from unchanged inputs and environment is byte-identical.
+  capabilities/provenance.json  everything volatile (when, how long, source commit, whether the tree was clean when the run STARTED, dirty paths,
+                                platform, failure text, skip reasons). NOT part of any digest. `--require-clean` refuses to run on a dirty tree or
+                                without git, so release evidence always names the exact commit it was produced from.
 
 A test that does not run (skipped, not found, import error) is never recorded as passed. Run from a clean tree; this script executes the
 mapped tests (which may execute the real tools), so it is a build/release step, never part of the API or worker.
@@ -73,11 +77,76 @@ def run_one(test_id: str, root: Path):
     return next(iter(res.out.values()))
 
 
+def _git(*args):
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, timeout=30)
+
+
+def source_state() -> dict:
+    """{"source_commit", "tree_clean_at_start", "dirty_paths"}; None values (never guesses) when git is unavailable."""
+    try:
+        head = _git("rev-parse", "HEAD")
+        st = _git("status", "--porcelain", "--untracked-files=all")
+        if head.returncode or st.returncode:
+            raise OSError("git failed")
+        dirty = [l[3:] for l in st.stdout.splitlines()]
+        return {"source_commit": head.stdout.strip(), "tree_clean_at_start": not dirty, "dirty_paths": dirty[:50]}
+    except (OSError, subprocess.SubprocessError):
+        return {"source_commit": None, "tree_clean_at_start": None, "dirty_paths": []}
+
+
+def observe_tools() -> dict:
+    """Versions of the tools the mapped tests execute, DETECTED here (not copied from fixtures.json)."""
+    import os
+    import re
+    import shutil
+    sys.path.insert(0, str(ROOT / "tests"))
+    import support_files as sf
+    out = {}
+
+    def probe(name, finder, env, adapter_cls):
+        path = finder()
+        if not path:
+            out[name] = {"version": None, "reason": "tool not found"}
+            return
+        os.environ[env] = path
+        try:
+            v = adapter_cls().probe().version
+            out[name] = {"version": v} if v else {"version": None, "reason": "version not detected"}
+        except Exception as e:  # noqa: BLE001
+            out[name] = {"version": None, "reason": f"probe failed ({type(e).__name__})"}
+
+    from argus_core.analysis.exiftool import ExifToolAdapter
+    from argus_core.analysis.mmls import SleuthKitMmlsAdapter
+    from argus_core.analysis.qpdf import QpdfAdapter
+    from argus_core.analysis.sleuthkit import SleuthKitFlsAdapter
+    probe("exiftool", sf.exiftool_path, "ARGUS_EXIFTOOL_PATH", ExifToolAdapter)
+    probe("qpdf", sf.qpdf_path, "ARGUS_QPDF_PATH", QpdfAdapter)
+    probe("fls", sf.fls_path, "ARGUS_FLS_PATH", SleuthKitFlsAdapter)
+    probe("mmls", sf.mmls_path, "ARGUS_MMLS_PATH", SleuthKitMmlsAdapter)
+    mk = shutil.which("mke2fs") or ("/sbin/mke2fs" if os.path.exists("/sbin/mke2fs") else None)
+    if not mk:
+        out["mke2fs"] = {"version": None, "reason": "tool not found"}
+    else:
+        try:
+            r = subprocess.run([mk, "-V"], capture_output=True, text=True, timeout=10)
+            m = re.search(r"mke2fs (\d+(?:\.\d+)+)", r.stdout + r.stderr)
+            out["mke2fs"] = {"version": m.group(1)} if m else {"version": None, "reason": "version not detected"}
+        except (OSError, subprocess.SubprocessError):
+            out["mke2fs"] = {"version": None, "reason": "probe failed"}
+    return dict(sorted(out.items()))
+
+
 def main(argv) -> int:
-    only = argv[1:]
+    require_clean = "--require-clean" in argv
+    only = [a for a in argv[1:] if a != "--require-clean"]
+    src = source_state()
+    if require_clean and not src["tree_clean_at_start"]:
+        print("REFUSED: --require-clean needs git and a clean working tree (dirty: %s)" % (src["dirty_paths"][:10] or "git unavailable"), file=sys.stderr)
+        return 3
     evmap = json.loads((ROOT / "capabilities" / "evidence_map.json").read_text())
     fixtures = json.loads((ROOT / "capabilities" / "fixtures.json").read_text())
-    problems = capgen.validate_inputs(evmap, fixtures)
+    manifest = json.loads((ROOT / "capabilities" / "dependencies.json").read_text())
+    problems = capgen.validate_inputs(evmap, fixtures, manifest, ROOT)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 2
@@ -92,17 +161,13 @@ def main(argv) -> int:
         print(f"{r['outcome']:8} {tid}", flush=True)
     if only:
         return 0
-    comps = capgen.all_components(evmap, fixtures, ROOT)
-    evidence = {"schema": 1, "results": results, "components": comps}
+    comps = capgen.all_components(evmap, fixtures, ROOT, manifest)
+    evidence = {"schema": 2, "results": results, "components": comps,
+                "environment": {"observed_tool_versions": observe_tools(), "python": ".".join(platform.python_version_tuple()[:2])}}
     (ROOT / "capabilities" / "evidence.json").write_text(capgen.evidence_text(evidence))
-    try:
-        git = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
-        dirty = bool(subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain"], capture_output=True, text=True, timeout=10).stdout.strip())
-    except Exception:  # noqa: BLE001
-        git, dirty = "", None
     (ROOT / "capabilities" / "provenance.json").write_text(json.dumps({
         "schema": 1, "note": "volatile facts about the evidence run; not covered by evidence_sha256",
-        "run_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "git_head": git, "git_dirty_at_run": dirty,
+        "run_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **src, "require_clean": require_clean,
         "python": platform.python_version(), "platform": platform.platform(), "tests": prov}, sort_keys=True, indent=1) + "\n")
     bad = [t for t, r in results.items() if r["outcome"] != "passed"]
     print(f"{len(results)} test(s): {len(results) - len(bad)} passed, {len(bad)} not passed")

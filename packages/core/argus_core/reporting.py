@@ -138,7 +138,8 @@ def build_capabilities(run_refs: list, limitations: list) -> dict:
         return {"status": "unavailable", "registry": view.as_dict(), "capabilities": [], "run_labels": []}
     used = {r["tool"] for r in run_refs}
     caps = [{"capability": c["capability"], "adapter": c["adapter"], "adapter_version": c["adapter_version"], "status": c["status"],
-             "declared_ceiling": c["declared_ceiling"], "stale_components": c["stale_components"], "runtime_mismatch": c["runtime_mismatch"],
+             "declared_ceiling": c["declared_ceiling"], "derived_status": c["derived_status"], "evidence_basis": c["evidence_basis"],
+             "observed_tool_versions": c["observed_tool_versions"], "stale_components": c["stale_components"], "runtime_mismatch": c["runtime_mismatch"],
              "reason_codes": sorted(x["code"] for x in c["reasons"]), "limitations": c["limitations"]} for c in view.capabilities if c["adapter"] in used]
     labels = []
     for r in sorted(run_refs, key=lambda r: r["run_id"]):
@@ -148,8 +149,12 @@ def build_capabilities(run_refs: list, limitations: list) -> dict:
             limitations.append(f"Run {r['run_id']} ({r['tool']} {r['tool_version']}): capability status UNVERIFIED - " + "; ".join(lab["reasons"]) +
                                ". The run and its observations are recorded as produced; only the registry's verification claim does not cover them.")
     if run_refs:
-        limitations.append("Capability statuses come from recorded tests (see the `capabilities` section). 'tested' means the recorded tests passed; it "
-                           "is not independent validation or a certification of forensic correctness.")
+        gt = sum(c["evidence_basis"].get("builder_ground_truth", 0) + c["evidence_basis"].get("independent_ground_truth", 0) for c in caps)
+        par = sum(c["evidence_basis"].get("parity", 0) for c in caps)
+        limitations.append("Capability statuses come from recorded tests (see the `capabilities` section). 'tested' means the golden regression evidence "
+                           "(recorded tool output) and the mapped tests passed; it is not independent validation or a certification of forensic "
+                           f"correctness. For the capabilities used here: {gt} passing ground-truth test(s) over builder-written inputs, {par} parity "
+                           "test(s) against an independent implementation.")
     return {"status": "available", "registry": view.as_dict(), "capabilities": caps, "run_labels": labels}
 
 

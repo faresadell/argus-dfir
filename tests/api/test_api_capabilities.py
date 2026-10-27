@@ -49,6 +49,24 @@ class CapabilitiesApi(ApiTestCase):
             self.assertTrue(c["limitations"])
         self.assertNotIn(str(CAP), r.text)                                          # no server paths
 
+    def test_explanations_describe_the_actual_evidence_basis_and_never_claim_partial(self):
+        j = self.get().json()
+        for c in j["capabilities"]:
+            self.assertEqual(c["derived_status"], "tested", c["capability"])               # the evidence itself does not reach `partial`
+            codes = [x["code"] for x in c["reasons"]]
+            self.assertIn("no_parity_test", codes, c["capability"])
+            self.assertNotIn("ceiling_applied", codes, c["capability"])                     # nothing was capped: the evidence is what limits it
+            b = c["evidence_basis"]
+            self.assertEqual((b["golden_regression"], b["independent_ground_truth"], b["parity"]), (1, 0, 0), c["capability"])
+            self.assertGreaterEqual(b["builder_ground_truth"] + b["computed_ground_truth"], 1, c["capability"])
+            self.assertTrue(c["observed_tool_versions"], c["capability"])
+        text = json.dumps(j["capabilities"])
+        self.assertNotIn('"partial"', text)
+        self.assertNotIn('"supported"', text)
+        qpdf = [c for c in j["capabilities"] if c["capability"] == "structure.qpdf.json"][0]
+        self.assertTrue(qpdf["observed_tool_versions"][0].startswith("qpdf="))
+        self.assertEqual(qpdf["fixture_tool_versions"], ["11.9.0"])                         # the fixtures' declared version stays a separate field
+
     def test_missing_registry_is_200_with_no_capabilities_and_says_why(self):
         shutil.rmtree(self.d)
         r = self.get()

@@ -279,6 +279,10 @@ class CapabilityOut(BaseModel):
     status: Literal["unverified", "tested", "partial", "supported", "failed", "unsupported"]
     recorded_status: str
     declared_ceiling: str
+    derived_status: str = Field(description="What the recorded evidence alone allows, before the declared ceiling is applied.")
+    evidence_basis: dict[str, int] = Field(description="Number of PASSING mapped tests per evidence type (builder/independent/computed ground truth, golden and "
+                                                       "recorded regression, integrity, tool consistency, hostile, parity...). Only ground-truth and parity "
+                                                       "entries are evidence of correctness; regression and consistency entries are not.")
     reasons: list[dict[str, Any]]
     stale_components: list[str]
     runtime_mismatch: list[str]
@@ -286,7 +290,9 @@ class CapabilityOut(BaseModel):
     failed_tests: list[str]
     not_run_tests: list[str]
     origins_passed: list[str]
-    fixture_tool_versions: list[str]
+    fixture_tool_versions: list[str] = Field(description="Versions the recorded fixtures were produced with (declared in the fixture manifest).")
+    observed_tool_versions: list[str] = Field(description="Versions DETECTED in the environment where the tests ran (tool=version).")
+    observed_tools_undetected: list[str] = Field(description="Tools whose version could not be detected when the tests ran.")
     limitations: list[str]
 
 

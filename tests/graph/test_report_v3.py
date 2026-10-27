@@ -62,6 +62,21 @@ class ReportV3(GraphCase):
         self.assertTrue(any("not independent validation" in x for x in c["limitations"]))
         self.assertEqual(len(cp["registry"]["registry_sha256"]), 64)
 
+    def test_report_describes_the_evidence_basis_and_does_not_claim_partial(self):
+        self.run_with("exiftool", "13.59", self.adapter_version("exiftool"))
+        c = self.content(self.svc.generate_report(self.alice, self.case.id))
+        cap = c["capabilities"]["capabilities"][0]
+        self.assertEqual((cap["status"], cap["derived_status"]), ("tested", "tested"))
+        self.assertIn("no_parity_test", cap["reason_codes"])
+        self.assertNotIn("ceiling_applied", cap["reason_codes"])
+        b = cap["evidence_basis"]
+        self.assertEqual((b["golden_regression"], b["parity"], b["independent_ground_truth"]), (1, 0, 0))
+        self.assertTrue(cap["observed_tool_versions"])
+        text = " ".join(c["limitations"])
+        self.assertIn("0 parity test(s) against an independent implementation", text)
+        self.assertIn("ground-truth test(s) over builder-written inputs", text)
+        self.assertNotIn("partial", json.dumps(c["capabilities"]))
+
     def test_a_run_outside_the_recorded_versions_is_labelled_unverified_and_nothing_else_changes(self):
         run = self.run_with("exiftool", "99.0", "other-adapter-version")
         c = self.content(self.svc.generate_report(self.alice, self.case.id))

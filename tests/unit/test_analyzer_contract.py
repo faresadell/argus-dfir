@@ -86,14 +86,12 @@ class GoldenEquivalence(unittest.TestCase):
 
 
 class GoldenPerAdapter(unittest.TestCase):
-    """One regression test per adapter, so that a behaviour change flips only the capability of that adapter in the registry."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.now = golden.compute_golden()
+    """One regression test per adapter, each computing ONLY its own adapter's golden, so that a behaviour change flips only the capability of that adapter
+    in the registry (and the executed-code trace of a capability never includes another adapter)."""
 
     def _same(self, n):
-        self.assertEqual(self.now[n]["digest"], BASE[n]["digest"], f"{n}: parser/normalizer behaviour differs from Phase 18")
+        g = golden.compute_golden([n])[n]
+        self.assertEqual(g["digest"], BASE[n]["digest"], f"{n}: parser/normalizer behaviour differs from Phase 18")
 
     def test_golden_exiftool(self):
         self._same("exiftool")

@@ -18,6 +18,9 @@ from pathlib import Path
 from typing import Optional
 
 FILES = ("registry.json", "registry.sha256", "evidence.json")
+SCHEMA = 2
+# adapter name -> the tool whose version the evidence run detected (observed_tool_versions keys)
+OBSERVED_KEY = {"exiftool": "exiftool", "qpdf": "qpdf", "sleuthkit": "fls", "sleuthkit_fls_partition": "fls", "sleuthkit_mmls": "mmls"}
 LATTICE = ("unverified", "tested", "partial", "supported")
 
 
@@ -66,7 +69,7 @@ def read_verified(directory: Optional[Path] = None) -> tuple:
         json.loads(raw["evidence.json"])
     except ValueError:
         return None, problems + ["registry.json or evidence.json is not valid JSON"], reg_sha, ev_sha
-    if not isinstance(reg, dict) or not isinstance(reg.get("capabilities"), dict) or reg.get("schema") != 1:
+    if not isinstance(reg, dict) or not isinstance(reg.get("capabilities"), dict) or reg.get("schema") != SCHEMA:
         problems.append("registry.json has an unexpected structure or schema")
     elif reg.get("evidence_sha256") != ev_sha:
         problems.append("registry.json records an evidence_sha256 that is not the sha256 of evidence.json")
@@ -93,13 +96,17 @@ def load(directory: Optional[Path] = None) -> RegistryView:
         caps, cache = [], {}
         for cid, c in sorted(reg["capabilities"].items()):
             row = {k: c.get(k) for k in ("capability", "adapter", "adapter_version", "status", "declared_ceiling", "reasons", "stale_components",
-                                         "tests", "limitations", "fixture_tool_versions", "origins_passed", "not_run_tests", "failed_tests")}
+                                         "tests", "limitations", "fixture_tool_versions", "origins_passed", "not_run_tests", "failed_tests",
+                                         "derived_status", "evidence_basis", "observed_tool_versions", "observed_tools_undetected")}
             row["recorded_status"] = row["status"]
             row["runtime_mismatch"] = []
             row["reasons"] = list(row["reasons"] or [])
-            for k in ("stale_components", "limitations", "fixture_tool_versions", "origins_passed", "not_run_tests", "failed_tests"):
+            for k in ("stale_components", "limitations", "fixture_tool_versions", "origins_passed", "not_run_tests", "failed_tests",
+                      "observed_tool_versions", "observed_tools_undetected"):
                 row[k] = list(row[k] or [])
             row["tests"] = row["tests"] if isinstance(row["tests"], dict) else {}
+            row["evidence_basis"] = {str(k): int(v) for k, v in (row["evidence_basis"] or {}).items() if isinstance(v, int)} if isinstance(row["evidence_basis"], dict) else {}
+            row["derived_status"] = str(row["derived_status"] or "unverified")
             row["capability"], row["adapter"], row["adapter_version"] = (str(row[k] if row[k] is not None else "") for k in ("capability", "adapter", "adapter_version"))
             row["declared_ceiling"] = str(row["declared_ceiling"] or "unverified")
             if row["status"] not in LATTICE + ("failed", "unsupported"):      # a malformed entry is never read as a claim
@@ -134,8 +141,12 @@ def label_run(view: RegistryView, tool: str, adapter_version: str, tool_version:
     for c in rows:
         if c["adapter_version"] != adapter_version:
             reasons.append(f"{c['capability']}: run used adapter version {adapter_version}, the registry's evidence is for {c['adapter_version']}")
-        if c["fixture_tool_versions"] and tool_version not in c["fixture_tool_versions"]:
-            reasons.append(f"{c['capability']}: run used tool version {tool_version}; recorded fixtures were produced with {', '.join(c['fixture_tool_versions'])}")
+        key = OBSERVED_KEY.get(tool, tool)
+        seen = sorted(v.split("=", 1)[1] for v in c["observed_tool_versions"] if v.startswith(key + "="))
+        if not seen:
+            reasons.append(f"{c['capability']}: the evidence recorded no detected version of {key}, so no tool version is covered")
+        elif tool_version not in seen:
+            reasons.append(f"{c['capability']}: run used tool version {tool_version}; the tests ran against {', '.join(seen)} (detected when they ran)")
         if c["runtime_mismatch"]:
             reasons.append(f"{c['capability']}: adapter descriptor differs from the registry's")
     status = "unverified" if reasons else min((c["status"] for c in rows), key=lambda s: LATTICE.index(s) if s in LATTICE else -1)
