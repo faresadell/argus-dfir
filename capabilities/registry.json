@@ -77,7 +77,8 @@
      "limitation": 1,
      "regression": 5
     }
-   }
+   },
+   "tool_drift": {}
   },
   "disk.sleuthkit_fls_partition.listing": {
    "adapter": "sleuthkit_fls_partition",
@@ -157,7 +158,8 @@
      "regression": 1,
      "tool_consistency": 1
     }
-   }
+   },
+   "tool_drift": {}
   },
   "disk.sleuthkit_mmls.mbr_table": {
    "adapter": "sleuthkit_mmls",
@@ -235,7 +237,8 @@
      "internal_consistency": 1,
      "regression": 4
     }
-   }
+   },
+   "tool_drift": {}
   },
   "metadata.exiftool.extract": {
    "adapter": "exiftool",
@@ -309,7 +312,8 @@
      "hostile": 4,
      "regression": 1
     }
-   }
+   },
+   "tool_drift": {}
   },
   "structure.qpdf.json": {
    "adapter": "qpdf",
@@ -383,11 +387,13 @@
      "hostile": 5,
      "regression": 4
     }
-   }
+   },
+   "tool_drift": {}
   }
  },
  "contract_version": "1",
  "evidence_sha256": "349ee8391597cb380642a50d441424506228ee6468f6bd879282baa8de6d9c2c",
  "notice": "Statuses are derived from recorded test evidence; they are not certifications. See docs/spec/CAPABILITY_REGISTRY.md.",
- "schema": 2
+ "schema": 2,
+ "tool_probe_sha256": "1b3e5be57f06751a13b34481a008d09c213f7c1deec3a044ca8334f0a9a74cda"
 }
