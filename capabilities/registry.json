@@ -46,6 +46,7 @@
    ],
    "not_run_tests": [],
    "observed_tool_versions": [
+    "debugfs=1.47.0",
     "fls=4.14.0",
     "mke2fs=1.47.0"
    ],
@@ -126,6 +127,7 @@
    ],
    "not_run_tests": [],
    "observed_tool_versions": [
+    "debugfs=1.47.0",
     "fls=4.14.0",
     "mke2fs=1.47.0",
     "mmls=4.14.0"
@@ -204,6 +206,7 @@
    ],
    "not_run_tests": [],
    "observed_tool_versions": [
+    "debugfs=1.47.0",
     "mke2fs=1.47.0",
     "mmls=4.14.0"
    ],
@@ -384,7 +387,7 @@
   }
  },
  "contract_version": "1",
- "evidence_sha256": "2c54eb49d363ced70ee50c8709ea4c8ad726bf3de422d3fde939f6d47ec2b24e",
+ "evidence_sha256": "349ee8391597cb380642a50d441424506228ee6468f6bd879282baa8de6d9c2c",
  "notice": "Statuses are derived from recorded test evidence; they are not certifications. See docs/spec/CAPABILITY_REGISTRY.md.",
  "schema": 2
 }

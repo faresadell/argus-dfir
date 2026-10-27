@@ -91,6 +91,9 @@
  },
  "environment": {
   "observed_tool_versions": {
+   "debugfs": {
+    "version": "1.47.0"
+   },
    "exiftool": {
     "version": "13.59"
    },
