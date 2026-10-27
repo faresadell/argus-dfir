@@ -337,7 +337,8 @@ class Determinism(unittest.TestCase):
 
     def test_shipped_registry_equals_a_fresh_generation(self):
         et = (CAP / "evidence.json").read_text()
-        fresh = capgen.registry_text(capgen.build_registry(EVMAP, FIX, et, json.loads(et), self.comps()))
+        pt = (CAP / "tool_probe.json").read_text()
+        fresh = capgen.registry_text(capgen.build_registry(EVMAP, FIX, et, json.loads(et), self.comps(), json.loads(pt), pt))
         self.assertEqual((CAP / "registry.json").read_text(), fresh)
         self.assertEqual((CAP / "registry.sha256").read_text(), f"{capgen.sha256_text(fresh)}  registry.json\n")
 

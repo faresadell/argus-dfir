@@ -238,7 +238,33 @@ REASON_TEXT = {
     "no_hostile_test": "no passing hostile-input test; `partial` requires one",
     "tests_not_run": "mapped test(s) did not run (skipped or no recorded result)",
     "open_limitation": "a documented, undetected limitation is open; `supported` is not possible",
+    "tool_drift": "an installed tool's version differs from, or could not be compared with, the version the evidence was recorded with (Rule 3)",
 }
+
+PROBE_STATES = ("version_mismatch", "missing_executable", "probe_failed", "unparseable_version", "baseline_missing", "baseline_undetected")
+
+
+def validate_probe_record(rec: dict, evidence_sha: str, evmap: dict) -> list:
+    """Problems with `capabilities/tool_probe.json` (the recorded outcome of `capability_registry.py record-probe`). A record is valid only for the
+    exact evidence.json it was made against: new evidence needs a new probe, so drift can never be silently carried over or dropped."""
+    if not isinstance(rec, dict) or rec.get("schema") != 1 or not isinstance(rec.get("affected"), dict):
+        return ["tool_probe.json has an unexpected structure or schema"]
+    p = []
+    if rec.get("evidence_sha256") != evidence_sha:
+        p.append("tool_probe.json was recorded against a different evidence.json: run `capability_registry.py record-probe` (after the tests, if the evidence is new)")
+    for cid, tools in sorted(rec["affected"].items()):
+        cap = evmap["capabilities"].get(cid)
+        if cap is None or not isinstance(tools, dict) or not tools:
+            p.append(f"tool_probe.json: {cid} is not a capability with recorded drift")
+            continue
+        for t, r in sorted(tools.items()):
+            if t not in cap.get("observed_tools", []) or not isinstance(r, dict) or r.get("state") not in PROBE_STATES:
+                p.append(f"tool_probe.json: {cid}/{t} is not a tool of that capability with a known drift state")
+    return p
+
+
+def probe_text(rec: dict) -> str:
+    return json.dumps(rec, sort_keys=True, indent=1, ensure_ascii=False) + "\n"
 
 
 def derive_capability(cid: str, cap: dict, fixtures: dict, evidence: dict, current: dict) -> dict:
@@ -322,7 +348,7 @@ def _class_counts(passed: list) -> dict:
     return by
 
 
-def build_registry(evmap: dict, fixtures: dict, evidence_text: str, evidence: dict, components: dict) -> dict:
+def build_registry(evmap: dict, fixtures: dict, evidence_text: str, evidence: dict, components: dict, probe: dict = None, probe_text_: str = None) -> dict:
     from .registry import default_registry
     reg = default_registry()
     observed = (evidence.get("environment") or {}).get("observed_tool_versions", {})
@@ -333,9 +359,18 @@ def build_registry(evmap: dict, fixtures: dict, evidence_text: str, evidence: di
         d["capability"] = cid
         d["observed_tool_versions"] = sorted({f"{t}={observed[t]['version']}" for t in c.get("observed_tools", []) if observed.get(t, {}).get("version")})
         d["observed_tools_undetected"] = sorted(t for t in c.get("observed_tools", []) if not observed.get(t, {}).get("version"))
+        drift = ((probe or {}).get("affected") or {}).get(cid) or {}
+        d["tool_drift"] = {t: dict(r) for t, r in sorted(drift.items())}
+        if drift and d["status"] in LATTICE[1:]:          # Rule 3: lowered, never raised; `failed` / `unsupported` / `unverified` are already not verified
+            d["status"] = "unverified"
+            d["reasons"] = list(d["reasons"]) + [{"code": "tool_drift", "detail": REASON_TEXT["tool_drift"] + ": " + "; ".join(
+                f"{t} {r['state']} ({r.get('detail') or '-'})" for t, r in sorted(drift.items())) + ". Rerun scripts/run_capability_tests.py --require-clean, then record-probe and generate."}]
         caps[cid] = d
-    return {"schema": 2, "contract_version": CONTRACT_VERSION, "evidence_sha256": sha256_text(evidence_text), "capabilities": caps,
+    reg_ = {"schema": 2, "contract_version": CONTRACT_VERSION, "evidence_sha256": sha256_text(evidence_text), "capabilities": caps,
             "notice": "Statuses are derived from recorded test evidence; they are not certifications. See docs/spec/CAPABILITY_REGISTRY.md."}
+    if probe_text_ is not None:
+        reg_["tool_probe_sha256"] = sha256_text(probe_text_)
+    return reg_
 
 
 def registry_text(reg: dict) -> str:

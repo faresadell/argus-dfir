@@ -10,11 +10,15 @@
                                     so a passing check does NOT prove that the recorded tests genuinely ran - it proves nothing was edited out of step.
                                     Provenance (provenance.json) problems are WARNINGS (a release should use --strict).
   capability_registry.py check --probe-tools
-                                    ALSO probe the tools installed HERE and compare their versions with the ones recorded in evidence.json (Rule 3 of the
-                                    original contract, enforced at the build/release boundary only). Names exactly which capabilities are affected and why
-                                    (version mismatch, missing executable, probe failure, unparseable version, no recorded baseline); exit 1 if any is.
-                                    Read-only: never rewrites evidence or registry, and `generate` alone does not clear a mismatch (only a rerun of
-                                    scripts/run_capability_tests.py records new observed versions). Probing is NOT part of `generate` or of loading.
+                                    ALSO probe the tools installed HERE and compare them with BOTH evidence.json and tool_probe.json (Rule 3). Names the
+                                    affected capabilities and why (version mismatch, missing executable, probe failure, unparseable version, no baseline).
+                                    Exit 1 if the observation disagrees with the recorded probe in either direction (unrecorded drift, or recorded drift that
+                                    is gone); exit 0 with an UNVERIFIED line if drift is recorded and the registry already says `unverified`.
+                                    Read-only. Probing is NOT part of `generate` or of loading.
+  capability_registry.py record-probe
+                                    The only writer of tool_probe.json: observe the installed tools, compare with evidence.json (never touched) and record the
+                                    affected capabilities, bound to evidence.json's sha256. `generate` then lowers exactly those to `unverified`; it refuses
+                                    a record made for different evidence, so only: rerun tests (new evidence) -> record-probe -> generate clears drift.
 Options: --root DIR (repository root, default: this checkout), --dir DIR (capability directory, default <root>/capabilities), --strict, --probe-tools.
 """
 from __future__ import annotations
@@ -28,14 +32,14 @@ from pathlib import Path
 def main(argv=None, observe=None) -> int:
     """`observe`: tests inject a function returning {tool: {"version"|"reason"}}; by default scripts/run_capability_tests.observe_tools of the checkout."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("generate", "check"))
+    ap.add_argument("command", choices=("generate", "check", "record-probe"))
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     ap.add_argument("--dir", default=None)
     ap.add_argument("--strict", action="store_true", help="check: provenance warnings (dirty tree, unknown commit, undetected tools) fail the check")
     ap.add_argument("--probe-tools", action="store_true", help="check: compare the installed tool versions with the recorded evidence (see the module doc)")
     a = ap.parse_args(argv)
     if a.probe_tools and a.command != "check":
-        print("FAIL: --probe-tools is a check option; generation never probes host tools", file=sys.stderr)
+        print("FAIL: --probe-tools is a check option; generation never probes host tools (use `record-probe` to record an observation)", file=sys.stderr)
         return 2
     root = Path(a.root).resolve()
     sys.path[:0] = [str(root / "packages" / "core")]
@@ -55,7 +59,33 @@ def main(argv=None, observe=None) -> int:
     if problems:
         print("FAIL:\n  " + "\n  ".join(problems), file=sys.stderr)
         return 1
-    reg = capgen.build_registry(evmap, fixtures, ev_text, evidence, capgen.all_components(evmap, fixtures, root, manifest))
+    if a.command == "record-probe":
+        # The ONLY writer of tool_probe.json. It observes the installed tools, compares them with the baseline evidence.json (which it never touches) and
+        # records the outcome bound to that evidence's sha256. It writes nothing when the probe cannot run.
+        try:
+            current = observe() if observe is not None else load_observe(root)()
+        except Exception as e:  # noqa: BLE001
+            print(f"FAIL: tool probe could not run ({type(e).__name__}: {e}); nothing was recorded", file=sys.stderr)
+            return 1
+        res = probe_tools(evmap, tools, evidence, current)
+        rec = probe_record(res, capgen.sha256_text(ev_text))
+        (d / "tool_probe.json").write_text(capgen.probe_text(rec))
+        for ln in render_probe(res):
+            print(ln)
+        print(f"tool_probe.json recorded: {len(rec['affected'])} capability(ies) with tool drift" + (" -> `generate` lowers them to unverified" if rec["affected"] else ""))
+        return 0
+    try:
+        probe_txt = (d / "tool_probe.json").read_text()
+        probe_rec = json.loads(probe_txt)
+    except (OSError, ValueError) as e:
+        print(f"FAIL: cannot read tool_probe.json ({type(e).__name__}); run `capability_registry.py record-probe`", file=sys.stderr)
+        return 1
+    probs = capgen.validate_probe_record(probe_rec, capgen.sha256_text(ev_text), evmap)
+    if probs and a.command == "generate":
+        print("FAIL:\n  " + "\n  ".join(probs), file=sys.stderr)
+        return 1
+    reg = capgen.build_registry(evmap, fixtures, ev_text, evidence, capgen.all_components(evmap, fixtures, root, manifest),
+                                probe_rec if not probs else None, probe_txt)
     text = capgen.registry_text(reg)
     sha = capgen.sha256_text(text)
     if a.command == "generate":
@@ -65,9 +95,9 @@ def main(argv=None, observe=None) -> int:
         for cid, c in reg["capabilities"].items():
             print(f"  {c['status']:10} {cid}  (derived {c['derived_status']}, ceiling {c['declared_ceiling']}, stale {c['stale_components'] or '-'})")
         return 0
-    bad = []
-    _reg, probs, _rs, _es = capabilities.read_verified(d)
-    bad += probs
+    bad = list(probs)
+    _reg, rprobs, _rs, _es = capabilities.read_verified(d)
+    bad += rprobs
     try:
         shipped = (d / "registry.json").read_text()
     except OSError:
@@ -89,11 +119,21 @@ def main(argv=None, observe=None) -> int:
         if current is not None:
             res = probe_tools(evmap, tools, evidence, current)
             probe_lines = render_probe(res)
-            if res["affected"]:
-                bad.append("tool versions differ from the recorded evidence (Rule 3): affected capabilities: " + ", ".join(res["affected"]))
-                bad += ["  " + ln for ln in probe_lines if ln.startswith(("AFFECTED", "   "))]
-                bad.append("  Rerun scripts/run_capability_tests.py --require-clean on a clean tree (it rewrites evidence.json with the newly observed versions), "
-                           "then `generate`; regenerating the registry alone does not clear this.")
+            seen = probe_record(res, capgen.sha256_text(ev_text))["affected"]
+            recorded = probe_rec.get("affected") or {}
+            if seen != recorded:
+                new_, gone = sorted(set(seen) - set(recorded)), sorted(set(recorded) - set(seen))
+                changed = sorted(c for c in set(seen) & set(recorded) if seen[c] != recorded[c])
+                bad.append("installed tool versions disagree with tool_probe.json, so the registry's statuses do not describe this environment (Rule 3)")
+                if new_ or changed:
+                    bad.append("  drift not recorded for: " + ", ".join(new_ + changed))
+                    bad += ["  " + ln for ln in probe_lines if ln.startswith(("AFFECTED", "   "))]
+                if gone:
+                    bad.append("  recorded drift no longer observed for: " + ", ".join(gone))
+                bad.append("  Rerun scripts/run_capability_tests.py --require-clean on a clean tree (new evidence with the newly observed versions), then "
+                           "`record-probe` and `generate`; `generate` alone cannot clear drift, and `record-probe` alone only records it (lowering the capability to unverified).")
+            elif recorded:
+                probe_lines.append("UNVERIFIED by recorded tool drift (Rule 3): " + ", ".join(sorted(recorded)))
     if bad or (warn and a.strict):
         print("FAIL:\n  " + "\n  ".join(bad + (["(strict) " + w for w in warn] if a.strict else [])), file=sys.stderr)
         return 1
@@ -160,6 +200,15 @@ def probe_tools(evmap: dict, tools: dict, evidence: dict, current: dict) -> dict
         if bad:
             affected.append(cid)
     return {"affected": affected, "capabilities": caps}
+
+
+def probe_record(res: dict, evidence_sha: str) -> dict:
+    """The deterministic, persisted form of a probe: only the capabilities that are NOT ok, per tool, bound to the evidence it was compared with."""
+    affected = {cid: {t: {"state": c["tools"][t]["state"], "recorded": c["tools"][t]["recorded"], "observed": c["tools"][t]["current"],
+                          "detail": c["tools"][t]["detail"]} for t in c["problems"]} for cid, c in res["capabilities"].items() if c["affected"]}
+    return {"schema": 1, "note": "outcome of `capability_registry.py record-probe`: tool versions observed when it ran versus evidence.json; "
+                                 "generated, never hand-edited; valid only for the evidence_sha256 below",
+            "evidence_sha256": evidence_sha, "affected": affected}
 
 
 def render_probe(res: dict) -> list:

@@ -38,6 +38,7 @@ comps = capgen.all_components(evmap, fx, root, man)
 ev = {"schema": 2, "results": {t["id"]: {"outcome": "passed"} for c in evmap["capabilities"].values() for t in c["tests"]},
       "components": comps, "environment": {"observed_tool_versions": {}, "python": "x"}}
 (d / "evidence.json").write_text(capgen.evidence_text(ev))
+(d / "tool_probe.json").write_text(capgen.probe_text({"schema": 1, "evidence_sha256": capgen.sha256_text(capgen.evidence_text(ev)), "affected": {}}))
 '''
 
 

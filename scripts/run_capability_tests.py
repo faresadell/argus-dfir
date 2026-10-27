@@ -175,6 +175,11 @@ def main(argv) -> int:
     if only:
         return 0
     comps = capgen.all_components(evmap, fixtures, ROOT, manifest)
+    bad = [t for t, r in results.items() if r["outcome"] != "passed"]
+    if bad:     # Rule 3: the recorded baseline is replaced only by a fully successful run; a failing rerun never overwrites it
+        print(f"{len(results)} test(s): {len(results) - len(bad)} passed, {len(bad)} not passed; capabilities/evidence.json and provenance.json were NOT written "
+              f"(the previous baseline is kept): " + ", ".join(sorted(bad)), file=sys.stderr)
+        return 1
     evidence = {"schema": 2, "results": results, "components": comps,
                 "environment": {"observed_tool_versions": observe_tools(), "python": ".".join(platform.python_version_tuple()[:2])}}
     (ROOT / "capabilities" / "evidence.json").write_text(capgen.evidence_text(evidence))
@@ -182,8 +187,7 @@ def main(argv) -> int:
         "schema": 1, "note": "volatile facts about the evidence run; not covered by evidence_sha256",
         "run_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **src, "require_clean": require_clean,
         "python": platform.python_version(), "platform": platform.platform(), "tests": prov}, sort_keys=True, indent=1) + "\n")
-    bad = [t for t, r in results.items() if r["outcome"] != "passed"]
-    print(f"{len(results)} test(s): {len(results) - len(bad)} passed, {len(bad)} not passed")
+    print(f"{len(results)} test(s): {len(results)} passed, 0 not passed")
     return 0
 
 

@@ -219,6 +219,8 @@ class Cli(unittest.TestCase):
         ev = json.loads((self.d / "evidence.json").read_text())
         ev["environment"]["observed_tool_versions"]["mke2fs"] = {"version": "1.48.0"}
         (self.d / "evidence.json").write_text(capgen.evidence_text(ev))
+        self.assertEqual(self.run_main("generate")[0], 1, "a probe record made for the old evidence must be refused")
+        self.assertEqual(self.run_main("record-probe", observe=lambda: cur)[0], 0)
         self.assertEqual(self.run_main("generate")[0], 0)
         rc, out, err = self.run_main("check", "--probe-tools", observe=lambda: cur)
         self.assertEqual(rc, 0, err)
@@ -265,7 +267,8 @@ class NoHostProbingInTheLoader(unittest.TestCase):
         comps = capgen.all_components(EVMAP, json.loads((CAP / "fixtures.json").read_text()), ROOT, json.loads((CAP / "dependencies.json").read_text()))
         fx = json.loads((CAP / "fixtures.json").read_text())
         with mock.patch("shutil.which", return_value=None), mock.patch.dict("os.environ", {"PATH": "/nonexistent"}):
-            text = capgen.registry_text(capgen.build_registry(EVMAP, fx, et, EV, comps))
+            pt = (CAP / "tool_probe.json").read_text()
+            text = capgen.registry_text(capgen.build_registry(EVMAP, fx, et, EV, comps, json.loads(pt), pt))
         self.assertEqual(text, (CAP / "registry.json").read_text())
 
 
