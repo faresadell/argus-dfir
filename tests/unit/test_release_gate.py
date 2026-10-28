@@ -240,6 +240,93 @@ class UnverifiedPolicy(Gate):
         self.assertEqual(json.loads(out[out.index("{"):])["unverified_accepted"], [])
 
 
+class FailedAndUnsupportedPolicy(Gate):
+    """POLICY: `failed` is never waivable (not even with --allow-unverified); `unverified` is waivable; `unsupported` is a declared state, reported as such and
+    never promoted or confused with `failed`. No status is rewritten or hidden by the gate."""
+
+    def fail_a_test_of(self, cid):
+        ev = json.loads((self.d / "evidence.json").read_text())
+        evmap = json.loads((self.d / "evidence_map.json").read_text())
+        tid = evmap["capabilities"][cid]["tests"][0]["id"]
+        ev["results"][tid]["outcome"] = "failed"
+        (self.d / "evidence.json").write_text(capgen.evidence_text(ev))
+
+    def blocked_lines(self, err):
+        return {ln.split("RELEASE BLOCKED")[1].split(": ", 1)[1].split(" is ")[0]: ln for ln in err.splitlines() if "RELEASE BLOCKED" in ln}
+
+    def test_a_failed_capability_is_rejected_with_and_without_the_flag_and_no_receipt_is_written(self):
+        self.fail_a_test_of(Q)
+        self.record_and_generate(self.env())
+        self.assertEqual(self.statuses()[Q], "failed")
+        before = self.snap()
+        for argv in (("release-check",), ("release-check", "--allow-unverified")):
+            with self.subTest(argv=argv):
+                rc, out, err = self.run_main(*argv, "--receipt", str(self.tmp / "no-receipt.json"))
+                self.assertEqual(rc, 1)
+                self.assertEqual(set(self.blocked_lines(err)), {Q})
+                self.assertIn("never waivable", err)
+                self.assertNotIn("RELEASE-CHECK PASSED", out)
+        self.assertFalse((self.tmp / "no-receipt.json").exists())
+        self.assertEqual(self.snap(), before, "the gate never rewrites a status")
+        self.assertEqual(self.statuses()[Q], "failed", "a failed capability is never presented as unverified or tested")
+
+    def test_mixed_failed_and_drifted_unverified_capabilities_the_flag_waives_only_the_unverified_ones(self):
+        self.fail_a_test_of(Q)
+        self.record_and_generate(self.env(mke2fs="1.48.0"))
+        self.assertEqual(self.statuses(), {Q: "failed", F: "unverified", P: "unverified", M: "unverified", X: "tested"})
+        rc, _, err = self.run_main("release-check", cur=self.env(mke2fs="1.48.0"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(set(self.blocked_lines(err)), {Q, F, P, M}, "without the flag every non-tested capability blocks, each named")
+        rc, out, err = self.run_main("release-check", "--allow-unverified", cur=self.env(mke2fs="1.48.0"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(set(self.blocked_lines(err)), {Q}, "with the flag only the failed capability blocks")
+        self.assertEqual(self.statuses(), {Q: "failed", F: "unverified", P: "unverified", M: "unverified", X: "tested"})
+
+    def test_once_the_failure_is_fixed_the_unverified_drift_can_be_accepted_and_is_reported_truthfully(self):
+        self.record_and_generate(self.env(mke2fs="1.48.0"))
+        rc, out, err = self.run_main("release-check", "--allow-unverified", "--receipt", str(self.tmp / "r.json"), cur=self.env(mke2fs="1.48.0"))
+        self.assertEqual(rc, 0, err)
+        rec = json.loads((self.tmp / "r.json").read_text())
+        self.assertEqual(rec["unverified_accepted"], sorted({F, P, M}))
+        self.assertEqual(rec["statuses"], {F: "unverified", P: "unverified", M: "unverified", X: "tested", Q: "tested"})
+        self.assertEqual(rec["statuses"], self.statuses())
+        view = capabilities.load(self.d)
+        self.assertEqual({c["capability"]: c["status"] for c in view.capabilities}, rec["statuses"], "the API view says the same as the receipt")
+
+    def test_unverified_from_stale_evidence_is_also_rejected_by_default_and_waivable_and_never_shown_as_tested(self):
+        ev = json.loads((self.d / "evidence.json").read_text())
+        ev["components"][X]["test_code"] = "0" * 64
+        (self.d / "evidence.json").write_text(capgen.evidence_text(ev))
+        self.record_and_generate(self.env())
+        self.assertEqual(self.statuses()[X], "unverified")
+        rc, _, err = self.run_main("release-check")
+        self.assertEqual(rc, 1)
+        self.assertIn("stale_evidence", self.blocked_lines(err)[X])
+        rc, out, err = self.run_main("release-check", "--allow-unverified")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out[out.index("{"):])["statuses"][X], "unverified")
+
+    def test_unsupported_is_reported_as_declared_never_promoted_and_never_a_failure(self):
+        evmap = json.loads((self.d / "evidence_map.json").read_text())
+        evmap["capabilities"][X]["unsupported"] = "declared unsupported for this test"
+        (self.d / "evidence_map.json").write_text(json.dumps(evmap, indent=1, sort_keys=True) + "\n")
+        self.record_and_generate(self.env())
+        self.assertEqual(self.statuses()[X], "unsupported")
+        rc, out, err = self.run_main("release-check")
+        self.assertEqual(rc, 0, err)
+        rec = json.loads(out[out.index("{"):])
+        self.assertEqual(rec["unsupported_declared"], [X])
+        self.assertEqual(rec["statuses"][X], "unsupported")
+        self.assertEqual(rec["unverified_accepted"], [])
+        # a declared-unsupported capability does not mask a failure elsewhere, with or without the flag
+        self.fail_a_test_of(Q)
+        self.record_and_generate(self.env())
+        for argv in (("release-check",), ("release-check", "--allow-unverified")):
+            rc, _, err = self.run_main(*argv)
+            self.assertEqual(rc, 1)
+            self.assertEqual(set(self.blocked_lines(err)), {Q})
+
+
 class Revalidation(Gate):
     def test_status_is_restored_only_by_tests_then_record_probe_then_generate_and_the_gate_then_passes(self):
         cur = self.env(fls="4.15.0")

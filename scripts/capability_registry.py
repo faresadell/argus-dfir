@@ -17,8 +17,8 @@
                                     Read-only. Probing is NOT part of `generate` or of loading.
   capability_registry.py release-check
                                     THE authoritative release gate, no optional flags needed: `check --strict` (which always probes the installed tools)
-                                    plus the release policy: a capability that is `unverified`/`failed` (tool drift, stale evidence, failed test) BLOCKS the
-                                    release unless `--allow-unverified` acknowledges it. On success it prints a receipt binding the evidence, tool-probe and
+                                    plus the release policy: an `unverified` capability (tool drift, stale evidence) BLOCKS the release unless `--allow-unverified`
+                                    acknowledges it; a `failed` capability ALWAYS blocks it (the flag cannot waive it); `unsupported` is reported as declared. On success it prints a receipt binding the evidence, tool-probe and
                                     registry sha256 and the observed tool versions (`--receipt FILE` also writes it). `generate` and the loader never gate.
   capability_registry.py record-probe
                                     The only writer of tool_probe.json: observe the installed tools, compare with evidence.json (never touched) and record the
@@ -42,7 +42,7 @@ def main(argv=None, observe=None) -> int:
     ap.add_argument("--dir", default=None)
     ap.add_argument("--strict", action="store_true", help="check: provenance warnings (dirty tree, unknown commit, undetected tools) fail the check")
     ap.add_argument("--probe-tools", action="store_true", help="check: compare the installed tool versions with the recorded evidence (see the module doc)")
-    ap.add_argument("--allow-unverified", action="store_true", help="release-check: accept a release that contains capabilities that are unverified/failed, listing them")
+    ap.add_argument("--allow-unverified", action="store_true", help="release-check: accept `unverified` capabilities (listed in the receipt); never accepts `failed`")
     ap.add_argument("--receipt", default=None, help="release-check: also write the receipt (JSON) to this path (outside capabilities/)")
     a = ap.parse_args(argv)
     if (a.allow_unverified or a.receipt) and a.command != "release-check":
@@ -152,10 +152,17 @@ def main(argv=None, observe=None) -> int:
                 probe_lines.append("UNVERIFIED by recorded tool drift (Rule 3): " + ", ".join(sorted(recorded)))
     blocked = {}
     if release and not bad:
-        blocked = {cid: c for cid, c in reg["capabilities"].items() if c["status"] in ("unverified", "failed") and not (evmap["capabilities"][cid].get("unsupported"))}
+        # POLICY (docs/spec/CAPABILITY_REGISTRY.md, "Release gate"): `tested`+ is eligible; `unverified` is rejected unless --allow-unverified; `failed` is NEVER
+        # waivable; `unsupported` is a declared state of the capability contract: it is reported as such, never promoted, and never treated as failed.
+        caps_ = reg["capabilities"]
+        failed = {cid: c for cid, c in caps_.items() if c["status"] == "failed"}
+        blocked = {cid: c for cid, c in caps_.items() if c["status"] == "unverified"}
+        for cid, c in sorted(failed.items()):
+            bad.append(f"RELEASE BLOCKED (never waivable, not even with --allow-unverified): {cid} is failed ({', '.join(r['code'] for r in c['reasons']) or 'no reason recorded'}); "
+                       "fix the failing test(s) and rerun the evidence (tests -> record-probe -> generate)")
         if blocked and not a.allow_unverified:
             for cid, c in sorted(blocked.items()):
-                bad.append(f"RELEASE BLOCKED: {cid} is {c['status']} ({', '.join(r['code'] for r in c['reasons']) or 'no reason recorded'}); "
+                bad.append(f"RELEASE BLOCKED: {cid} is unverified ({', '.join(r['code'] for r in c['reasons']) or 'no reason recorded'}); "
                            "revalidate (tests -> record-probe -> generate) or accept it explicitly with --allow-unverified")
     if bad or (warn and a.strict):
         print("FAIL:\n  " + "\n  ".join(bad + (["(strict) " + w for w in warn] if a.strict else [])), file=sys.stderr)
@@ -170,7 +177,7 @@ def main(argv=None, observe=None) -> int:
                    "evidence_sha256": capgen.sha256_text(ev_text), "tool_probe_sha256": capgen.sha256_text(probe_txt), "registry_sha256": sha,
                    "tools_observed": {t: (v or {}).get("version") for t, v in sorted(current.items())},
                    "statuses": {cid: c["status"] for cid, c in sorted(reg["capabilities"].items())},
-                   "unverified_accepted": sorted(blocked), "note": "an unsigned statement of what this run checked; it proves nothing about who ran it"}
+                   "unverified_accepted": sorted(blocked), "unsupported_declared": sorted(c for c, v in reg["capabilities"].items() if v["status"] == "unsupported"), "note": "an unsigned statement of what this run checked; it proves nothing about who ran it"}
         out = json.dumps(receipt, sort_keys=True, indent=1) + "\n"
         print("RELEASE-CHECK PASSED" + (f" with {len(blocked)} accepted unverified capability(ies): " + ", ".join(sorted(blocked)) if blocked else ""))
         print(out, end="")
