@@ -15,6 +15,11 @@
                                     Exit 1 if the observation disagrees with the recorded probe in either direction (unrecorded drift, or recorded drift that
                                     is gone); exit 0 with an UNVERIFIED line if drift is recorded and the registry already says `unverified`.
                                     Read-only. Probing is NOT part of `generate` or of loading.
+  capability_registry.py release-check
+                                    THE authoritative release gate, no optional flags needed: `check --strict` (which always probes the installed tools)
+                                    plus the release policy: a capability that is `unverified`/`failed` (tool drift, stale evidence, failed test) BLOCKS the
+                                    release unless `--allow-unverified` acknowledges it. On success it prints a receipt binding the evidence, tool-probe and
+                                    registry sha256 and the observed tool versions (`--receipt FILE` also writes it). `generate` and the loader never gate.
   capability_registry.py record-probe
                                     The only writer of tool_probe.json: observe the installed tools, compare with evidence.json (never touched) and record the
                                     affected capabilities, bound to evidence.json's sha256. `generate` then lowers exactly those to `unverified`; it refuses
@@ -32,12 +37,23 @@ from pathlib import Path
 def main(argv=None, observe=None) -> int:
     """`observe`: tests inject a function returning {tool: {"version"|"reason"}}; by default scripts/run_capability_tests.observe_tools of the checkout."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("generate", "check", "record-probe"))
+    ap.add_argument("command", choices=("generate", "check", "record-probe", "release-check"))
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     ap.add_argument("--dir", default=None)
     ap.add_argument("--strict", action="store_true", help="check: provenance warnings (dirty tree, unknown commit, undetected tools) fail the check")
     ap.add_argument("--probe-tools", action="store_true", help="check: compare the installed tool versions with the recorded evidence (see the module doc)")
+    ap.add_argument("--allow-unverified", action="store_true", help="release-check: accept a release that contains capabilities that are unverified/failed, listing them")
+    ap.add_argument("--receipt", default=None, help="release-check: also write the receipt (JSON) to this path (outside capabilities/)")
     a = ap.parse_args(argv)
+    if (a.allow_unverified or a.receipt) and a.command != "release-check":
+        print("FAIL: --allow-unverified and --receipt belong to release-check", file=sys.stderr)
+        return 2
+    release = a.command == "release-check"
+    if release:
+        a.command = "check"
+        a.strict = True
+    if a.strict:        # a strict (release) check ALWAYS observes the installed tools: there is no strict mode without the probe
+        a.probe_tools = True
     if a.probe_tools and a.command != "check":
         print("FAIL: --probe-tools is a check option; generation never probes host tools (use `record-probe` to record an observation)", file=sys.stderr)
         return 2
@@ -134,6 +150,13 @@ def main(argv=None, observe=None) -> int:
                            "`record-probe` and `generate`; `generate` alone cannot clear drift, and `record-probe` alone only records it (lowering the capability to unverified).")
             elif recorded:
                 probe_lines.append("UNVERIFIED by recorded tool drift (Rule 3): " + ", ".join(sorted(recorded)))
+    blocked = {}
+    if release and not bad:
+        blocked = {cid: c for cid, c in reg["capabilities"].items() if c["status"] in ("unverified", "failed") and not (evmap["capabilities"][cid].get("unsupported"))}
+        if blocked and not a.allow_unverified:
+            for cid, c in sorted(blocked.items()):
+                bad.append(f"RELEASE BLOCKED: {cid} is {c['status']} ({', '.join(r['code'] for r in c['reasons']) or 'no reason recorded'}); "
+                           "revalidate (tests -> record-probe -> generate) or accept it explicitly with --allow-unverified")
     if bad or (warn and a.strict):
         print("FAIL:\n  " + "\n  ".join(bad + (["(strict) " + w for w in warn] if a.strict else [])), file=sys.stderr)
         return 1
@@ -142,6 +165,17 @@ def main(argv=None, observe=None) -> int:
     print(f"OK registry.json {sha} (consistency only: unsigned files do not prove the recorded tests ran)")
     for ln in probe_lines:
         print(ln)
+    if release:
+        receipt = {"schema": 1, "command": "release-check", "result": "pass",
+                   "evidence_sha256": capgen.sha256_text(ev_text), "tool_probe_sha256": capgen.sha256_text(probe_txt), "registry_sha256": sha,
+                   "tools_observed": {t: (v or {}).get("version") for t, v in sorted(current.items())},
+                   "statuses": {cid: c["status"] for cid, c in sorted(reg["capabilities"].items())},
+                   "unverified_accepted": sorted(blocked), "note": "an unsigned statement of what this run checked; it proves nothing about who ran it"}
+        out = json.dumps(receipt, sort_keys=True, indent=1) + "\n"
+        print("RELEASE-CHECK PASSED" + (f" with {len(blocked)} accepted unverified capability(ies): " + ", ".join(sorted(blocked)) if blocked else ""))
+        print(out, end="")
+        if a.receipt:
+            Path(a.receipt).write_text(out)
     return 0
 
 
