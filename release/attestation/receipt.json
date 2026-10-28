@@ -1,0 +1,26 @@
+{
+ "command": "release-check",
+ "evidence_sha256": "349ee8391597cb380642a50d441424506228ee6468f6bd879282baa8de6d9c2c",
+ "note": "an unsigned statement of what this run checked; it proves nothing about who ran it",
+ "registry_sha256": "defcae6947f8110d261df23288a3a7dfe47de23c43f6892808f380bb64edffdf",
+ "result": "pass",
+ "schema": 1,
+ "statuses": {
+  "disk.sleuthkit.fls_listing": "tested",
+  "disk.sleuthkit_fls_partition.listing": "tested",
+  "disk.sleuthkit_mmls.mbr_table": "tested",
+  "metadata.exiftool.extract": "tested",
+  "structure.qpdf.json": "tested"
+ },
+ "tool_probe_sha256": "1b3e5be57f06751a13b34481a008d09c213f7c1deec3a044ca8334f0a9a74cda",
+ "tools_observed": {
+  "debugfs": "1.47.0",
+  "exiftool": "13.59",
+  "fls": "4.14.0",
+  "mke2fs": "1.47.0",
+  "mmls": "4.14.0",
+  "qpdf": "11.9.0"
+ },
+ "unsupported_declared": [],
+ "unverified_accepted": []
+}
