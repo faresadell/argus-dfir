@@ -153,8 +153,13 @@ def collect_package(pkg: str, spec: dict) -> list:
     return ents
 
 
+def tp_host_root(cfg: dict, tp_root: str) -> Path:
+    """Where a non-package component lives on the lock machine: an absolute path (abs_root) or a directory under --thirdparty-root."""
+    return Path(cfg["abs_root"]) if "abs_root" in cfg else Path(tp_root) / cfg["root"]
+
+
 def collect_thirdparty(name: str, cfg: dict, tp_root: str, spec: dict) -> list:
-    root = Path(tp_root) / cfg["root"]
+    root = tp_host_root(cfg, tp_root)
     if not root.is_dir():
         raise SystemExit(f"FAIL: {root} does not exist (use --thirdparty-root)")
     ents = []
@@ -258,8 +263,9 @@ def resolve_closure(spec: dict, tp_root: str):
         for rel, e in entries.items():
             if e["o"].startswith("thirdparty:"):
                 name = e["o"].split(":")[1]
-                host_of[rel] = str(Path(tp_root) / spec["thirdparty"][name]["root"] / rel[len(spec["thirdparty"][name]["dest"]) + 1:])
+                host_of[rel] = str(tp_host_root(spec["thirdparty"][name], tp_root) / rel[len(spec["thirdparty"][name]["dest"]) + 1:])
         have = set(packages)
+        included_hosts = {os.path.realpath(h) for r, h in host_of.items() if entries[r]["o"].startswith("thirdparty:")}
         need = {}
         for rel, e in entries.items():
             if e["t"] != "f":
@@ -267,6 +273,8 @@ def resolve_closure(spec: dict, tp_root: str):
             hp = host_of.get(rel)
             if hp and is_elf(hp):
                 for lib in ldd_paths(hp):
+                    if os.path.realpath(lib) in included_hosts:
+                        continue        # a library shipped inside an included third-party component (e.g. Pillow's wheel libraries)
                     cand, pkg = normalise_owner_lookup(owners, lib)
                     if pkg is None:
                         raise SystemExit(f"FAIL: library {lib} needed by {rel} is not owned by any package")
@@ -333,7 +341,7 @@ def write_tar(entries: dict, spec: dict, tp_root: str, dest: Path) -> str:
                         o = e["o"]
                         if o.startswith("thirdparty:"):
                             cfg = spec["thirdparty"][o.split(":")[1]]
-                            host = str(Path(tp_root) / cfg["root"] / rel[len(cfg["dest"]) + 1:])
+                            host = str(tp_host_root(cfg, tp_root) / rel[len(cfg["dest"]) + 1:])
                         else:
                             host = "/" + rel
                         with open(host, "rb") as f:
@@ -345,6 +353,8 @@ def tp_source_hashes(spec: dict, tp_root: str) -> dict:
     res = {}
     for name, cfg in spec["thirdparty"].items():
         rec = {"source_note": cfg["source"]}
+        if "version" in cfg:
+            rec["version"] = cfg["version"]
         if "source_tarball" in cfg:
             p = Path(tp_root) / cfg["source_tarball"]
             rec["source_tarball_sha256"] = sha256_file(str(p)) if p.is_file() else None
