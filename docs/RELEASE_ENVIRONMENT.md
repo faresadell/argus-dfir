@@ -11,7 +11,7 @@ Status: NOT production-ready. This file says what the environment establishes, w
 | mke2fs, debugfs | 1.47.0 | Ubuntu package `e2fsprogs` 1.47.0-2.4~exp1ubuntu4.1 | same |
 | fls, mmls (The Sleuth Kit) | 4.14.0 | built from `tsk.tgz` on the lock machine | sha256 of the source tarball and of every installed file |
 | ExifTool | 13.59 | tree installed on the lock machine (no tarball kept) | sha256 of every file only |
-| Python | 3.13.16 | package `python3.13` 3.13.16-1+noble1 (a third-party apt archive, not the Ubuntu archive) | package version + file digests |
+| Python | 3.13.16 | package `python3.13` 3.13.16-1+noble1 (the `+noble1` suffix suggests a third-party archive; its origin cannot be verified here) | package version + file digests |
 | Pillow 12.3.0, reportlab 5.0.1, charset-normalizer 3.5.1 | pip | installed on the lock machine | sha256 of every file; NOT tracked by the Capability Registry |
 
 Pillow and reportlab were not declared anywhere: running the mapped tests in the container failed until they were added (two ExifTool tests). Another undeclared dependency could still exist in tests the capability map does not run.
