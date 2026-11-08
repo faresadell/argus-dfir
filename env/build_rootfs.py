@@ -28,7 +28,7 @@ SPEC = HERE / "spec.json"
 LOCK = HERE / "rootfs.lock.json"
 MANIFEST_IN_IMAGE = "etc/argus-env/manifest.json"
 DEFAULT_THIRDPARTY = "/home/claude/thirdparty"
-STATIC_DIRS = {"proc": 0o755, "sys": 0o755, "dev": 0o755, "tmp": 0o1777, "work": 0o777, "repo": 0o755, "root": 0o700, "run": 0o755,
+STATIC_DIRS = {"envspec": 0o755, "proc": 0o755, "sys": 0o755, "dev": 0o755, "tmp": 0o1777, "work": 0o777, "repo": 0o755, "root": 0o700, "run": 0o755,
                "etc/argus-env": 0o755, "opt": 0o755}
 STATIC_LINKS = {"bin": "usr/bin", "sbin": "usr/sbin", "lib": "usr/lib", "lib64": "usr/lib64", "usr/bin/python3": "python3.13"}
 STATIC_FILES = {

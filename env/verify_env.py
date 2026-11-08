@@ -17,7 +17,7 @@ import os
 import stat
 import sys
 
-SKIP_TOP = {"proc", "sys", "dev", "tmp", "work", "repo", "run"}      # mount points / runtime scratch
+SKIP_TOP = {"proc", "sys", "dev", "tmp", "work", "repo", "envspec", "run"}      # mount points / runtime scratch
 RUNTIME_FILES = {"etc/hostname", "etc/hosts", "etc/resolv.conf", "etc/mtab", ".dockerenv"}
 MANIFEST = "etc/argus-env/manifest.json"
 

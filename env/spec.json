@@ -69,6 +69,30 @@
    "dest": "usr/local/lib/python3.13/dist-packages/pillow.libs",
    "version": "12.3.0",
    "source": "Pillow 12.3.0 wheel contents (pip) installed on the lock machine; builds the JPEG/PNG fixtures of the exiftool tests; NOT among the six tracked tools, so its version is pinned here but NOT observed by the Capability Registry"
+  },
+  "reportlab": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/reportlab",
+   "dest": "usr/local/lib/python3.13/dist-packages/reportlab",
+   "version": "5.0.1",
+   "source": "reportlab 5.0.1 (pip) installed on the lock machine; needed by tests/support_files.py (make_pdf: reportlab, which needs charset-normalizer and Pillow); NOT among the six tracked tools, so pinned here but NOT observed by the Capability Registry"
+  },
+  "reportlab-dist-info": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/reportlab-5.0.1.dist-info",
+   "dest": "usr/local/lib/python3.13/dist-packages/reportlab-5.0.1.dist-info",
+   "version": "5.0.1",
+   "source": "reportlab-5.0.1.dist-info 5.0.1 (pip) installed on the lock machine; needed by tests/support_files.py (make_pdf: reportlab, which needs charset-normalizer and Pillow); NOT among the six tracked tools, so pinned here but NOT observed by the Capability Registry"
+  },
+  "charset-normalizer": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/charset_normalizer",
+   "dest": "usr/local/lib/python3.13/dist-packages/charset_normalizer",
+   "version": "3.5.1",
+   "source": "charset_normalizer 3.5.1 (pip) installed on the lock machine; needed by tests/support_files.py (make_pdf: reportlab, which needs charset-normalizer and Pillow); NOT among the six tracked tools, so pinned here but NOT observed by the Capability Registry"
+  },
+  "charset-normalizer-dist-info": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/charset_normalizer-3.5.1.dist-info",
+   "dest": "usr/local/lib/python3.13/dist-packages/charset_normalizer-3.5.1.dist-info",
+   "version": "3.5.1",
+   "source": "charset_normalizer-3.5.1.dist-info 3.5.1 (pip) installed on the lock machine; needed by tests/support_files.py (make_pdf: reportlab, which needs charset-normalizer and Pillow); NOT among the six tracked tools, so pinned here but NOT observed by the Capability Registry"
   }
  },
  "tools": {
@@ -102,5 +126,5 @@
   "usr/lib/ssl/cert.pem"
  ],
  "allowed_dangling_note": "etc/rmt (tar: the rmt binary is in package rmt, not installed) and usr/lib/ssl/cert.pem (needs ca-certificates, deliberately absent: the environment has no network and trusts no CA); both stay dangling inside the image",
- "dependency_note": "Pillow is a fixture-builder dependency of tests/support_files.py (make_jpeg/make_png) that the registry's tools.json does not track; the registry would not notice a Pillow change"
+ "dependency_note": "Pillow, reportlab and charset-normalizer are fixture-builder Python dependencies of tests/support_files.py that the registry's tools.json does not track; the registry would not notice a change of them. They were found by running the mapped tests in the container, not by static analysis, so another undeclared dependency could still exist in tests the capability map does not run"
 }
