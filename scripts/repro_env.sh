@@ -13,7 +13,9 @@
 # The container is a reproducibility aid, NOT a security boundary (it needs CAP_SYS_ADMIN because the tool runner calls `unshare --net`), and nothing here stops a
 # push to master. Needs: docker (daemon running), python3, git. The image is built from a tar of files already installed here; nothing is pulled.
 set -euo pipefail
+invoked_from="$PWD"   # relative --repo/--workdir/--key paths are relative to where the command was typed
 cd "$(dirname "$0")/.."
+abs() { case "$1" in /*) printf %s "$1" ;; *) printf %s "$invoked_from/$1" ;; esac; }
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 workdir="${TMPDIR:-/tmp}/argus-repro"
 repo="$PWD"   # the checkout mounted read-only at /repo (gate, repro); the env/ files always come from THIS checkout
@@ -21,10 +23,10 @@ extra=()
 key=""; identity="argus-release"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --workdir) workdir="${2:-}"; shift 2 ;;
-    --key) key="${2:-}"; shift 2 ;;
+    --workdir) workdir="$(abs "${2:-}")"; shift 2 ;;
+    --key) key="$(abs "${2:-}")"; shift 2 ;;
     --identity) identity="${2:-}"; shift 2 ;;
-    --repo) repo="$(cd "${2:-}" && pwd)"; shift 2 ;;
+    --repo) repo="$(cd "$(abs "${2:-}")" && pwd)"; shift 2 ;;
     --) shift; extra=("$@"); break ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
