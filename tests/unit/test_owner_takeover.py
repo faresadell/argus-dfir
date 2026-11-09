@@ -152,8 +152,11 @@ class TakeoverInTheContainer(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def script(self, *args, repo=None):
-        return sh(["bash", str(ROOT / "scripts/repro_env.sh"), *args, "--workdir", str(self.tmp / "w"), "--repo", str(repo or self.clone)], cwd=ROOT, timeout=900)
+    def script(self, cmd, *args, post=(), repo=None):
+        """repro_env.sh CMD [script options] --workdir W --repo R [-- gate options]"""
+        tail = ["--", *post] if post else []
+        return sh(["bash", str(ROOT / "scripts/repro_env.sh"), cmd, *args, "--workdir", str(self.tmp / "w"), "--repo", str(repo or self.clone), *tail],
+                  cwd=ROOT, timeout=900)
 
     def test_01_attest_inside_the_container_then_gate_with_the_pinned_fingerprint(self):
         r = self.script("attest", "--key", str(self.priv), "--identity", "owner-test")
@@ -168,14 +171,14 @@ class TakeoverInTheContainer(unittest.TestCase):
         self.assertNotIn(body, r.stdout + r.stderr)
         sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A"], cwd=self.clone, check=True)
         sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "attestation"], cwd=self.clone, check=True)
-        g = self.script("gate", "--", "--trusted-fingerprint", self.fpr)
+        g = self.script("gate", post=("--trusted-fingerprint", self.fpr))
         self.assertEqual(g.returncode, 0, g.stdout + g.stderr)
         self.assertIn("RELEASE GATE PASSED", g.stdout)
 
     def test_02_the_revoked_sandbox_key_and_a_wrong_pin_do_not_pass(self):
         if not (self.clone / "release/attestation/manifest.json").exists():
             self.skipTest("depends on test_01 (NOT run)")
-        g = self.script("gate", "--", "--trusted-fingerprint", SANDBOX_FPR)
+        g = self.script("gate", post=("--trusted-fingerprint", SANDBOX_FPR))
         self.assertNotEqual(g.returncode, 0)
         self.assertNotIn("RELEASE GATE PASSED", g.stdout)
 
@@ -186,7 +189,7 @@ class TakeoverInTheContainer(unittest.TestCase):
         sh(["git", "clone", "-q", str(self.clone), str(d)], check=True)
         (d / "README.md").write_text((d / "README.md").read_text() + "\nx\n")
         sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "x"], cwd=d, check=True)
-        g = self.script("gate", "--", "--trusted-fingerprint", self.fpr, repo=d)
+        g = self.script("gate", post=("--trusted-fingerprint", self.fpr), repo=d)
         self.assertNotEqual(g.returncode, 0)
         self.assertNotIn("RELEASE GATE PASSED", g.stdout)
 
