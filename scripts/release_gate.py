@@ -8,6 +8,8 @@
   release_gate.py verify [--public-key FILE ...] [--trusted-fingerprint sha256:HEX ...] [--revoked-fingerprint sha256:HEX ...] [--allow-unverified]
                                                           THE release gate: the live `capability_registry.py release-check` AND the full attestation check.
                                                           Exit 0 only if both pass. Prints "RELEASE GATE PASSED" last, and only then.
+  release_gate.py trust-update [--public PEM --id ID] [--revoked-fingerprint sha256:HEX ...]
+                                                          (Phase 22) add a PUBLIC key to / revoke fingerprints in release/trust/trusted_keys.json; edits the file only
   release_gate.py check-attestation [same options]        the attestation check alone (no live tool probe). NOT the release gate.
 
 What a passing `verify` establishes: the committed tree is exactly the tree that was attested (content digest), the attested artifacts
@@ -441,6 +443,49 @@ def cmd_keygen(a) -> int:
     return 0
 
 
+def cmd_trust_update(a) -> int:
+    """Adds one public key to, and/or revokes fingerprints in, release/trust/trusted_keys.json. Edits the file only; commit it yourself."""
+    root = Path(a.root).resolve()
+    path = root / TRUST_FILE
+    cur = json.loads(read_limited(path, LIMITS[TRUST_FILE]))
+    load_trust(root)                                    # the current file must itself be valid before it is edited
+    revoke = list(dict.fromkeys(a.revoked_fingerprint))
+    for f in revoke:
+        if not FPR.match(f):
+            print("FAIL: a revoked fingerprint must look like sha256:<64 hex>", file=sys.stderr)
+            return 2
+    new_fpr = None
+    if a.public:
+        pem = read_limited(Path(a.public), LIMITS[TRUST_FILE])
+        if b"PRIVATE" in pem:
+            print("FAIL: that file contains private key material; pass the PUBLIC key (and keep the private one out of the repository)", file=sys.stderr)
+            return 2
+        new_fpr = pub_fingerprint(pem)                  # raises GateError unless it is an Ed25519 public key
+        if not a.id or not re.match(r"^[A-Za-z0-9._-]{1,64}$", a.id):
+            print("FAIL: --id (letters, digits, . _ -; at most 64) is required with --public", file=sys.stderr)
+            return 2
+        if new_fpr in set(cur["revoked"]) | set(revoke):
+            print(f"FAIL: {new_fpr} is revoked; a revoked key can never be trusted again", file=sys.stderr)
+            return 1
+        if any(k["fingerprint"] == new_fpr or k["id"] == a.id for k in cur["keys"]):
+            print("FAIL: that key or id is already in the trust file", file=sys.stderr)
+            return 1
+        cur["keys"].append({"id": a.id, "fingerprint": new_fpr, "public_key_pem": pem.decode("ascii")})
+    if not a.public and not revoke:
+        print("FAIL: trust-update needs --public and/or --revoked-fingerprint", file=sys.stderr)
+        return 2
+    cur["revoked"] = sorted(set(cur["revoked"]) | set(revoke))
+    if not [k for k in cur["keys"] if k["fingerprint"] not in set(cur["revoked"])]:
+        print("FAIL: this would leave no trusted, unrevoked key; add the new key in the same call", file=sys.stderr)
+        return 1
+    cur["keys"].sort(key=lambda k: k["id"])
+    path.write_text(json.dumps(cur, indent=1, sort_keys=True) + "\n")
+    load_trust(root)                                    # what was written must load
+    print(f"{TRUST_FILE} updated" + (f"; added {new_fpr}" if new_fpr else "") + (f"; revoked {', '.join(revoke)}" if revoke else "")
+          + ". Commit it, then attest. Record the fingerprint OUTSIDE the repository: that copy is the trust anchor.")
+    return 0
+
+
 def inside(path: Path, root: Path) -> bool:
     try:
         Path(os.path.realpath(path)).relative_to(root)
@@ -533,12 +578,13 @@ def gate(root, *, public_keys=None, pinned=None, revoked=None, allow_unverified=
 
 def main(argv=None, observe=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("keygen", "attest", "verify", "check-attestation"))
+    ap.add_argument("command", choices=("keygen", "attest", "verify", "check-attestation", "trust-update"))
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     ap.add_argument("--key", help="attest: path of the private key (outside the repository)")
     ap.add_argument("--identity", default="argus-release")
     ap.add_argument("--private", help="keygen: where to write the private key")
     ap.add_argument("--public", help="keygen: where to write the public key")
+    ap.add_argument("--id", default=None, help="trust-update: id of the key being added")
     ap.add_argument("--allow-unverified", action="store_true")
     ap.add_argument("--public-key", action="append", default=[], help="verify: trusted public key (PEM) supplied out of band; replaces the repository's keys")
     ap.add_argument("--trusted-fingerprint", action="append", default=[], help="verify: pin the accepted signer (sha256:<hex>); can be repeated")
@@ -552,6 +598,8 @@ def main(argv=None, observe=None) -> int:
                 print("FAIL: keygen needs --private and --public", file=sys.stderr)
                 return 2
             return cmd_keygen(a)
+        if a.command == "trust-update":
+            return cmd_trust_update(a)
         if a.command == "attest":
             if not a.key:
                 print("FAIL: attest needs --key", file=sys.stderr)
