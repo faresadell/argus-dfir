@@ -47,17 +47,25 @@ Only `repro` runs the tests. Its result is "the regenerated outputs are identica
 - Reproducing the outputs does not make the tests meaningful, does not protect plugins, and does not prevent a push to `master` (not branch-protected; no CI workflow exists).
 - The Phase 20 attestation binds the content of the commit it was made for. Any later commit (including Phase 21) has no valid attestation until the owner signs it.
 
-## Taking over the signing key (owner action)
-The key in `release/trust/trusted_keys.json` was generated in a build sandbox. Do not rely on it.
+## Taking over the signing key (owner action; Phase 22 tooling)
+The key in `release/trust/trusted_keys.json` was generated in a build sandbox. Do not rely on it: whoever had access to that sandbox could have used it. The private key of the real release key must be created by you, on a machine you control, and must never pass through a chat, a CI log or this repository. Nothing in this project can do that step for you.
+You need on your machine: `git` (a full clone, not shallow), `docker`, `python3`, `openssl` 3.x, and the exact checkout you want to release. You do NOT need ExifTool, qpdf, Sleuth Kit or e2fsprogs: the signing runs inside the pinned container. (Today the image can only be built on the lock machine; on any other machine `build` refuses, so run the signing step on a machine that has the image, or see "Limits".)
 ```
 umask 077
-mkdir -p ~/argus-release-keys                       # OUTSIDE the repository
+mkdir -p ~/argus-release-keys                                   # OUTSIDE the repository
 python3 -I scripts/release_gate.py keygen --private ~/argus-release-keys/release.key --public ~/argus-release-keys/release.pub
-openssl pkey -pubin -in ~/argus-release-keys/release.pub -outform DER | sha256sum    # your fingerprint is sha256:<this hex>
+# prints your fingerprint (sha256:<hex>); write it down somewhere that is NOT this repository: that copy is the trust anchor
+python3 -I scripts/release_gate.py trust-update --public ~/argus-release-keys/release.pub --id owner-1 \
+    --revoked-fingerprint sha256:6c4a6c9b67364b508e847a14f76538217dc8f0c162fff9156effc0bb018361d7
+git commit -am "trust the owner release key, revoke the sandbox key"
+scripts/repro_env.sh attest --key ~/argus-release-keys/release.key --identity owner-1     # signs INSIDE the container; the key is mounted read-only, never printed
+git add release/attestation && git commit -m "release attestation"
+scripts/repro_env.sh gate -- --trusted-fingerprint sha256:<your fingerprint>               # must end with RELEASE GATE PASSED
 ```
-1. Keep `release.key` on a machine you control (ideally offline or in a hardware-backed store); back it up; never commit, paste or log it.
-2. Record the fingerprint somewhere that is not this repository (your password manager, a signed message, a document only you edit). That out-of-band copy is the trust anchor.
-3. In a commit on the release branch: add `release.pub` to `release/trust/trusted_keys.json`, list the sandbox key's fingerprint (`sha256:6c4a6c9b67364b508e847a14f76538217dc8f0c162fff9156effc0bb018361d7`) under `revoked`, and commit.
-4. Sign the release commit and commit the result: `python3 -I scripts/release_gate.py attest --key ~/argus-release-keys/release.key`, then commit `release/attestation/`.
-5. Verify with the pinned fingerprint, never with the repository's trust file alone: `scripts/repro_env.sh gate -- --trusted-fingerprint sha256:<yours>` (or `scripts/ci_release.sh -- --trusted-fingerprint sha256:<yours>`).
-Rotation or compromise: generate a new pair, add the new public key, put the old fingerprint in `revoked`, re-attest, and update the out-of-band record.
+`trust-update` accepts only Ed25519 public keys, refuses private-key files, duplicates, a re-added revoked key, and a result with no trusted key; it edits the file and nothing else. `attest` refuses a key inside the repository, an untrusted or revoked key, a dirty tree (only `release/attestation/` may differ) and a failing live `release-check`. After the attestation commit nothing else may change: any further commit (even documentation) needs a new attestation.
+Keep `release.key` offline or in a hardware-backed store and back it up; if it is lost, generate a new pair and repeat the steps (add the new key, revoke the old fingerprint, re-attest, update your out-of-band record). If it is compromised, revoke it the same way and treat every attestation signed with it as untrusted.
+
+## What is still not solved
+- No owner key exists in the repository yet: until you run the steps above, no commit after Phase 20 has an attestation and the gate refuses it by design.
+- No CI workflow: a GitHub runner has neither the lock machine's installed packages nor network access to an upstream source that this project has verified, so the image cannot be rebuilt there (`build` would refuse), and the build-from-pulled-sources route that would allow it was not designed or tested. The GitHub API also reports `master` as unprotected and refuses to configure protection on this plan, so no automation could block a direct push anyway.
+- The image can only be built on the lock machine's package set today. A portable build (from pinned upstream sources fetched over the network and checked against published hashes) is a separate piece of work.

@@ -123,3 +123,5 @@ The release ships `capabilities/`; the required release artifacts are `registry.
 
 **Reproducible evidence environment (Phase 21).** `scripts/repro_env.sh build|verify|gate|repro|all` rebuilds the tool environment offline from `env/rootfs.lock.json`, verifies it inside a container, runs the release gate there, and regenerates the evidence to compare it with the committed files. It establishes that the environment equals the lock and that the registry outputs reproduce byte for byte (provenance.json excepted); it does not prove the tests are meaningful, does not make the lock's sources upstream-verified, and cannot stop a push to master. Owner key takeover and the full limits: `docs/RELEASE_ENVIRONMENT.md`.
 
+**Owner key takeover (Phase 22).** `release_gate.py trust-update` and `scripts/repro_env.sh attest` let the owner replace the sandbox key and sign a release without installing the tools; the key must be generated and kept by the owner (never in the repository, a chat or a log) and its fingerprint recorded outside the repository. Steps and limits: `docs/RELEASE_ENVIRONMENT.md`.
+
