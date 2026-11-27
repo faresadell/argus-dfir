@@ -846,6 +846,23 @@ class EvidenceService:
         t["event_chain_valid"] = self.repo.verify_engine_task_chain(task_id)
         return t
 
+    @requires(Permission.ENGINE_SUBMIT)
+    def engine_run_pending(self, principal: Principal, max_requests: int = 1) -> list:
+        """Runs up to `max_requests` queued requests in THIS process, then returns (bounded: never a daemon). Every request was authorised at
+        submission and is re-verified per attempt against its requester, so the caller of this method gains no access it did not already have."""
+        if isinstance(max_requests, bool) or not isinstance(max_requests, int) or not 1 <= max_requests <= 100:
+            raise ValidationError("max_requests must be 1..100")
+        from .engine.runtime import EngineRunner
+        agents, tools = self.engine_registries()
+        runner = EngineRunner(self.repo, agents, tools, self.engine_services(), owner=f"cli:{principal.actor_id}"[:100], clock=self.clock)
+        done = []
+        for _ in range(max_requests):
+            rid = runner.run_next()
+            if rid is None:
+                break
+            done.append(self._engine_request_view(rid))
+        return done
+
     @requires(Permission.ENGINE_SUBMIT, "engine_request", "request_id")
     def cancel_engine_request(self, principal: Principal, request_id: str) -> dict:
         self.repo.request_engine_cancel(request_id, at=self.clock(), actor=principal.actor_id)

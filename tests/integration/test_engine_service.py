@@ -191,3 +191,19 @@ class RealExecution(EngineServiceBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunPendingAndCli(EngineServiceBase):
+    def test_run_pending_is_bounded_and_runs_real_work(self):
+        a = self.submit(evidence_tasks(self.rec.id))
+        b = self.submit(evidence_tasks(self.rec.id))
+        done = self.svc.engine_run_pending(self.examiner, 1)
+        self.assertEqual([d["status"] for d in done], ["completed"])
+        self.assertEqual(self.svc.get_engine_request(self.examiner, b["id"])["status"], "queued")          # the bound was respected
+        self.assertEqual(len(self.svc.engine_run_pending(self.examiner, 5)), 1)
+        self.assertEqual(self.svc.engine_run_pending(self.examiner, 5), [])
+        for bad in (0, 101, True, "1"):
+            with self.assertRaises(ValidationError):
+                self.svc.engine_run_pending(self.examiner, bad)
+        with self.assertRaises(AuthorizationError):
+            self.svc.engine_run_pending(self.admin, 1)

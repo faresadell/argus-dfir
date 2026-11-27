@@ -179,6 +179,8 @@ def main(argv=None) -> int:
         g.add_argument("--subject", required=True, help="subject id of the user (not the username)")
     mb = sub.add_parser("members", parents=[common]); mb.add_argument("--case", required=True)
     sub.add_parser("tools", parents=[common])
+    sub.add_parser("engine-agents", parents=[common]); sub.add_parser("engine-tools", parents=[common])
+    er = sub.add_parser("engine-run", parents=[common]); er.add_argument("--max-requests", type=int, default=1)
     an = sub.add_parser("analyze", parents=[common]); an.add_argument("--evidence", required=True)
     an.add_argument("--tool", default="exiftool")
     rn = sub.add_parser("runs", parents=[common]); rn.add_argument("--evidence", required=True)
@@ -287,6 +289,14 @@ def main(argv=None) -> int:
             _out(svc.case_members(principal, a.case))
         elif a.cmd == "tools":
             _out(svc.tool_status())
+        elif a.cmd == "engine-agents":
+            _out(svc.engine_list_agents(principal))
+        elif a.cmd == "engine-tools":
+            _out(svc.engine_list_tools(principal))
+        elif a.cmd == "engine-run":
+            done = svc.engine_run_pending(principal, a.max_requests)
+            _out([{"id": r["id"], "status": r["status"]} for r in done])
+            return 0 if all(r["status"] == "completed" for r in done) else 2
         elif a.cmd == "analyze":
             run = svc.run_analysis(principal, a.evidence, a.tool)
             _out(run)
