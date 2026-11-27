@@ -71,6 +71,7 @@ JOB_TABLES = ("analysis_jobs", "analysis_job_events", "analysis_run_provenance",
               "worker_status_events", "analysis_job_inputs")
 GRAPH_TABLES = ("graph_requests", "graph_runs", "artifacts", "artifact_sources", "entities", "entity_artifacts", "relationships",
                 "relationship_support")
+ENGINE_TABLES = ("engine_requests", "engine_tasks", "engine_task_events")
 PHASE3_TABLES = ("case_access_events", "analysis_runs", "observations", "findings", "finding_observations",
                  "finding_reviews", "reports")
 
@@ -85,7 +86,7 @@ class MigrationRunnerTests(PgBase):
             digest = __import__("hashlib").sha256(f.read_bytes()).hexdigest()
             expected.append(f"{int(f.name[:4])}|{f.name}|{digest}")
         self.assertEqual(out.strip().splitlines(), expected)
-        self.assertEqual(len(expected), 9)
+        self.assertEqual(len(expected), 10)
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skip   0001_initial.sql", r.stdout)
@@ -97,7 +98,8 @@ class MigrationRunnerTests(PgBase):
         self.assertIn("skip   0007_graph_relationship_support.sql", r.stdout)
         self.assertIn("skip   0008_analysis_job_inputs.sql", r.stdout)
         self.assertIn("skip   0009_raw_output_crosscheck_stream.sql", r.stdout)
-        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "9")
+        self.assertIn("skip   0010_engine.sql", r.stdout)
+        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "10")
 
     def test_modified_applied_migration_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -140,7 +142,7 @@ class SchemaObjectsTests(PgBase):
     def test_tables_triggers_and_indexes_exist(self):
         tables = set(self.ok("SELECT tablename FROM pg_tables WHERE schemaname='public'").split())
         self.assertEqual(tables, {"cases", "evidence_items", "integrity_checks", "custody_events", "audit_log",
-                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES))
+                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES))
         triggers = set(self.ok("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal").split())
         for t in ("custody_events_append_only", "custody_events_no_truncate", "audit_log_append_only",
                   "audit_log_no_truncate", "integrity_checks_append_only", "integrity_checks_no_truncate",

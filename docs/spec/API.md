@@ -75,6 +75,14 @@ and send the header itself.
 | GET | `/v1/cases/{case_id}/relationships` | Bearer | Correlations (not proof of causation); each cites its rule and supporting artifacts | - |
 | GET | `/v1/relationships/{relationship_id}` | Bearer | A relationship with supporting artifacts and sources | - |
 | GET | `/v1/cases/{case_id}/timeline` | Bearer | Deterministic, bounded timeline: dated entries in explicit order, undated/uncertain listed apart (not causation) | - |
+| GET | `/v1/engine/agents` | Bearer | Registered agents with their declared capabilities, schemas and status (only agents that really exist) | - |
+| GET | `/v1/engine/tools` | Bearer | Registered tools: schemas, permission requirements, restrictions and current availability | - |
+| GET | `/v1/engine/tools/{tool_id}/status` | Bearer | Availability of one tool (available / degraded / unavailable) with the reason | - |
+| POST | `/v1/cases/{case_id}/engine/requests` | Bearer | Submit an investigation request (task graph); recorded only, executed by the engine runner | rate:sensitive, pre-check before body |
+| GET | `/v1/cases/{case_id}/engine/requests` | Bearer | Execution history of the case (newest first) | - |
+| GET | `/v1/engine/requests/{request_id}` | Bearer | Status of a request, its tasks and, when finished, the consolidated result | - |
+| POST | `/v1/engine/requests/{request_id}/cancel` | Bearer | Ask for cancellation; the runner stops running tasks and cancels the rest | rate:sensitive, pre-check before body |
+| GET | `/v1/engine/tasks/{task_id}` | Bearer | One task: state, result, error and its hash-chained event history | - |
 
 Jobs: `POST /v1/evidence/{id}/analyses` validates, authorizes and **enqueues** a durable job (`202`); it executes nothing.
 A separate worker process claims it (see `docs/spec/WORKER.md`). Poll `GET /v1/jobs/{job_id}`; status is one of `queued`,
