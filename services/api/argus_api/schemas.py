@@ -481,3 +481,143 @@ class GraphStatusOut(BaseModel):
     latest_run: Optional[GraphRunOut]
     freshness: Optional[dict[str, Any]]
     row_counts: dict[str, Any]
+
+
+# ---- agent & tool engine (Phase 23) -------------------------------------------------------------------------------------
+class EngineRefIn(In):
+    node: str = Field(min_length=1, max_length=64)
+    path: str = Field(default="", max_length=256, description="JSON pointer into that task's result, e.g. /output/value; empty = whole result")
+
+
+class EngineTaskIn(In):
+    node: str = Field(min_length=1, max_length=64, description="Name of this task inside the request (letters, digits, _ . : -)")
+    capability: str = Field(min_length=3, max_length=100, description="A capability declared by at least one registered agent (see GET /v1/engine/agents)")
+    inputs: dict[str, Any] = Field(default_factory=dict, description="Validated against the capability's input schema")
+    depends_on: list[str] = Field(default_factory=list, max_length=64)
+    input_refs: dict[str, EngineRefIn] = Field(default_factory=dict, description="Parameters filled from a dependency's result at run time")
+    condition: Optional[dict[str, Any]] = Field(default=None, description="{node, path, equals|exists}: when false the task is cancelled (condition_not_met)")
+    tools: list[str] = Field(default_factory=list, max_length=16, description="Tool ids this task is allowed to call. Default: none (deny by default)")
+    permissions: list[str] = Field(default_factory=list, max_length=32, description="Permissions delegated to this task; may not exceed the requester's own")
+    timeout_s: Optional[float] = Field(default=None, gt=0, le=900)
+    max_attempts: Optional[int] = Field(default=None, ge=1, le=3)
+
+
+class EngineRequestIn(In):
+    tasks: list[EngineTaskIn] = Field(min_length=1, max_length=64)
+    evidence_ids: list[str] = Field(default_factory=list, max_length=256, description="Evidence of THIS case the tasks may touch (the scope)")
+    targets: list[str] = Field(default_factory=list, max_length=64, description="Authorised network/web targets for intrusive tools (exact host/origin or CIDR)")
+    authorize_intrusive: bool = False
+    authorization_reason: str = Field(default="", max_length=500)
+
+
+REQUEST_MODELS.append(EngineRequestIn)
+
+
+class EngineTaskSummaryOut(Out):
+    id: str
+    node: str
+    capability: str
+    state: str
+    agent_id: Optional[str] = None
+    attempt: int
+    max_attempts: int
+    timeout_s: float
+    error_code: Optional[str] = None
+    error_message: Optional[str] = None
+    depends_on: list[str]
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+
+
+class EngineRequestOut(Out):
+    """`status`: queued | running | completed | failed | cancelled. `result` (once finished) is the consolidated result: findings (evidence-backed),
+    hypotheses (never presented as findings), observations, indicators, evidence references, warnings and errors, each tagged with its source task."""
+    id: str
+    case_id: str
+    requested_by: str
+    requested_at: str
+    status: str
+    cancel_requested: bool
+    finished_at: Optional[str] = None
+    params: Optional[dict[str, Any]] = None
+    result: Optional[dict[str, Any]] = None
+    tasks: list[EngineTaskSummaryOut] = []
+
+
+class EngineRequestListItemOut(Out):
+    id: str
+    case_id: str
+    requested_by: str
+    requested_at: str
+    status: str
+    cancel_requested: bool
+    finished_at: Optional[str] = None
+
+
+class EngineEventOut(Out):
+    seq: int
+    at: str
+    actor: str
+    event: str
+    details: dict[str, Any]
+    entry_hash: str
+    prev_hash: str
+
+
+class EngineTaskOut(Out):
+    id: str
+    request_id: str
+    case_id: str
+    node: str
+    capability: str
+    state: str
+    attempt: int
+    max_attempts: int
+    timeout_s: float
+    agent_id: Optional[str] = None
+    spec: dict[str, Any]
+    result: Optional[dict[str, Any]] = None
+    error_code: Optional[str] = None
+    error_message: Optional[str] = None
+    created_at: str
+    updated_at: str
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    events: list[EngineEventOut]
+    event_chain_valid: bool
+
+
+class EngineAgentOut(Out):
+    id: str
+    name: str
+    version: str
+    description: str
+    status: str
+    ai_assisted: bool
+    permissions: list[str]
+    max_concurrency: int
+    capabilities: list[dict[str, Any]]
+
+
+class EngineToolOut(Out):
+    id: str
+    name: str
+    version: str
+    description: str
+    capabilities: list[str]
+    permissions: list[str]
+    intrusive: bool
+    input_schema: dict[str, Any]
+    output_schema: dict[str, Any]
+    timeout_s: float
+    restrictions: dict[str, Any]
+    availability: str
+    availability_detail: str
+    validation_status: str
+
+
+class EngineToolStatusOut(Out):
+    id: str
+    version: str
+    status: str
+    detail: str

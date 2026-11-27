@@ -502,6 +502,40 @@ def h_timeline(c: Ctx):
     return S.TimelineOut.model_validate(t).model_dump(mode="json")
 
 
+# ---- agent & tool engine (Phase 23) --------------------------------------------------------------------------------
+def h_engine_agents(c: Ctx):
+    return _list(S.EngineAgentOut, c.svc.engine_list_agents(c.principal, c.query.get("capability") or None))
+
+
+def h_engine_tools(c: Ctx):
+    return _list(S.EngineToolOut, c.svc.engine_list_tools(c.principal, c.query.get("capability") or None))
+
+
+def h_engine_tool_status(c: Ctx):
+    return S.EngineToolStatusOut.model_validate(c.svc.engine_tool_status(c.principal, c.params["tool_id"])).model_dump(mode="json")
+
+
+def h_engine_submit(c: Ctx):
+    req = c.body.model_dump(exclude_unset=True)
+    return S.EngineRequestOut.model_validate(c.svc.submit_engine_request(c.principal, c.params["case_id"], req)).model_dump(mode="json")
+
+
+def h_engine_requests(c: Ctx):
+    return _list(S.EngineRequestListItemOut, c.svc.list_engine_requests(c.principal, c.params["case_id"], _int_q(c.query, "limit", 50)))
+
+
+def h_engine_request_get(c: Ctx):
+    return S.EngineRequestOut.model_validate(c.svc.get_engine_request(c.principal, c.params["request_id"])).model_dump(mode="json")
+
+
+def h_engine_cancel(c: Ctx):
+    return S.EngineRequestOut.model_validate(c.svc.cancel_engine_request(c.principal, c.params["request_id"])).model_dump(mode="json")
+
+
+def h_engine_task_get(c: Ctx):
+    return S.EngineTaskOut.model_validate(c.svc.get_engine_task(c.principal, c.params["task_id"])).model_dump(mode="json")
+
+
 E = Endpoint
 P = Permission
 ENDPOINTS: list[Endpoint] = [
@@ -644,4 +678,24 @@ ENDPOINTS: list[Endpoint] = [
              ("undated_offset", "0-100000"),
              ("cursor", "position token from paging.entries.next_cursor (instead of offset)"), ("undated_cursor", "same for the undated section"),
              ("include_history", "true: also superseded / source_unavailable artifacts (default false)"))),
+    # agent & tool engine
+    E("GET", "/v1/engine/agents", "engine_agents", "Registered agents with their declared capabilities, schemas and status (only agents that really exist)", "engine",
+      h_engine_agents, response=S.EngineAgentOut, is_list=True, query=(("capability", "only agents declaring this capability"),)),
+    E("GET", "/v1/engine/tools", "engine_tools", "Registered tools: schemas, permission requirements, restrictions and current availability", "engine",
+      h_engine_tools, response=S.EngineToolOut, is_list=True, query=(("capability", "only tools fulfilling this capability"),)),
+    E("GET", "/v1/engine/tools/{tool_id}/status", "engine_tool_status", "Availability of one tool (available | degraded | unavailable) with the reason", "engine",
+      h_engine_tool_status, response=S.EngineToolStatusOut),
+    E("POST", "/v1/cases/{case_id}/engine/requests", "engine_submit",
+      "Submit an investigation request (a task graph). The API validates and records it; execution happens in the engine runner, never in this process", "engine",
+      h_engine_submit, body=S.EngineRequestIn, status=202, response=S.EngineRequestOut, rate="sensitive",
+      precheck=(P.ENGINE_SUBMIT, "case", "case_id")),
+    E("GET", "/v1/cases/{case_id}/engine/requests", "engine_requests", "Execution history of the case (newest first)", "engine",
+      h_engine_requests, response=S.EngineRequestListItemOut, is_list=True, query=(("limit", "1-200, default 50"),)),
+    E("GET", "/v1/engine/requests/{request_id}", "engine_request_get", "Status of a request, its tasks and, when finished, the consolidated result", "engine",
+      h_engine_request_get, response=S.EngineRequestOut),
+    E("POST", "/v1/engine/requests/{request_id}/cancel", "engine_cancel", "Ask for cancellation; the runner stops running tasks and cancels the rest", "engine",
+      h_engine_cancel, body=S.EmptyIn, status=202, response=S.EngineRequestOut, rate="sensitive",
+      precheck=(P.ENGINE_SUBMIT, "engine_request", "request_id")),
+    E("GET", "/v1/engine/tasks/{task_id}", "engine_task_get", "One task: state, result, error and its full hash-chained event history", "engine",
+      h_engine_task_get, response=S.EngineTaskOut),
 ]
