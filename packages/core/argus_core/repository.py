@@ -18,6 +18,8 @@ _RAW_OUTPUTS_DDL = """CREATE TABLE IF NOT EXISTS run_raw_outputs(
   size_bytes INTEGER NOT NULL CHECK(size_bytes>=0), sha256 TEXT NOT NULL CHECK(length(sha256)=64),
   truncated INTEGER NOT NULL CHECK(truncated IN (0,1)), PRIMARY KEY(run_id, stream))"""
 
+from .repository_engine import ENGINE_DDL  # noqa: E402
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases(
   id TEXT PRIMARY KEY, name TEXT NOT NULL CHECK(length(name)>0), description TEXT NOT NULL,
@@ -356,6 +358,7 @@ class SqliteRepository(SqlRepositoryBase):
         try:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
+            c.executescript(ENGINE_DDL)
             self._upgrade_raw_stream_check(c)
             if "seq" not in [r[1] for r in c.execute("PRAGMA table_info(graph_runs)")]:   # database created by an earlier Phase 8 build
                 c.execute("ALTER TABLE graph_runs ADD COLUMN seq INTEGER NOT NULL DEFAULT 0")   # old rows keep 0: ordered by finished_at, id

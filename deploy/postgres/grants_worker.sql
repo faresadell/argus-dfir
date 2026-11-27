@@ -16,4 +16,9 @@ GRANT SELECT ON analysis_runs, analysis_run_provenance, run_raw_outputs TO argus
 -- Evidence graph (migration 0006): the worker reads recorded observations/requests and writes graph results (one transaction).
 GRANT SELECT ON observations, graph_requests TO argus_worker;
 GRANT SELECT, INSERT ON graph_runs, artifacts, artifact_sources, entities, entity_artifacts, relationships, relationship_support TO argus_worker;
+-- Agent & tool engine (migration 0010): the runner leases requests, moves tasks and appends events; it cannot create requests or tasks.
+GRANT SELECT ON engine_requests, engine_tasks TO argus_worker;
+GRANT SELECT, INSERT ON engine_task_events TO argus_worker;
+GRANT UPDATE (status, result_json, finished_at, lease_owner, lease_expires_at) ON engine_requests TO argus_worker;
+GRANT UPDATE (state, attempt, agent_id, result_json, error_code, error_message, updated_at, started_at, finished_at) ON engine_tasks TO argus_worker;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO argus_worker;

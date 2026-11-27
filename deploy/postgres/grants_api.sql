@@ -20,3 +20,6 @@ GRANT SELECT ON analysis_runs, observations, analysis_run_provenance, run_raw_ou
 GRANT SELECT, INSERT ON graph_requests TO argus_api;
 GRANT SELECT ON graph_runs, artifacts, artifact_sources, entities, entity_artifacts, relationships, relationship_support TO argus_api;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO argus_api;
+-- Agent & tool engine (migration 0010): the API creates requests/tasks and the creation events, and may only set the cancel flag.
+GRANT SELECT, INSERT ON engine_requests, engine_tasks, engine_task_events TO argus_api;
+GRANT UPDATE (cancel_requested) ON engine_requests TO argus_api;

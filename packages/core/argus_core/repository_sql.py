@@ -19,6 +19,7 @@ from .models import (JOB_ACTIVE, JOB_TERMINAL, JOB_TRANSITIONS, AnalysisJob, Ana
                      EvidenceRecord, Finding, FindingReview, JobView, Observation, RawOutput, ReportRecord,
                      RunProvenance, SessionRecord, UserRecord, retry_delay)
 from .repository_api import Appended
+from .repository_engine import EngineRepositoryMixin
 from .repository_graph import GraphRepositoryMixin
 
 
@@ -66,7 +67,7 @@ class _Tx:
         self.appended.append(("audit", seq, h))
 
 
-class SqlRepositoryBase(GraphRepositoryMixin):
+class SqlRepositoryBase(GraphRepositoryMixin, EngineRepositoryMixin):
     # ---- dialect hooks -----------------------------------------------------
     def _connect(self) -> Any:  # returns a connection in autocommit mode
         raise NotImplementedError
