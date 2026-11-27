@@ -92,7 +92,7 @@ class Indicator:
     basis: list = field(default_factory=list)
 
     def as_dict(self) -> dict:
-        d = {"type": self.type, "value": self.value}
+        d: dict = {"type": self.type, "value": self.value}
         if self.basis:
             d["basis"] = [b.as_dict() for b in self.basis]
         return d
