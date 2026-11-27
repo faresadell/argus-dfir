@@ -58,6 +58,15 @@ OPS = {
     "list_relationships": (Permission.GRAPH_READ, lambda t, p: t.svc.list_relationships(p, t.case.id)),
     "get_relationship": (Permission.GRAPH_READ, lambda t, p: t.svc.get_relationship(p, "no-such-relationship")),
     "graph_timeline": (Permission.GRAPH_READ, lambda t, p: t.svc.graph_timeline(p, t.case.id)),
+    "engine_list_agents": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_list_agents(p)),
+    "engine_list_tools": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_list_tools(p)),
+    "engine_tool_status": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_tool_status(p, "evidence.verify")),
+    "submit_engine_request": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.submit_engine_request(
+        p, t.case.id, {"tasks": [{"node": "d", "capability": "evidence.describe", "inputs": {"evidence_id": t.rec.id}}], "evidence_ids": [t.rec.id]})),
+    "get_engine_request": (Permission.ENGINE_READ, lambda t, p: t.svc.get_engine_request(p, t.ereq["id"])),
+    "list_engine_requests": (Permission.ENGINE_READ, lambda t, p: t.svc.list_engine_requests(p, t.case.id)),
+    "get_engine_task": (Permission.ENGINE_READ, lambda t, p: t.svc.get_engine_task(p, t.ereq["tasks"][0]["id"])),
+    "cancel_engine_request": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.cancel_engine_request(p, t.ereq["id"])),
     "create_user": (Permission.USER_MANAGE, lambda t, p: t.svc.create_user(p, "someone.new", "long enough pass", "examiner")),
     "list_users": (Permission.USER_MANAGE, lambda t, p: t.svc.list_users(p)),
     "set_user_role": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_role(p, "u-other", "examiner")),
@@ -84,7 +93,9 @@ EXPECTED = {
                  "run_analysis", "submit_analysis", "get_job", "get_job_events", "list_jobs", "cancel_job", "list_runs", "get_observations", "create_finding", "review_finding", "list_findings",
                  "generate_report", "get_report", "list_reports", "render_report_pdf", "change_password", "logout",
                  "whoami", "request_graph", "graph_request_status", "list_graph_runs", "list_artifacts", "get_artifact",
-                 "artifact_provenance", "graph_freshness", "get_memberships", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline"},
+                 "artifact_provenance", "graph_freshness", "get_memberships", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline",
+                 "engine_list_agents", "engine_list_tools", "engine_tool_status", "submit_engine_request", "get_engine_request",
+                 "list_engine_requests", "get_engine_task", "cancel_engine_request"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
               "revoke_case_access", "case_members"},
@@ -110,6 +121,8 @@ class AuthzBase(ServiceTestCase):
                                                ["obs-authz"])
         self.report = self.svc.generate_report(self.examiner, self.case.id)
         self.greq = self.svc.request_graph(self.examiner, self.case.id)
+        self.ereq = self.svc.submit_engine_request(self.examiner, self.case.id, {
+            "tasks": [{"node": "d", "capability": "evidence.describe", "inputs": {"evidence_id": self.rec.id}}], "evidence_ids": [self.rec.id]})
         self.norole = self.auth.authenticate({"username": "norole"})
         self.who = {"examiner": self.examiner, "admin": self.admin, "norole": self.norole}
 

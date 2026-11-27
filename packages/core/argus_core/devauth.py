@@ -49,3 +49,10 @@ class DevIdentityAuthenticator:
         u = self._users.get(principal.username)
         return bool(u) and not u["disabled"] and u["subject_id"] == principal.subject_id \
             and frozenset(u["roles"]) == frozenset(r.value for r in principal.roles)
+
+    def authz_state(self, subject_id: str):
+        """(roles, disabled) for a subject id, or None. Lets the Phase 23 engine re-check a requester it holds no credentials for."""
+        for u in self._users.values():
+            if u["subject_id"] == subject_id:
+                return tuple(u["roles"]), bool(u["disabled"])
+        return None

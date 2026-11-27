@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .anchors import AnchorLog, analyze as analyze_anchors
-from .auth import Authenticator, Permission, Principal
+from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
 from .analysis import AdapterRegistry, default_registry, identify, run_isolated
 from .analysis.filetype import KIND_EXT
@@ -74,7 +74,7 @@ class EvidenceService:
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
                  work_dir: Optional[str] = None, inprocess_analysis: bool = True, max_queued_jobs: int = 50,
                  job_max_attempts: int = 3, worker_report_ttl_s: int = 180,
-                 max_pending_graph: int = 20) -> None:
+                 max_pending_graph: int = 20, engine_agents=None, engine_tools=None, max_pending_engine: int = 50) -> None:
         if not isinstance(authenticator, Authenticator):
             raise AuthenticationError("an Authenticator is required (there is no anonymous mode)")
         self.repo, self.store, self.anchors, self.authenticator = repo, store, anchors, authenticator
@@ -84,6 +84,8 @@ class EvidenceService:
         self.inprocess_analysis, self.max_queued_jobs = inprocess_analysis, max_queued_jobs
         self.job_max_attempts, self.worker_report_ttl_s = job_max_attempts, worker_report_ttl_s
         self.max_pending_graph = max_pending_graph
+        self.max_pending_engine = max_pending_engine
+        self._engine_regs = (engine_agents, engine_tools) if engine_agents is not None and engine_tools is not None else None
         self._anchor_unjournaled: list = []          # anchor tuples that failed AND could not even be journaled (lost on process exit; detection remains)
         self._anchor_last_error: Optional[str] = None
         if hasattr(authenticator, "set_anchor"):
@@ -108,7 +110,8 @@ class EvidenceService:
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
         return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
 
-    _SCOPED = ("case", "evidence", "run", "finding", "report", "job", "graph_request", "artifact", "entity", "relationship")
+    _SCOPED = ("case", "evidence", "run", "finding", "report", "job", "graph_request", "artifact", "entity", "relationship",
+               "engine_request", "engine_task")
 
     def _case_of(self, kind: str, target: str) -> str:
         r = self.repo
@@ -126,6 +129,10 @@ class EvidenceService:
             return r.get_job(target).job.case_id
         if kind == "graph_request":
             return r.get_graph_request(target).case_id
+        if kind == "engine_request":
+            return r.get_engine_request(target)["case_id"]
+        if kind == "engine_task":
+            return r.get_engine_task(target)["case_id"]
         if kind == "artifact":
             return r.get_artifact(target).case_id
         if kind == "entity":
@@ -329,8 +336,12 @@ class EvidenceService:
     @requires(Permission.EVIDENCE_OPEN, "evidence", "evidence_id")
     def open_for_analysis(self, principal: Principal, evidence_id: str, purpose: str) -> Path:
         """Fail-closed gate: returns the read-only evidence path only after a fresh passing verification."""
-        actor = principal.actor_id
-        res = self.verify(principal, evidence_id, "pre_job")
+        return self._open_for_analysis_as(principal.actor_id, evidence_id, purpose)
+
+    def _open_for_analysis_as(self, actor: str, evidence_id: str, purpose: str) -> Path:
+        """The gate itself, for an already-authorized `actor` (a user's permission was checked by `open_for_analysis`; the Phase 23 engine
+        re-checks the requester's access before every attempt and then calls this with its own `engine:<id>` actor)."""
+        res = self.verify_as(actor, evidence_id, "pre_job")
         if res.result != "match" or res.state_after != "available":
             self._anchor(self.repo.append_audit(self.clock(), actor, "analysis_access_denied", "evidence",
                                                 evidence_id, {"purpose": purpose, "result": res.result,
@@ -554,10 +565,13 @@ class EvidenceService:
         """Verify -> identify -> run the tool on a private COPY -> verify again -> record. The original evidence is
         never handed to the tool. Results of a run whose post-check fails are discarded and the item is quarantined
         by `verify`."""
+        return self._run_analysis_as(principal.actor_id, evidence_id, tool)
+
+    def _run_analysis_as(self, actor: str, evidence_id: str, tool: str = "exiftool") -> AnalysisRun:
+        """`run_analysis` for an already-authorized `actor` string (see `_open_for_analysis_as`). Identical checks, copy, isolation and recording."""
         if not self.inprocess_analysis:
             raise ToolUnavailableError("in-process analysis is disabled in this deployment; submit a job "
                                        "(submit_analysis) and run an analysis worker")
-        actor = principal.actor_id
         rec = self.repo.get_evidence(evidence_id)
         try:
             adapter = self.registry.get(tool)
@@ -572,7 +586,7 @@ class EvidenceService:
         except ToolUnavailableError as e:
             self._reject_analysis(actor, evidence_id, tool, "tool_unavailable", detail=str(e)[:200])
             raise
-        path = self.open_for_analysis(principal, evidence_id, f"analysis:{tool}")  # pre-job verification, fail-closed
+        path = self._open_for_analysis_as(actor, evidence_id, f"analysis:{tool}")  # pre-job verification, fail-closed
         ft = identify(path, rec.original_filename)
         if not adapter.accepts(ft):
             self._reject_analysis(actor, evidence_id, tool, "unsupported_file_type", detected=ft.kind)
@@ -593,7 +607,7 @@ class EvidenceService:
                     dst.write(block)
             os.chmod(inp, 0o444)
             if copy_hash.hexdigest() != before:
-                self.verify(principal, evidence_id, "post_job")  # records the failure and quarantines
+                self.verify_as(actor, evidence_id, "post_job")  # records the failure and quarantines
                 self._reject_analysis(actor, evidence_id, tool, "evidence_changed_before_copy")
                 raise EvidenceIntegrityError(f"evidence {evidence_id} changed between verification and analysis")
             argv = adapter.build_argv(info, inp)
@@ -603,7 +617,7 @@ class EvidenceService:
                 early = adapter.parse_with_input(result, inp)
             shown_argv = [a.replace(work, "<private-copy-dir>") for a in result.argv
                           if not a.endswith("unshare") and a not in ("--net", "--")]
-        post = self.verify(principal, evidence_id, "post_job")
+        post = self.verify_as(actor, evidence_id, "post_job")
         finished = self.clock()
         parsed = None
         if post.result != "match":
@@ -710,6 +724,132 @@ class EvidenceService:
         return reporting.render_pdf(_json.loads(rp.content_json), rp.content_sha256)
 
 
+
+    # ---- agent & tool engine (Phase 23) ------------------------------------------------------------------------------------
+    # The API process only validates, plans and RECORDS a request (and a cancel flag). Execution is done by `engine.runtime.EngineRunner`, started
+    # by the CLI (`argus engine-run`) or an operator-run process, with this service's `engine_services()` as its access checker.
+    def engine_registries(self) -> tuple:
+        if self._engine_regs is None:
+            from .engine.builtin import default_engine
+            self._engine_regs = default_engine(self)
+        return self._engine_regs
+
+    def _engine_requester_permissions(self, principal: Principal) -> frozenset:
+        """The permission strings a requester may DELEGATE to a task: exactly the role permissions it holds (an auth `Permission` value)."""
+        return frozenset(p.value for p in Permission if principal.can(p))
+
+    def engine_services(self):
+        """Access checker for the runner: re-verifies the requester NOW (user still exists/enabled, still holds engine.submit, still a member
+        of the case, evidence still in the case) before every task attempt - the same rule the analysis worker applies to its requesters."""
+        from .engine.runtime import EngineServices
+        svc = self
+
+        class _Services(EngineServices):
+            def verify_requester(self, requested_by: str, case_id: str, evidence_ids: frozenset) -> None:
+                if not requested_by.startswith("user:"):
+                    raise AuthorizationError("requester is not a user")
+                subject = requested_by[len("user:"):]
+                state = None
+                try:
+                    roles, disabled = svc.repo.user_authz_state(subject)
+                    state = (roles, disabled)
+                except NotFoundError:
+                    hook = getattr(svc.authenticator, "authz_state", None)
+                    state = hook(subject) if callable(hook) else None
+                if state is None:
+                    raise AuthorizationError("requester not found")
+                roles, disabled = state
+                if disabled:
+                    raise AuthorizationError("requester disabled")
+                perms: set = set()
+                for r in roles:
+                    try:
+                        perms |= ROLE_PERMISSIONS.get(Role(r), frozenset())
+                    except ValueError:
+                        continue
+                if Permission.ENGINE_SUBMIT not in perms:
+                    raise AuthorizationError("requester lacks engine.submit")
+                if not svc.repo.has_case_access(case_id, requested_by):
+                    raise AuthorizationError("case access revoked")
+                for e in evidence_ids:
+                    if svc.repo.get_evidence(e).case_id != case_id:
+                        raise AuthorizationError("evidence is not in the case")
+        return _Services()
+
+    @requires(Permission.ENGINE_READ)
+    def engine_list_agents(self, principal: Principal, capability: Optional[str] = None) -> list:
+        agents, _ = self.engine_registries()
+        return [a.spec.describe(agents.status(a)["status"]) for a in agents.discover(capability)]
+
+    @requires(Permission.ENGINE_READ)
+    def engine_list_tools(self, principal: Principal, capability: Optional[str] = None) -> list:
+        _, tools = self.engine_registries()
+        return [tools.describe(s) for s in tools.discover(capability)]
+
+    @requires(Permission.ENGINE_READ)
+    def engine_tool_status(self, principal: Principal, tool_id: str) -> dict:
+        _, tools = self.engine_registries()
+        spec = tools.get(tool_id)
+        if spec is None:
+            raise NotFoundError("tool not found")
+        return {"id": tool_id, "version": spec.version, **tools.status(tool_id)}
+
+    @requires(Permission.ENGINE_SUBMIT, "case", "case_id")
+    def submit_engine_request(self, principal: Principal, case_id: str, request: dict) -> dict:
+        from .engine.orchestrator import plan
+        agents, tools = self.engine_registries()
+        try:
+            params, tasks = plan(request, case_id=case_id, requester_permissions=self._engine_requester_permissions(principal), agents=agents, tools=tools)
+        except ValidationError:
+            self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_request_rejected", "case", case_id, {"reason": "invalid"}))
+            raise
+        for e in params["scope"]["evidence_ids"]:      # evidence must exist IN THIS CASE; a foreign id looks like a missing one
+            try:
+                ok = self.repo.get_evidence(e).case_id == case_id
+            except NotFoundError:
+                ok = False
+            if not ok:
+                self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_request_rejected", "case", case_id,
+                                                    {"reason": "evidence_not_in_case"}))
+                raise ValidationError("evidence not found in this case")
+        rid = str(uuid.uuid4())
+        self._anchor(self.repo.create_engine_request(request_id=rid, case_id=case_id, requested_by=principal.actor_id, at=self.clock(),
+                                                     params=params, tasks=tasks, max_pending=self.max_pending_engine))
+        return self._engine_request_view(rid)
+
+    def _engine_request_view(self, request_id: str) -> dict:
+        req = self.repo.get_engine_request(request_id)
+        req.pop("lease_owner", None)
+        req.pop("lease_expires_at", None)
+        tasks = self.repo.list_engine_tasks(request_id)
+        req["tasks"] = [{"id": t["id"], "node": t["node"], "capability": t["capability"], "state": t["state"], "agent_id": t["agent_id"],
+                         "attempt": t["attempt"], "max_attempts": t["max_attempts"], "timeout_s": t["timeout_s"], "error_code": t["error_code"],
+                         "error_message": t["error_message"], "depends_on": t["spec"]["depends_on"], "started_at": t["started_at"],
+                         "finished_at": t["finished_at"]} for t in tasks]
+        return req
+
+    @requires(Permission.ENGINE_READ, "engine_request", "request_id")
+    def get_engine_request(self, principal: Principal, request_id: str) -> dict:
+        return self._engine_request_view(request_id)
+
+    @requires(Permission.ENGINE_READ, "case", "case_id")
+    def list_engine_requests(self, principal: Principal, case_id: str, limit: int = 50) -> list:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ValidationError("limit must be 1..200")
+        return [{k: v for k, v in r.items() if k not in ("params", "result", "lease_owner", "lease_expires_at")}
+                for r in self.repo.list_engine_requests(case_id, limit)]
+
+    @requires(Permission.ENGINE_READ, "engine_task", "task_id")
+    def get_engine_task(self, principal: Principal, task_id: str) -> dict:
+        t = self.repo.get_engine_task(task_id)
+        t["events"] = self.repo.engine_task_events(task_id)
+        t["event_chain_valid"] = self.repo.verify_engine_task_chain(task_id)
+        return t
+
+    @requires(Permission.ENGINE_SUBMIT, "engine_request", "request_id")
+    def cancel_engine_request(self, principal: Principal, request_id: str) -> dict:
+        self.repo.request_engine_cancel(request_id, at=self.clock(), actor=principal.actor_id)
+        return self._engine_request_view(request_id)
 
     # ---- evidence graph (Phase 8) -----------------------------------------------------------------------------------------
     # The API process only records a REQUEST; the correlation itself runs in the worker (argus_worker.graph). Every read below is
