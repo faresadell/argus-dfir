@@ -18,7 +18,12 @@ Status: implemented and tested on SQLite; PostgreSQL SQL verified, driver path N
 | Service/API | `service.py` (`engine_*`), `/v1/engine/*` | existing auth/RBAC/validation/rate conventions |
 
 ## Tools and agents that exist today
-Tools: `evidence.describe`, `evidence.verify`, `analysis.exiftool`, `analysis.qpdf`, `analysis.sleuthkit` (adapter tools run the existing pipeline `_run_analysis_as`: verify -> private copy -> isolated run -> verify -> record). A tool whose binary is missing, or whose mode is unsupported, is registered but reported `unavailable` and cannot be invoked. Partition adapters and every adapter tool when `inprocess_analysis` is off (the API deployment) are unavailable: **worker-job execution of adapters from the engine is not implemented.**
+Tools: `evidence.describe`, `evidence.verify`, `analysis.exiftool`, `analysis.qpdf`, `analysis.sleuthkit` (+ partition adapters, which need `partition_artifact_id`).
+**Execution path of `analysis.*` is chosen by deployment (`engine_adapter_mode`):**
+- `worker` (API deployments, `inprocess_analysis` off): the tool submits a REAL job to the existing durable queue **as the requesting user**, so the worker re-verifies that user (exists, enabled, role, case access) at its own boundary; before submitting, the engine checks `analysis.run` + case access itself. Retry/recovery adopts the job recorded in the task's `tool.job_submitted` event instead of submitting a second one; the queue's one-active-job-per-(evidence,tool,partition) rule is the second guard. The tool polls with bounded backoff (0.1-1 s) until the job is terminal, the task deadline, or cancellation. On cancel/timeout it cancels **only a job it created** (never one it attached to), and the runner waits a bounded grace for that cleanup before settling the task (no orphan jobs). Success requires job `succeeded` with a recorded run; failed/cancelled/queue-full never become success (`worker_job_failed`, `worker_job_cancelled`, `queue_full` retryable).
+- `inprocess` (CLI/dev): the existing pipeline `_run_analysis_as`. Partition adapters are worker-only.
+- `disabled`: every adapter tool is `disabled_by_policy`.
+Tool/API status values: `available`, `unavailable`, `missing_dependency` (binary absent per worker report / probe), `worker_unavailable` (no fresh worker report), `disabled_by_policy` (+ `degraded`). Only `available`/`degraded` tools are dispatched; a task naming any other status is rejected with the status in its message and no job is created.
 Agents: `evidence.agent` (describe, verify integrity), `analysis.agent` (one capability per adapter: `file.metadata.extract`, `pdf.structure.inspect`, `disk.filesystem.inspect`).
 Not implemented (architecture only allows them): memory, network, malware, threat-intel, timeline, web, code, reporting agents. No AI/LLM agent exists; `ai_assisted` is enforced (hypotheses only) for when one does.
 
@@ -47,8 +52,8 @@ Each task has an append-only hash-chained event log (`engine_task_events`), and 
 `engine_requests` (lease, cancel flag), `engine_tasks` (mutable: state, attempt, agent, result, error, timestamps; definition immutable by trigger), `engine_task_events`. No deletes. A dead runner's lease expires; the next claim recovers tasks stuck in validated/assigned/running: back to `queued`, or `failed (runner_lost)` when the started attempt was the last allowed; completed tasks are never re-run.
 
 ## Not verified / known limits
-- PostgreSQL: migration 0010 applied and its triggers exercised on a temporary PG16 server, grants files applied; the psycopg driver path of `EngineRepositoryMixin` was NOT run (no psycopg here). Worker-role grants for the engine runner are written but the runner has no split-role PG test.
-- exiftool and sleuthkit adapter paths were not executed here (binaries absent); qpdf was executed for real.
+- PostgreSQL: migration 0010 applied and its triggers exercised on a temporary PG16 server, grants files applied; the psycopg driver path of `EngineRepositoryMixin` was NOT run (no psycopg here). Engine-table privileges for API submitter / worker runner / read-only observer are tested on a real PG16 with `psql` + `SET ROLE` (tests/integration/test_postgres_engine_roles.py); the psycopg LOGIN-role path is not run here.
+- exiftool and sleuthkit adapter paths were not executed here (binaries absent); qpdf was executed for real, including through the worker queue (tests/integration/test_engine_worker.py; the worker backend there is the unsafe-local process runner unless runc is usable - not a sandbox).
 - Cancellation of a running tool is cooperative; a tool that ignores it is abandoned after the task timeout (the daemon thread cannot be killed; the cap above bounds the damage). Adapter tools are isolated by the existing `run_isolated` (killed on timeout).
 - No separate engine daemon/supervisor: the runner is started by an operator and exits.
 - Multi-request fairness/priorities do not exist (oldest first).

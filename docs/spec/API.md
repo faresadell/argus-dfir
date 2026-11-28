@@ -77,7 +77,7 @@ and send the header itself.
 | GET | `/v1/cases/{case_id}/timeline` | Bearer | Deterministic, bounded timeline: dated entries in explicit order, undated/uncertain listed apart (not causation) | - |
 | GET | `/v1/engine/agents` | Bearer | Registered agents with their declared capabilities, schemas and status (only agents that really exist) | - |
 | GET | `/v1/engine/tools` | Bearer | Registered tools: schemas, permission requirements, restrictions and current availability | - |
-| GET | `/v1/engine/tools/{tool_id}/status` | Bearer | Availability of one tool (available / degraded / unavailable) with the reason | - |
+| GET | `/v1/engine/tools/{tool_id}/status` | Bearer | Availability of one tool (available / degraded / unavailable / missing_dependency / worker_unavailable / disabled_by_policy) with the reason | - |
 | POST | `/v1/cases/{case_id}/engine/requests` | Bearer | Submit an investigation request (task graph); recorded only, executed by the engine runner | rate:sensitive, pre-check before body |
 | GET | `/v1/cases/{case_id}/engine/requests` | Bearer | Execution history of the case (newest first) | - |
 | GET | `/v1/engine/requests/{request_id}` | Bearer | Status of a request, its tasks and, when finished, the consolidated result | - |
