@@ -174,6 +174,20 @@ class EngineRoles(unittest.TestCase):
         self.ok("argus_worker", claim)
         self.assertEqual(self.value("SELECT state FROM analysis_job_events WHERE job_id='j1' ORDER BY id DESC LIMIT 1"), "running")
 
+    def test_fairness_claim_query_and_lease_release_work_for_the_worker_role_on_postgres(self):
+        """The exact SQL shapes of EngineRepositoryMixin.claim_engine_request (fairness ORDER BY) and release_engine_lease, as the worker role."""
+        c2 = "33333333-3333-4333-8333-333333333333"
+        self.sql(None, f"INSERT INTO cases VALUES ('{c2}','c2','d','user:u1','t');")
+        ins = "INSERT INTO engine_requests(id,case_id,requested_by,requested_at,status,params_json) VALUES ('{id}','{c}','user:u1','{t}','queued','{{}}')"
+        self.ok("argus_api", "; ".join([ins.format(id="a1", c=CASE, t="t1"), ins.format(id="a2", c=CASE, t="t2"), ins.format(id="b1", c=c2, t="t3")]))
+        pick = ("SELECT id FROM engine_requests WHERE status IN ('queued','running') AND (lease_owner IS NULL OR lease_expires_at<'t5') "
+                "ORDER BY (SELECT COUNT(*) FROM engine_requests q WHERE q.case_id=engine_requests.case_id AND q.status='running' AND q.lease_owner IS NOT NULL "
+                "AND q.lease_expires_at>='t5'), requested_at, id LIMIT 1")
+        self.assertEqual(self.ok("argus_worker", pick), "a1")
+        self.ok("argus_worker", "UPDATE engine_requests SET status='running', lease_owner='r1', lease_expires_at='t9' WHERE id='a1'")
+        self.assertEqual(self.ok("argus_worker", pick), "b1")                       # case 1 holds a lease: case 2 goes first
+        self.ok("argus_worker", "UPDATE engine_requests SET lease_owner=NULL, lease_expires_at=NULL WHERE id='a1' AND lease_owner='r1' AND status='running'")
+        self.assertEqual(self.ok("argus_worker", pick), "a1")                       # released: claimable at once again
 
 if __name__ == "__main__":
     unittest.main()

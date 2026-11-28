@@ -181,6 +181,8 @@ def main(argv=None) -> int:
     sub.add_parser("tools", parents=[common])
     sub.add_parser("engine-agents", parents=[common]); sub.add_parser("engine-tools", parents=[common])
     er = sub.add_parser("engine-run", parents=[common]); er.add_argument("--max-requests", type=int, default=1)
+    es = sub.add_parser("engine-serve", parents=[common]); es.add_argument("--max-requests", type=int, default=2); es.add_argument("--idle-poll", type=float, default=1.0)
+    es.add_argument("--drain", type=float, default=30.0)
     an = sub.add_parser("analyze", parents=[common]); an.add_argument("--evidence", required=True)
     an.add_argument("--tool", default="exiftool")
     rn = sub.add_parser("runs", parents=[common]); rn.add_argument("--evidence", required=True)
@@ -293,6 +295,13 @@ def main(argv=None) -> int:
             _out(svc.engine_list_agents(principal))
         elif a.cmd == "engine-tools":
             _out(svc.engine_list_tools(principal))
+        elif a.cmd == "engine-serve":
+            import signal
+            import threading
+            stop = threading.Event()
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                signal.signal(sig, lambda *_: stop.set())           # graceful: drain, then release unfinished requests for the next runner
+            _out(svc.engine_serve(principal, stop, max_requests=a.max_requests, idle_poll_s=a.idle_poll, drain_s=a.drain))
         elif a.cmd == "engine-run":
             done = svc.engine_run_pending(principal, a.max_requests)
             _out([{"id": r["id"], "status": r["status"]} for r in done])

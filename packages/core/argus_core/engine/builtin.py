@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional
 from ..auth import Permission
 from ..errors import AuthorizationError, EvidenceIntegrityError, NotFoundError, QueueFullError, ToolUnavailableError, ValidationError
 from .agents import Agent, AgentRegistry, AgentSpec, CapabilitySpec
-from .contracts import ExecutionContext, Task, TaskCancelled, TaskRejected, TaskTimedOut, ToolFailed, ToolUnavailable, TransientError
+from .contracts import SHUTDOWN_REASON, ExecutionContext, Task, TaskCancelled, TaskRejected, TaskTimedOut, ToolFailed, ToolUnavailable, TransientError
 from .results import EvidenceRef, Result
 from .tools import AVAILABLE, DEGRADED, UNAVAILABLE, ToolCall, ToolRegistry, ToolSpec
 
@@ -226,8 +226,8 @@ def _via_worker(svc: Any, call: ToolCall, p: Mapping[str, Any], name: str, parti
         emit("tool.job_submitted", {"tool": name, "job_id": job_id, "created": created, "evidence_id": ev, "partition": part})
 
     def cancel_ours(reason: str) -> None:
-        if not ours:
-            return                                # an identical job another request owns is never cancelled by us
+        if not ours or call.cancel.reason == SHUTDOWN_REASON:
+            return                                # a runner shutdown leaves the job for the next runner to adopt; an identical job another request owns is never cancelled by us
         try:
             svc._cancel_job_as(f"engine:{actor}"[:120], job_id)
             emit("tool.job_cancel_requested", {"job_id": job_id, "reason": reason})

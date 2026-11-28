@@ -16,6 +16,7 @@ from .hashchain import GENESIS, compute_entry_hash
 from .repository_api import Appended
 
 MAX_PENDING_REQUESTS = 200
+MAX_PENDING_PER_CASE = 25
 _SETTABLE = ("agent_id", "attempt", "result_json", "error_code", "error_message", "started_at", "finished_at")
 
 
@@ -107,7 +108,8 @@ class EngineRepositoryMixin:
 
     # ---- requests -----------------------------------------------------------------------------------------------------
     def create_engine_request(self, *, request_id: str, case_id: str, requested_by: str, at: str, params: Mapping[str, Any],
-                              tasks: list, max_pending: int = MAX_PENDING_REQUESTS) -> Appended:
+                              tasks: list, max_pending: int = MAX_PENDING_REQUESTS,
+                              max_pending_case: int = MAX_PENDING_PER_CASE) -> Appended:
         """`tasks`: [{"id","node","capability","spec":{...},"max_attempts","timeout_s"}]. All rows, task.created events and the audit entry
         commit together."""
         with self._tx() as tx:
@@ -117,6 +119,8 @@ class EngineRepositoryMixin:
             pend = tx.execute("SELECT COUNT(*) FROM engine_requests WHERE status IN ('queued','running')").fetchone()[0]
             if pend >= max_pending:
                 raise QueueFullError("too many pending engine requests")
+            if tx.execute("SELECT COUNT(*) FROM engine_requests WHERE case_id=? AND status IN ('queued','running')", (case_id,)).fetchone()[0] >= max_pending_case:
+                raise QueueFullError("too many pending engine requests for this case")        # one case cannot fill the whole queue
             tx.execute("INSERT INTO engine_requests(id,case_id,requested_by,requested_at,status,params_json) VALUES (?,?,?,?,'queued',?)",
                        (request_id, case_id, requested_by, at, _d(params)))
             tx.audit(at, requested_by, "engine_request_created", "engine_request", request_id,
@@ -179,16 +183,30 @@ class EngineRepositoryMixin:
 
     # ---- runner side ------------------------------------------------------------------------------------------------------
     def claim_engine_request(self, owner: str, *, now: str, expires_at: str, request_id: Optional[str] = None) -> Optional[str]:
+        """Next claimable request. Fairness: the case with the FEWEST currently-leased requests goes first (then oldest), so one busy case cannot
+        starve the others. A request whose lease expired (dead runner) is claimable again; the claimer then recovers its stuck tasks."""
         with self._tx() as tx:
             self._lock_jobs(tx.conn)
             sql = ("SELECT id,case_id FROM engine_requests WHERE status IN ('queued','running') AND (lease_owner IS NULL OR lease_expires_at<?)"
-                   + (" AND id=?" if request_id else "") + " ORDER BY requested_at,id LIMIT 1")
-            r = tx.execute(sql, (now, request_id) if request_id else (now,)).fetchone()
+                   + (" AND id=?" if request_id else "")
+                   + " ORDER BY (SELECT COUNT(*) FROM engine_requests q WHERE q.case_id=engine_requests.case_id AND q.status='running'"
+                     " AND q.lease_owner IS NOT NULL AND q.lease_expires_at>=?), requested_at, id LIMIT 1")
+            r = tx.execute(sql, (now, request_id, now) if request_id else (now, now)).fetchone()
             if r is None:
                 return None
             tx.execute("UPDATE engine_requests SET status='running', lease_owner=?, lease_expires_at=? WHERE id=?", (owner, expires_at, r[0]))
             tx.audit(now, owner, "engine_request_claimed", "engine_request", r[0], {"case_id": r[1]})
             return r[0]
+
+    def release_engine_lease(self, request_id: str, owner: str, *, at: str) -> bool:
+        """Graceful shutdown: give the request back WITHOUT finishing it, so another runner claims it at once (instead of after lease expiry) and
+        recovers its unfinished tasks. Only the current holder can release."""
+        with self._tx() as tx:
+            cur = tx.execute("UPDATE engine_requests SET lease_owner=NULL, lease_expires_at=NULL WHERE id=? AND lease_owner=? AND status='running'",
+                             (request_id, owner))
+            if cur.rowcount == 1:
+                tx.audit(at, owner, "engine_request_released", "engine_request", request_id, {})
+            return cur.rowcount == 1
 
     def renew_engine_lease(self, request_id: str, owner: str, *, expires_at: str) -> bool:
         with self._tx() as tx:

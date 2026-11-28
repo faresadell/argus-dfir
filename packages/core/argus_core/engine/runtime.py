@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from ..errors import ArgusError, AuthorizationError, LeaseLostError, NotFoundError, ValidationError
 from .agents import Agent, AgentRegistry
-from .contracts import (CancelToken, EngineError, ExecutionContext, Grant, OutputInvalid, Scope, Task, TaskCancelled, TaskRejected, TaskState,
+from .contracts import (SHUTDOWN_REASON, CancelToken, EngineError, ExecutionContext, Grant, OutputInvalid, Scope, Task, TaskCancelled, TaskRejected, TaskState,
                         TaskTimedOut, ToolUnavailable)
 from .orchestrator import consolidate
 from .results import Result, resolve_ref, validate_result
@@ -50,6 +50,9 @@ class EngineServices:
     def verify_requester(self, requested_by: str, case_id: str, evidence_ids: frozenset) -> None:
         """Raise if `requested_by` may no longer act on this case/evidence. The default denies: an engine with no access checker runs nothing."""
         raise ArgusError("no access verifier configured")
+
+
+SHUTDOWN_GRACE_S = 5.0
 
 
 class _Stop(Exception):
@@ -96,6 +99,7 @@ class EngineRunner:
         self._sem_lock = threading.Lock()
         self._abandoned: list = []
         self._tokens: dict = {}
+        self._shutdown = threading.Event()
 
     # ---- public ---------------------------------------------------------------------------------------------------------
     def run_next(self) -> Optional[str]:
@@ -114,6 +118,51 @@ class EngineRunner:
         self._drive(rid)
         return self.repo.get_engine_request(rid)
 
+    def serve(self, stop: threading.Event, *, max_requests: int = 2, idle_poll_s: float = 1.0, drain_s: float = 30.0) -> dict:
+        """Long-running loop (a daemon process): claims requests fairly while fewer than `max_requests` are in flight (bounded concurrency; each request
+        has its own runner so `max_parallel` tasks apply per request), sleeps `idle_poll_s` when idle (no busy loop), and on `stop` finishes claiming,
+        lets in-flight requests drain for `drain_s`, then releases the rest unfinished for the next runner (their worker jobs are adopted, not
+        cancelled). Returns counters. Crash recovery is the existing lease expiry; this adds nothing a crash does not already rely on."""
+        if not 1 <= max_requests <= 8:
+            raise ValidationError("max_requests must be 1..8")
+        live: list = []                                  # (thread, runner)
+        stats = {"claimed": 0, "released": 0, "errors": 0}
+        seq = 0
+
+        def drive(child: "EngineRunner", rid: str) -> None:
+            try:
+                child._drive(rid)
+            except LeaseLostError:
+                pass                                     # another runner owns it now
+            except BaseException:                        # noqa: BLE001 - never let a request kill the daemon; the lease expires and it is recovered
+                stats["errors"] += 1
+        while not stop.is_set():
+            live = [x for x in live if x[0].is_alive()]
+            claimed = None
+            if len(live) < max_requests:
+                seq += 1
+                child = EngineRunner(self.repo, self.agents, self.tools, self.services, owner=f"{self.owner}/{seq}"[:120], clock=self.clock,
+                                     max_parallel=self.max_parallel, lease_s=self.lease_s, poll_s=self.poll_s, retry_backoff_s=self.backoff)
+                now = self.clock()
+                claimed = self.repo.claim_engine_request(child.owner, now=now, expires_at=_iso_plus(now, self.lease_s))
+                if claimed:
+                    th = threading.Thread(target=drive, args=(child, claimed), name=f"engine-req-{claimed[:8]}", daemon=True)
+                    live.append((th, child))
+                    th.start()
+                    stats["claimed"] += 1
+            if not claimed:
+                stop.wait(idle_poll_s)
+        end = time.monotonic() + drain_s
+        for th, _c in live:
+            th.join(max(0.0, end - time.monotonic()))
+        for th, child in live:
+            if th.is_alive():
+                child._shutdown.set()
+                stats["released"] += 1
+        for th, _c in live:
+            th.join(SHUTDOWN_GRACE_S * 2)
+        return stats
+
     # ---- the drive loop ---------------------------------------------------------------------------------------------------
     def _renew(self, rid: str) -> None:
         if not self.repo.renew_engine_lease(rid, self.owner, expires_at=_iso_plus(self.clock(), self.lease_s)):
@@ -126,6 +175,13 @@ class EngineRunner:
         last_renew = time.monotonic()
         try:
             while True:
+                if self._shutdown.is_set():                              # graceful stop: give the request back unfinished, never fail its tasks
+                    for r in running.values():                           # 1. interrupt: each task returns to `queued`, its attempt not consumed
+                        r.token.cancel(SHUTDOWN_REASON)
+                    for r in running.values():
+                        r.thread.join(SHUTDOWN_GRACE_S)
+                    self.repo.release_engine_lease(rid, self.owner, at=self.clock())      # 2. hand the request to the next runner
+                    return
                 if time.monotonic() - last_renew > self.lease_s / 3:
                     self._renew(rid)
                     last_renew = time.monotonic()
@@ -340,6 +396,8 @@ class EngineRunner:
                 th.join(AGENT_CLEANUP_GRACE_S)                  # tools release what they hold (e.g. cancel their worker job) before the task is settled
                 if th.is_alive():
                     self._abandoned.append(th)
+                if token.reason == SHUTDOWN_REASON:
+                    return self._on_error(t, TaskCancelled(SHUTDOWN_REASON), attempt)
                 self._fail(tid, S.RUNNING, "cancelled_by_request", token.reason or "cancelled", state=S.CANCELLED)
                 return "cancelled"
             if time.monotonic() > deadline:
@@ -377,6 +435,11 @@ class EngineRunner:
 
     def _on_error(self, t: dict, err: BaseException, attempt: int) -> str:
         tid = t["id"]
+        if isinstance(err, TaskCancelled) and str(err) == SHUTDOWN_REASON:
+            # not a failure and not a user cancel: the runner is stopping. Back to queued with the interrupted attempt refunded; the worker job (if any)
+            # stays queued/running and is adopted by the next runner through its tool.job_submitted event.
+            self._tr(tid, S.QUEUED, S.RUNNING, "task.interrupted", {"reason": SHUTDOWN_REASON, "attempt": attempt}, attempt=max(0, attempt - 1))
+            return "interrupted"
         if isinstance(err, TaskCancelled):
             self._fail(tid, S.RUNNING, "cancelled_by_request", str(err), state=S.CANCELLED)
             return "cancelled"

@@ -51,10 +51,16 @@ Each task has an append-only hash-chained event log (`engine_task_events`), and 
 ## Persistence and recovery
 `engine_requests` (lease, cancel flag), `engine_tasks` (mutable: state, attempt, agent, result, error, timestamps; definition immutable by trigger), `engine_task_events`. No deletes. A dead runner's lease expires; the next claim recovers tasks stuck in validated/assigned/running: back to `queued`, or `failed (runner_lost)` when the started attempt was the last allowed; completed tasks are never re-run.
 
+## Persistent runner
+`engine-serve` claims requests while fewer than `--max-requests` are in flight (each request has its own runner, `max_parallel` tasks each), sleeps `--idle-poll` when idle, and on SIGTERM/SIGINT stops claiming, drains for `--drain` s, then interrupts what remains: tasks go back to `queued` with the interrupted attempt refunded (`task.interrupted`), the lease is released so the next runner claims at once, and worker jobs are NOT cancelled (the next runner adopts them from `tool.job_submitted`). Claim order is fair across cases (fewest leased requests first, then oldest); one case may hold at most 25 pending requests (503 `queue_full`), the whole queue 200. Expired leases of dead runners are re-claimed and their stuck tasks recovered.
+
+## Partition analysis
+Capabilities of `analysis.agent`: `disk.partitions.list` (mmls job), `disk.partitions.discover` (tool `graph.partitions`: current, valid `disk_partition` artifacts of the evidence graph, read-only), `disk.partition.entries.list` (fls job; needs `partition_artifact_id`, validated against case/evidence/graph freshness at submission and again by the worker against the actual bytes). Chain them with `depends_on` + `input_refs` (`/output/partitions/N/artifact_id`). No partition artifact => discover returns `partial` with a warning and a dependent task fails; nothing is invented. Computing the graph between mmls and discover is still a separate step (graph request), not an engine task.
+
 ## Not verified / known limits
 - PostgreSQL: migration 0010 applied and its triggers exercised on a temporary PG16 server, grants files applied; the psycopg driver path of `EngineRepositoryMixin` was NOT run (no psycopg here). Engine-table privileges for API submitter / worker runner / read-only observer are tested on a real PG16 with `psql` + `SET ROLE` (tests/integration/test_postgres_engine_roles.py); the psycopg LOGIN-role path is not run here.
 - exiftool and sleuthkit adapter paths were not executed here (binaries absent); qpdf was executed for real, including through the worker queue (tests/integration/test_engine_worker.py; the worker backend there is the unsafe-local process runner unless runc is usable - not a sandbox).
 - Cancellation of a running tool is cooperative; a tool that ignores it is abandoned after the task timeout (the daemon thread cannot be killed; the cap above bounds the damage). Adapter tools are isolated by the existing `run_isolated` (killed on timeout).
-- No separate engine daemon/supervisor: the runner is started by an operator and exits.
+- The persistent runner (`argus engine-serve`, `EngineRunner.serve`) is a foreground process: there is no supervisor/unit file shipped, and a hard kill relies on lease expiry (not graceful release).
 - Multi-request fairness/priorities do not exist (oldest first).
 - Mixed-version deployments: the API must be upgraded after migration 0010.
