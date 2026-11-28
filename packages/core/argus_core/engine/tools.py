@@ -26,6 +26,8 @@ WORKER_UNAVAILABLE = "worker_unavailable"      # the tool runs in a worker and n
 DISABLED_BY_POLICY = "disabled_by_policy"      # deployment policy switched this execution path off
 STATUSES = (AVAILABLE, DEGRADED, UNAVAILABLE, MISSING_DEPENDENCY, WORKER_UNAVAILABLE, DISABLED_BY_POLICY)
 MAX_TOOL_TIMEOUT_S = 600.0
+CLEANUP_GRACE_S = 3.0      # how long a cancelled/timed-out executor may take to clean up before it is abandoned
+
 MAX_ABANDONED_THREADS = 8          # tool executors that outlived their timeout and are still running; further calls are refused
 
 
@@ -202,12 +204,16 @@ class ToolRegistry:
             th.join(0.05)
             if cancel.cancelled:
                 child.cancel(cancel.reason)
-                self._abandoned.append(th)
+                th.join(CLEANUP_GRACE_S)                            # let the executor release what it holds (e.g. cancel its worker job)
+                if th.is_alive():
+                    self._abandoned.append(th)
                 emit("tool.cancelled", {"tool": tool_id, "invocation": inv})
                 raise TaskCancelled(cancel.reason or "cancelled")
             if time.monotonic() - t0 > budget:
                 child.cancel("tool timeout")
-                self._abandoned.append(th)
+                th.join(CLEANUP_GRACE_S)
+                if th.is_alive():
+                    self._abandoned.append(th)
                 emit("tool.timed_out", {"tool": tool_id, "invocation": inv, "after_s": round(time.monotonic() - t0, 3)})
                 raise TaskTimedOut(f"tool {tool_id} exceeded {budget:.1f}s")
         dur = time.monotonic() - t0

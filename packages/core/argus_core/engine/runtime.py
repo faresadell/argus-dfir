@@ -42,6 +42,8 @@ def _iso_plus(iso: str, seconds: float) -> str:
     return (datetime.fromisoformat(iso) + timedelta(seconds=seconds)).isoformat(timespec="microseconds")
 
 
+AGENT_CLEANUP_GRACE_S = 6.0   # > the tool-level grace, so a tool's own cleanup finishes first
+
 class EngineServices:
     """What the engine needs from the application. The application layer (service.py) provides the real implementation."""
 
@@ -335,12 +337,16 @@ class EngineRunner:
         while th.is_alive():
             th.join(0.02)
             if token.cancelled:
-                self._abandoned.append(th)
+                th.join(AGENT_CLEANUP_GRACE_S)                  # tools release what they hold (e.g. cancel their worker job) before the task is settled
+                if th.is_alive():
+                    self._abandoned.append(th)
                 self._fail(tid, S.RUNNING, "cancelled_by_request", token.reason or "cancelled", state=S.CANCELLED)
                 return "cancelled"
             if time.monotonic() > deadline:
                 token.cancel("task timeout")
-                self._abandoned.append(th)
+                th.join(AGENT_CLEANUP_GRACE_S)
+                if th.is_alive():
+                    self._abandoned.append(th)
                 self._fail(tid, S.RUNNING, "timed_out", f"exceeded {t['timeout_s']}s", state=S.TIMED_OUT)
                 return "timed_out"
         err = box.get("err")
