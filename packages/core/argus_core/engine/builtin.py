@@ -24,6 +24,7 @@ ADAPTER_CAPABILITIES = {
     "sleuthkit_fls_partition": "disk.partition.entries.list",
 }
 MAX_OBS = 200
+MAX_PARTITIONS = 64
 WORKER_WAIT_S = 300.0          # allowance for queueing on top of the adapter's own run limit(s)
 POLL_MIN_S, POLL_MAX_S = 0.1, 1.0
 _ID = {"type": "string", "minLength": 1, "maxLength": 128}
@@ -43,6 +44,13 @@ VERIFY_OUT = _obj({"evidence_id": _ID, "result": {"type": "string"}, "expected_s
 ANALYSIS_IN = _obj({"evidence_id": _ID}, ["evidence_id"])
 ANALYSIS_PART_IN = _obj({"evidence_id": _ID, "partition_artifact_id": {"type": "string", "minLength": 1, "maxLength": 128}},
                         ["evidence_id", "partition_artifact_id"])
+PARTITIONS_OUT = _obj({"evidence_id": _ID, "evidence_sha256": {"type": "string"}, "count": {"type": "integer"},
+                       "partitions": {"type": "array", "maxItems": 64, "items": _obj({
+                           "artifact_id": _ID, "table": {"type": "integer"}, "entry": {"type": "integer"}, "start_sector": {"type": "integer"},
+                           "length_sectors": {"type": "integer"}, "end_sector": {"type": "integer"}, "type_code": {"type": "integer"},
+                           "freshness": {"type": "string"}, "run_id": {"type": "string"}},
+                           ["artifact_id", "table", "entry", "start_sector", "length_sectors", "end_sector", "type_code", "freshness", "run_id"])}},
+                      ["evidence_id", "evidence_sha256", "count", "partitions"])
 ANALYSIS_OUT = _obj({"run_id": _ID, "tool": {"type": "string"}, "tool_version": {"type": "string", "maxLength": 200},
                      "evidence_sha256_before": _SHA, "evidence_sha256_after": _SHA, "observation_count": {"type": "integer"},
                      "truncated": {"type": "boolean"}, "execution": {"type": "string", "enum": ["inprocess", "worker"]}, "job_id": {"type": "string"},
@@ -99,6 +107,38 @@ def register_builtin_tools(tools: ToolRegistry, svc: Any) -> None:
                             DESCRIBE_IN, VERIFY_OUT, frozenset({"evidence.verify_integrity"}), _guard(verify),
                             permissions=frozenset({"evidence.verify"}), evidence_params=("evidence_id",), timeout_s=120,
                             restrictions={"reads_content": True, "network": "none", "shell": False}))
+
+    def partitions(call: ToolCall, p: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Usable `disk_partition` artifacts of one evidence item, read from the REAL evidence graph (written by the worker from mmls observations).
+        Nothing is computed or invented here: no graph run / no artifact means an empty list."""
+        from ..analysis import partition as P
+        from ..graph.freshness import Freshness
+        rec = _in_case(svc, call, p["evidence_id"])
+        try:
+            svc._actor_may(call.requested_by, Permission.GRAPH_READ, call.scope.case_id)
+        except AuthorizationError as e:
+            raise ToolFailed(str(e)[:200], code="requester_not_authorized")
+        fresh = Freshness(svc.repo, rec.case_id)
+        rows = []
+        for a in svc.repo.artifacts_for_case(rec.case_id, type="disk_partition", evidence_id=rec.id):
+            try:
+                at = P.validate_attrs(a.attrs)
+            except P.PartitionRejected:
+                continue                                   # a malformed artifact is never offered for analysis
+            st = fresh.artifact(a)["status"]
+            if st not in ("current", "stale"):
+                continue
+            rows.append({"artifact_id": a.id, "table": at["table"], "entry": at["entry"], "start_sector": at["start_sector"],
+                         "length_sectors": at["length_sectors"], "end_sector": at["end_sector"], "type_code": at["type_code"],
+                         "freshness": st, "run_id": a.run_id or ""})
+        rows.sort(key=lambda r: (r["table"], r["entry"], r["artifact_id"]))
+        return {"evidence_id": rec.id, "evidence_sha256": rec.sha256, "count": len(rows), "partitions": rows[:MAX_PARTITIONS]}
+
+    tools.register(ToolSpec("graph.partitions", "List partition artifacts", "1.0.0",
+                            "Lists the current, valid disk_partition artifacts of one evidence item from the evidence graph (read-only; no evidence content access).",
+                            DESCRIBE_IN, PARTITIONS_OUT, frozenset({"disk.partitions.discover"}), _guard(partitions),
+                            permissions=frozenset({"graph.read"}), evidence_params=("evidence_id",), timeout_s=30,
+                            restrictions={"reads_content": False, "network": "none", "shell": False}))
 
     for name in svc.registry.names():
         cap = ADAPTER_CAPABILITIES.get(name)
@@ -178,6 +218,10 @@ def _via_worker(svc: Any, call: ToolCall, p: Mapping[str, Any], name: str, parti
             view, created = svc._submit_analysis_as(actor, ev, name, part)
         except QueueFullError as e:
             raise TransientError(str(e)[:200], code="queue_full")
+        except ToolUnavailableError as e:                                      # every worker reports the binary missing: nothing is queued
+            raise ToolFailed(str(e)[:200], code="tool_unavailable")
+        except (ValidationError, NotFoundError, AuthorizationError, EvidenceIntegrityError) as e:      # e.g. a partition artifact of another case / evidence / not current
+            raise ToolFailed(str(e)[:200], code="invalid_input")
         job_id, ours = view.job.id, created
         emit("tool.job_submitted", {"tool": name, "job_id": job_id, "created": created, "evidence_id": ev, "partition": part})
 
@@ -248,21 +292,32 @@ class AnalysisAgent(Agent):
         caps = []
         perms = {"analysis.run", "evidence.open_for_analysis"}
         self._tool_for: dict = {}
+        self._partition_caps: set = set()
         for name in svc.registry.names():
             cap = ADAPTER_CAPABILITIES.get(name)
-            if cap is None or svc.registry.get(name).partition_input:
+            if cap is None:
                 continue
             adapter = svc.registry.get(name)
-            caps.append(CapabilitySpec(cap, f"Run the {name} adapter and report what it extracted", _obj({"evidence_id": _ID}, ["evidence_id"]),
+            part = bool(adapter.partition_input)
+            caps.append(CapabilitySpec(cap, f"Run the {name} adapter and report what it extracted", ANALYSIS_PART_IN if part else ANALYSIS_IN,
                                        _obj({"run_id": {"type": "string"}, "tool": {"type": "string"}, "observation_count": {"type": "integer"}},
-                                            ["run_id", "tool", "observation_count"]), timeout_s=min(adapter.limits.timeout_s * max(1, svc.job_max_attempts) + WORKER_WAIT_S + 60, 900.0)))
+                                            ["run_id", "tool", "observation_count"]),
+                                       timeout_s=min(adapter.limits.timeout_s * max(1, svc.job_max_attempts) + WORKER_WAIT_S + 60, 900.0)))
             perms.add(f"tool.invoke:analysis.{name}")
             self._tool_for[cap] = f"analysis.{name}"
+            if part:
+                self._partition_caps.add(cap)
+        if tools.get("graph.partitions") is not None:
+            caps.append(CapabilitySpec("disk.partitions.discover", "List the usable partition artifacts of an evidence item (from the evidence graph)",
+                                       ANALYSIS_IN, _obj({"count": {"type": "integer"}, "partitions": {"type": "array"}}, ["count", "partitions"]),
+                                       timeout_s=60))
+            perms.update({"tool.invoke:graph.partitions", "graph.read"})
+            self._tool_for["disk.partitions.discover"] = "graph.partitions"
         if not caps:
             raise ValidationError("no integrated analysis adapter can be exposed to the engine")
-        self.spec = AgentSpec("analysis.agent", "File Analysis Agent", "1.0.0",
-                              "Runs the integrated, isolated analysis adapters and reports their observations with provenance.", tuple(caps),
-                              frozenset(perms))
+        self.spec = AgentSpec("analysis.agent", "File Analysis Agent", "1.1.0",
+                              "Runs the integrated, isolated analysis adapters (including per-partition analysis) and reports their observations with provenance.",
+                              tuple(caps), frozenset(perms))
 
     def accepts(self, task: Task) -> None:
         tool = self._tool_for[task.capability]
@@ -271,18 +326,40 @@ class AnalysisAgent(Agent):
             raise TaskRejected(f"{tool} is {st['status']}: {st['detail']}", code="tool_unavailable")
 
     def run(self, ctx: ExecutionContext) -> Result:
-        tool = self._tool_for[ctx.task.capability]
+        cap = ctx.task.capability
+        tool = self._tool_for[cap]
         ev = ctx.inputs["evidence_id"]
-        out = ctx.tools.invoke(tool, {"evidence_id": ev}).output
+        if cap == "disk.partitions.discover":
+            return self._discover(ctx, tool, ev)
+        args = {"evidence_id": ev}
+        if cap in self._partition_caps:
+            args["partition_artifact_id"] = ctx.inputs["partition_artifact_id"]
+        out = ctx.tools.invoke(tool, args).output
         ref = EvidenceRef(ev, out["evidence_sha256_before"])
-        r = Result("ok" if not out["truncated"] else "partial", f"{out['tool']} reported {out['observation_count']} observations",
-                   output={"run_id": out["run_id"], "tool": out["tool"], "observation_count": out["observation_count"]}, evidence_refs=[ref])
+        res = {"run_id": out["run_id"], "tool": out["tool"], "observation_count": out["observation_count"]}
+        if cap in self._partition_caps:
+            res["partition_artifact_id"] = args["partition_artifact_id"]
+        r = Result("ok" if not out["truncated"] else "partial", f"{out['tool']} reported {out['observation_count']} observations", output=res,
+                   evidence_refs=[ref])
         for o in out["observations"]:
             r.observation(f"{o['kind']}: {o['key']}", basis=[ref], data={"kind": o["kind"], "key": o["key"], "value": o["value"]})
         if out["truncated"]:
             r.warnings.append(f"only the first {MAX_OBS} of {out['observation_count']} observations are included; the full set is in analysis run {out['run_id']}")
         if out["evidence_sha256_before"] != out["evidence_sha256_after"]:
             r.warnings.append("evidence hash differs before/after the run")
+        return r
+
+    def _discover(self, ctx: ExecutionContext, tool: str, ev: str) -> Result:
+        out = ctx.tools.invoke(tool, {"evidence_id": ev}).output
+        ref = EvidenceRef(ev, out["evidence_sha256"])
+        r = Result("ok" if out["count"] else "partial", f"{out['count']} usable partition artifact(s) in the evidence graph",
+                   output={"count": out["count"], "partitions": list(out["partitions"])}, evidence_refs=[ref])
+        for pt in out["partitions"]:
+            r.observation(f"partition table {pt['table']} entry {pt['entry']}: sectors {pt['start_sector']}-{pt['end_sector']} type {pt['type_code']:#04x}",
+                          basis=[ref], data=dict(pt))
+        if not out["count"]:
+            r.warnings.append("no usable disk_partition artifact exists for this evidence: run the disk.partitions.list analysis and a graph "
+                              "computation first; a non-partitioned or unsupported (non-MBR) image yields none")
         return r
 
 
