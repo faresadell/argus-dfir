@@ -21,6 +21,10 @@ from .schema import check_schema, validate_instance
 AVAILABLE = "available"
 UNAVAILABLE = "unavailable"
 DEGRADED = "degraded"
+MISSING_DEPENDENCY = "missing_dependency"      # the binary/library the tool needs is not there
+WORKER_UNAVAILABLE = "worker_unavailable"      # the tool runs in a worker and no fresh worker reports it
+DISABLED_BY_POLICY = "disabled_by_policy"      # deployment policy switched this execution path off
+STATUSES = (AVAILABLE, DEGRADED, UNAVAILABLE, MISSING_DEPENDENCY, WORKER_UNAVAILABLE, DISABLED_BY_POLICY)
 MAX_TOOL_TIMEOUT_S = 600.0
 MAX_ABANDONED_THREADS = 8          # tool executors that outlived their timeout and are still running; further calls are refused
 
@@ -35,6 +39,8 @@ class ToolCall:
     cancel: CancelToken
     deadline: float
     services: Any
+    task_id: str = ""                                   # the engine task this call belongs to (idempotency across retries/recovery)
+    emit: Optional[Callable[[str, dict], None]] = None  # task-scoped audit: executors may record `tool.*` events
 
 
 @dataclass(frozen=True)
@@ -125,7 +131,7 @@ class ToolRegistry:
             st, detail = spec.availability()
         except Exception as e:                      # a broken health probe means unavailable, never "assume fine"
             return {"status": UNAVAILABLE, "detail": f"health probe failed: {type(e).__name__}"}
-        if st not in (AVAILABLE, UNAVAILABLE, DEGRADED):
+        if st not in STATUSES:
             return {"status": UNAVAILABLE, "detail": "health probe returned an unknown status"}
         return {"status": st, "detail": str(detail)[:300]}
 
@@ -156,7 +162,7 @@ class ToolRegistry:
         return len(self._abandoned)
 
     def invoke(self, tool_id: str, params: Mapping[str, Any], *, agent_permissions: frozenset, grant: Grant, scope: Scope, requested_by: str,
-               cancel: CancelToken, deadline: float, services: Any, emit: Callable[[str, dict], None]) -> ToolResult:
+               cancel: CancelToken, deadline: float, services: Any, emit: Callable[[str, dict], None], task_id: str = "") -> ToolResult:
         inv = uuid.uuid4().hex[:16]
         spec = self._tools.get(tool_id)
         status = self.status(tool_id) if spec else {"status": UNAVAILABLE}
@@ -164,7 +170,8 @@ class ToolRegistry:
                                         available=status["status"] in (AVAILABLE, DEGRADED))
         emit("tool.authorization", {"tool": tool_id, "invocation": inv, "allowed": decision.allowed, "code": decision.code})
         if not decision.allowed:
-            raise PolicyDenied(decision.reason, code=decision.code)
+            why = decision.reason + (f" ({status['status']}: {status.get('detail', '')})" if decision.code == "tool_unavailable" and spec else "")
+            raise PolicyDenied(why[:300], code=decision.code)
         assert spec is not None
         cancel.raise_if_cancelled()
         errs = validate_instance(dict(spec.input_schema), params)
@@ -177,7 +184,8 @@ class ToolRegistry:
         budget = min(spec.timeout_s, max(0.0, deadline - time.monotonic()))
         if budget <= 0:
             raise TaskTimedOut("task deadline reached before tool start")
-        call = ToolCall(inv, tool_id, scope, requested_by, cancel, time.monotonic() + budget, services)
+        child = CancelToken()                      # the executor gets ITS OWN token: a tool timeout must not cancel the whole task
+        call = ToolCall(inv, tool_id, scope, requested_by, child, time.monotonic() + budget, services, task_id, emit)
         emit("tool.started", {"tool": tool_id, "version": spec.version, "invocation": inv, "timeout_s": round(budget, 3)})
         box: dict = {}
 
@@ -193,13 +201,12 @@ class ToolRegistry:
         while th.is_alive():
             th.join(0.05)
             if cancel.cancelled:
-                call.cancel.cancel(cancel.reason)
+                child.cancel(cancel.reason)
                 self._abandoned.append(th)
                 emit("tool.cancelled", {"tool": tool_id, "invocation": inv})
                 raise TaskCancelled(cancel.reason or "cancelled")
             if time.monotonic() - t0 > budget:
-                cancel_child = call.cancel
-                cancel_child.cancel("tool timeout")
+                child.cancel("tool timeout")
                 self._abandoned.append(th)
                 emit("tool.timed_out", {"tool": tool_id, "invocation": inv, "after_s": round(time.monotonic() - t0, 3)})
                 raise TaskTimedOut(f"tool {tool_id} exceeded {budget:.1f}s")

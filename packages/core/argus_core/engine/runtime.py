@@ -70,7 +70,7 @@ class BoundTools:
     def invoke(self, tool_id: str, params: Mapping[str, Any]) -> ToolResult:
         res = self._r.invoke(tool_id, params, agent_permissions=self._perms, grant=self._task.grant, scope=self._task.scope,
                              requested_by=self._task.requested_by, cancel=self._cancel, deadline=self._deadline, services=self._services,
-                             emit=self._emit)
+                             emit=self._emit, task_id=self._task.id)
         self.provenance.append(res.provenance())
         return res
 

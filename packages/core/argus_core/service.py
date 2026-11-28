@@ -74,7 +74,8 @@ class EvidenceService:
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
                  work_dir: Optional[str] = None, inprocess_analysis: bool = True, max_queued_jobs: int = 50,
                  job_max_attempts: int = 3, worker_report_ttl_s: int = 180,
-                 max_pending_graph: int = 20, engine_agents=None, engine_tools=None, max_pending_engine: int = 50) -> None:
+                 max_pending_graph: int = 20, engine_agents=None, engine_tools=None, max_pending_engine: int = 50,
+                 engine_adapter_mode: Optional[str] = None) -> None:
         if not isinstance(authenticator, Authenticator):
             raise AuthenticationError("an Authenticator is required (there is no anonymous mode)")
         self.repo, self.store, self.anchors, self.authenticator = repo, store, anchors, authenticator
@@ -85,6 +86,10 @@ class EvidenceService:
         self.job_max_attempts, self.worker_report_ttl_s = job_max_attempts, worker_report_ttl_s
         self.max_pending_graph = max_pending_graph
         self.max_pending_engine = max_pending_engine
+        if engine_adapter_mode not in (None, "worker", "inprocess", "disabled"):
+            raise ValidationError("engine_adapter_mode must be worker, inprocess or disabled")
+        # How engine analysis tools execute: through the durable worker queue (API deployments), in this process (CLI/dev) or not at all (policy).
+        self.engine_adapter_mode = engine_adapter_mode or ("inprocess" if inprocess_analysis else "worker")
         self._engine_regs = (engine_agents, engine_tools) if engine_agents is not None and engine_tools is not None else None
         self._anchor_unjournaled: list = []          # anchor tuples that failed AND could not even be journaled (lost on process exit; detection remains)
         self._anchor_last_error: Optional[str] = None
@@ -487,7 +492,12 @@ class EvidenceService:
     @requires(Permission.ANALYSIS_RUN, "evidence", "evidence_id")
     def submit_analysis(self, principal: Principal, evidence_id: str, tool: str = "exiftool",
                         partition_artifact_id: Optional[str] = None) -> JobView:
-        actor = principal.actor_id
+        return self._submit_analysis_as(principal.actor_id, evidence_id, tool, partition_artifact_id)[0]
+
+    def _submit_analysis_as(self, actor: str, evidence_id: str, tool: str = "exiftool",
+                            partition_artifact_id: Optional[str] = None) -> tuple:
+        """`submit_analysis` for an already-authorized actor; returns (JobView, created). `created` is False when an identical ACTIVE job
+        (same evidence, tool, partition) already existed and was returned instead - the queue's own duplicate protection."""
         rec = self.repo.get_evidence(evidence_id)
         try:
             adapter = self.registry.get(tool)            # unknown / planned-only tools are refused here, not later
@@ -509,6 +519,11 @@ class EvidenceService:
         job = AnalysisJob(str(uuid.uuid4()), rec.case_id, evidence_id, tool, adapter.profile, actor, self.clock(),
                           self.job_max_attempts, partition_artifact_id if adapter.partition_input else None)
         view, created, appended = self.repo.submit_job(job, max_queued=self.max_queued_jobs)
+        self._anchor(appended)
+        return view, created
+
+    def _cancel_job_as(self, actor: str, job_id: str) -> JobView:
+        view, appended = self.repo.request_cancel(job_id, actor, self.clock())
         self._anchor(appended)
         return view
 
@@ -738,6 +753,54 @@ class EvidenceService:
         """The permission strings a requester may DELEGATE to a task: exactly the role permissions it holds (an auth `Permission` value)."""
         return frozenset(p.value for p in Permission if principal.can(p))
 
+    def _actor_may(self, actor: str, permission: Permission, case_id: str) -> None:
+        """Raises unless `actor` (a `user:<subject>` id, re-read NOW from the user records) exists, is enabled, holds `permission` through a
+        role and is a member of the case. Used where the engine acts for a user it holds no session for."""
+        if not actor.startswith("user:"):
+            raise AuthorizationError("requester is not a user")
+        subject = actor[len("user:"):]
+        try:
+            state = self.repo.user_authz_state(subject)
+        except NotFoundError:
+            hook = getattr(self.authenticator, "authz_state", None)
+            state = hook(subject) if callable(hook) else None
+        if state is None:
+            raise AuthorizationError("requester not found")
+        roles, disabled = state
+        if disabled:
+            raise AuthorizationError("requester disabled")
+        perms: set = set()
+        for r in roles:
+            try:
+                perms |= ROLE_PERMISSIONS.get(Role(r), frozenset())
+            except ValueError:
+                continue
+        if permission not in perms:
+            raise AuthorizationError(f"requester lacks {permission.value}")
+        if not self.repo.has_case_access(case_id, actor):
+            raise AuthorizationError("case access revoked")
+
+    def engine_tool_state(self, tool: str) -> tuple:
+        """(status, detail) of an analysis tool as the ENGINE can use it: available | disabled_by_policy | worker_unavailable | missing_dependency |
+        unavailable. Never optimistic: in worker mode 'available' needs a fresh report from a worker that has the tool."""
+        mode = self.engine_adapter_mode
+        if mode == "disabled":
+            return ("disabled_by_policy", "engine adapter execution is disabled by deployment policy")
+        adapter = self.registry.get(tool)
+        if mode == "inprocess":
+            try:
+                info = adapter.probe()
+            except ToolUnavailableError as e:
+                return ("missing_dependency", str(e)[:200])
+            return ("available", f"{tool} {info.version} (in-process)") if not adapter.partition_input else \
+                ("unavailable", "partition adapters run only as worker jobs")
+        row = [r for r in self.tool_status() if r["tool"] == tool][0]
+        if row.get("state") == "available":
+            return ("available", f"{tool} {row.get('version', '')} via worker ({row.get('workers_reporting', 0)} reporting)")
+        if row.get("state") == "unavailable":
+            return ("missing_dependency", str(row.get("reason", "unavailable"))[:200])
+        return ("worker_unavailable", "no worker has reported on this tool recently")
+
     def engine_services(self):
         """Access checker for the runner: re-verifies the requester NOW (user still exists/enabled, still holds engine.submit, still a member
         of the case, evidence still in the case) before every task attempt - the same rule the analysis worker applies to its requesters."""
@@ -746,31 +809,7 @@ class EvidenceService:
 
         class _Services(EngineServices):
             def verify_requester(self, requested_by: str, case_id: str, evidence_ids: frozenset) -> None:
-                if not requested_by.startswith("user:"):
-                    raise AuthorizationError("requester is not a user")
-                subject = requested_by[len("user:"):]
-                state = None
-                try:
-                    roles, disabled = svc.repo.user_authz_state(subject)
-                    state = (roles, disabled)
-                except NotFoundError:
-                    hook = getattr(svc.authenticator, "authz_state", None)
-                    state = hook(subject) if callable(hook) else None
-                if state is None:
-                    raise AuthorizationError("requester not found")
-                roles, disabled = state
-                if disabled:
-                    raise AuthorizationError("requester disabled")
-                perms: set = set()
-                for r in roles:
-                    try:
-                        perms |= ROLE_PERMISSIONS.get(Role(r), frozenset())
-                    except ValueError:
-                        continue
-                if Permission.ENGINE_SUBMIT not in perms:
-                    raise AuthorizationError("requester lacks engine.submit")
-                if not svc.repo.has_case_access(case_id, requested_by):
-                    raise AuthorizationError("case access revoked")
+                svc._actor_may(requested_by, Permission.ENGINE_SUBMIT, case_id)
                 for e in evidence_ids:
                     if svc.repo.get_evidence(e).case_id != case_id:
                         raise AuthorizationError("evidence is not in the case")

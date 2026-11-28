@@ -46,8 +46,8 @@ class EngineApi(ApiTestCase):
         self.assertIn("evidence.verify", {x["id"] for x in t})
         st = self.call("GET", "/v1/engine/tools/analysis.qpdf/status", "alice")
         self.assertEqual(st.status_code, 200)
-        self.assertEqual(st.json()["status"], "unavailable")                  # this API deployment has in-process analysis disabled
-        self.assertIn("worker-job", st.json()["detail"])
+        self.assertEqual(st.json()["status"], "worker_unavailable")           # worker mode, and no worker has reported
+        self.assertIn("no worker has reported", st.json()["detail"])
         self.assertEqual(self.call("GET", "/v1/engine/tools/nope/status", "alice").status_code, 404)
         self.assertEqual(self.call("GET", "/v1/engine/tools/evidence.verify/status", "alice").json()["status"], "available")
 

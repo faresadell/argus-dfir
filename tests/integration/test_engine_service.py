@@ -54,9 +54,9 @@ class DiscoveryAndRbac(EngineServiceBase):
         self.assertEqual({t["id"] for t in self.svc.engine_list_tools(self.examiner, "pdf.structure.inspect")}, {"analysis.qpdf"})
         self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.qpdf")["status"], "available" if QPDF else "unavailable")
         self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.exiftool")["status"],
-                         "available" if shutil.which("exiftool") else "unavailable")
+                         "available" if shutil.which("exiftool") else "missing_dependency")
         # partition adapters are never reported available to the engine
-        self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.sleuthkit_mmls")["status"], "unavailable")
+        self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.sleuthkit_mmls")["status"], "missing_dependency")
 
     def test_unauthenticated_and_unauthorised_roles_denied(self):
         for who in (self.admin, self.auth.authenticate({"username": "norole"})):
@@ -131,7 +131,7 @@ class RealExecution(EngineServiceBase):
         # provenance names the tool and version
         pdf_task = [t for t in self.svc.repo.list_engine_tasks(view["id"]) if t["node"] == "pdf"][0]
         prov = pdf_task["result"]["result"]["provenance"]
-        self.assertEqual((prov[0]["tool"], prov[0]["version"]), ("analysis.qpdf", "1.0.0"))
+        self.assertEqual((prov[0]["tool"], prov[0]["version"]), ("analysis.qpdf", "1.1.0"))
         # history: every state change and tool call is in the task's chain and in the global audit chain
         task = self.svc.get_engine_task(self.examiner, pdf_task["id"])
         self.assertTrue(task["event_chain_valid"])

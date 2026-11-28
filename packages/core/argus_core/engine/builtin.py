@@ -5,14 +5,15 @@
 Specialist agents named in the roadmap (memory, network, malware, threat-intel, timeline, web, code, reporting) are NOT here."""
 from __future__ import annotations
 
-import json
-from typing import Any, Mapping
+import time
+from typing import Any, Mapping, Optional
 
-from ..errors import AuthorizationError, EvidenceIntegrityError, NotFoundError, ToolUnavailableError, ValidationError
+from ..auth import Permission
+from ..errors import AuthorizationError, EvidenceIntegrityError, NotFoundError, QueueFullError, ToolUnavailableError, ValidationError
 from .agents import Agent, AgentRegistry, AgentSpec, CapabilitySpec
-from .contracts import ExecutionContext, Task, TaskRejected, ToolFailed, ToolUnavailable
+from .contracts import ExecutionContext, Task, TaskCancelled, TaskRejected, TaskTimedOut, ToolFailed, ToolUnavailable, TransientError
 from .results import EvidenceRef, Result
-from .tools import AVAILABLE, UNAVAILABLE, ToolCall, ToolRegistry, ToolSpec
+from .tools import AVAILABLE, DEGRADED, UNAVAILABLE, ToolCall, ToolRegistry, ToolSpec
 
 # integrated adapter -> the capability it fulfils. A new adapter is exposed to the engine by adding one line here.
 ADAPTER_CAPABILITIES = {
@@ -23,6 +24,8 @@ ADAPTER_CAPABILITIES = {
     "sleuthkit_fls_partition": "disk.partition.entries.list",
 }
 MAX_OBS = 200
+WORKER_WAIT_S = 300.0          # allowance for queueing on top of the adapter's own run limit(s)
+POLL_MIN_S, POLL_MAX_S = 0.1, 1.0
 _ID = {"type": "string", "minLength": 1, "maxLength": 128}
 _SHA = {"type": "string", "minLength": 64, "maxLength": 64}
 
@@ -37,14 +40,16 @@ DESCRIBE_OUT = _obj({"evidence_id": _ID, "filename": {"type": "string", "maxLeng
 VERIFY_OUT = _obj({"evidence_id": _ID, "result": {"type": "string"}, "expected_sha256": _SHA, "computed_sha256": {"type": ["string", "null"]},
                    "state_after": {"type": "string"}, "detail": {"type": "string", "maxLength": 300}},
                   ["evidence_id", "result", "expected_sha256", "state_after"])
-ANALYSIS_IN = _obj({"evidence_id": _ID, "partition_artifact_id": {"type": "string", "maxLength": 128}}, ["evidence_id"])
+ANALYSIS_IN = _obj({"evidence_id": _ID}, ["evidence_id"])
+ANALYSIS_PART_IN = _obj({"evidence_id": _ID, "partition_artifact_id": {"type": "string", "minLength": 1, "maxLength": 128}},
+                        ["evidence_id", "partition_artifact_id"])
 ANALYSIS_OUT = _obj({"run_id": _ID, "tool": {"type": "string"}, "tool_version": {"type": "string", "maxLength": 200},
                      "evidence_sha256_before": _SHA, "evidence_sha256_after": _SHA, "observation_count": {"type": "integer"},
-                     "truncated": {"type": "boolean"},
+                     "truncated": {"type": "boolean"}, "execution": {"type": "string", "enum": ["inprocess", "worker"]}, "job_id": {"type": "string"},
                      "observations": {"type": "array", "maxItems": MAX_OBS, "items": _obj({"kind": {"type": "string"}, "key": {"type": "string"},
                                                                                            "value": {"type": "string", "maxLength": 2000}},
                                                                                           ["kind", "key", "value"])}},
-                    ["run_id", "tool", "tool_version", "evidence_sha256_before", "evidence_sha256_after", "observation_count", "observations", "truncated"])
+                    ["run_id", "tool", "tool_version", "evidence_sha256_before", "evidence_sha256_after", "observation_count", "observations", "truncated", "execution"])
 
 
 def _actor(call: ToolCall) -> str:
@@ -100,36 +105,111 @@ def register_builtin_tools(tools: ToolRegistry, svc: Any) -> None:
         if cap is None:
             continue
         adapter = svc.registry.get(name)
+        partition = bool(adapter.partition_input)
 
-        def availability(name=name, adapter=adapter):
-            if not svc.inprocess_analysis:
-                return (UNAVAILABLE, "engine adapter tools run in-process only; worker-job execution is not implemented")
-            if adapter.partition_input:
-                return (UNAVAILABLE, "partition adapters run only as worker jobs on a selected partition; not available to the engine")
-            try:
-                info = adapter.probe()
-            except ToolUnavailableError as e:
-                return (UNAVAILABLE, str(e)[:200])
-            return (AVAILABLE, f"{name} {info.version}")
+        def availability(name=name):
+            return svc.engine_tool_state(name)
 
-        def execute(call: ToolCall, p: Mapping[str, Any], name=name) -> Mapping[str, Any]:
-            if "partition_artifact_id" in p:
-                raise ToolFailed("partition input is not supported by the engine adapter tool", code="unsupported_input")
+        def execute(call: ToolCall, p: Mapping[str, Any], name=name, partition=partition) -> Mapping[str, Any]:
+            mode = svc.engine_adapter_mode
+            if mode == "disabled":
+                raise ToolUnavailable("engine adapter execution is disabled by deployment policy", code="disabled_by_policy")
             _in_case(svc, call, p["evidence_id"])
-            run = svc._run_analysis_as(_actor(call), p["evidence_id"], name)
-            if run.status != "completed":
-                raise ToolFailed(f"{name} run {run.status}: {run.error}"[:250], code=f"analysis_{run.status}")
-            obs = svc.repo.observations_for_run(run.id)
-            return {"run_id": run.id, "tool": name, "tool_version": run.tool_version, "evidence_sha256_before": run.evidence_sha256_before,
-                    "evidence_sha256_after": run.evidence_sha256_after, "observation_count": len(obs), "truncated": len(obs) > MAX_OBS,
-                    "observations": [{"kind": o.kind, "key": o.key, "value": o.value[:2000]} for o in obs[:MAX_OBS]]}
+            if mode == "inprocess":
+                if partition:
+                    raise ToolFailed("partition adapters run only as worker jobs", code="unsupported_input")
+                run = svc._run_analysis_as(_actor(call), p["evidence_id"], name)
+                return _analysis_output(svc, run, name, "inprocess", None)
+            return _via_worker(svc, call, p, name, partition)
 
-        tools.register(ToolSpec(f"analysis.{name}", f"{name} analysis", "1.0.0",
-                                f"Runs the isolated {name} adapter on a private copy of the evidence (verify, copy, isolated run, verify, record).",
-                                ANALYSIS_IN, ANALYSIS_OUT, frozenset({cap}), _guard(execute),
+        wait_s = adapter.limits.timeout_s * max(1, svc.job_max_attempts) + WORKER_WAIT_S
+        tools.register(ToolSpec(f"analysis.{name}", f"{name} analysis", "1.1.0",
+                                f"Runs the isolated {name} adapter on a private copy of the evidence: through the durable worker queue in API deployments, "
+                                "in-process in CLI/dev deployments (verify, copy, isolated run, verify, record).",
+                                ANALYSIS_PART_IN if partition else ANALYSIS_IN, ANALYSIS_OUT, frozenset({cap}), _guard(execute),
                                 permissions=frozenset({"analysis.run", "evidence.open_for_analysis"}), evidence_params=("evidence_id",),
-                                timeout_s=adapter.limits.timeout_s + 60, availability=availability,
-                                restrictions={"isolated": True, "network": "none", "shell": False, "input": "private copy"}))
+                                timeout_s=min(wait_s, 600.0), availability=availability,
+                                restrictions={"isolated": True, "network": "none", "shell": False, "input": "private copy",
+                                              "execution": "worker queue or in-process, by deployment"}))
+
+
+def _analysis_output(svc: Any, run: Any, name: str, execution: str, job_id: Optional[str]) -> Mapping[str, Any]:
+    if run.status != "completed":
+        raise ToolFailed(f"{name} run {run.status}: {run.error}"[:250], code=f"analysis_{run.status}")
+    obs = svc.repo.observations_for_run(run.id)
+    out = {"run_id": run.id, "tool": name, "tool_version": run.tool_version, "evidence_sha256_before": run.evidence_sha256_before,
+           "evidence_sha256_after": run.evidence_sha256_after, "observation_count": len(obs), "truncated": len(obs) > MAX_OBS,
+           "observations": [{"kind": o.kind, "key": o.key, "value": o.value[:2000]} for o in obs[:MAX_OBS]], "execution": execution}
+    if job_id:
+        out["job_id"] = job_id
+    return out
+
+
+def _prior_job(svc: Any, call: ToolCall, name: str, evidence_id: str, partition: Optional[str]) -> Optional[dict]:
+    """The latest job THIS task already submitted for the same (tool, evidence, partition): a retry or a recovery after a crash must adopt it,
+    not start a second execution."""
+    if not call.task_id:
+        return None
+    for e in reversed(svc.repo.engine_task_events(call.task_id)):
+        d = e["details"]
+        if e["event"] == "tool.job_submitted" and d.get("tool") == name and d.get("evidence_id") == evidence_id and d.get("partition") == partition:
+            return d
+    return None
+
+
+def _via_worker(svc: Any, call: ToolCall, p: Mapping[str, Any], name: str, partition: bool) -> Mapping[str, Any]:
+    ev, part = p["evidence_id"], p.get("partition_artifact_id")
+    actor = call.requested_by                    # the JOB belongs to the requesting user: the worker re-verifies that user at its own boundary
+    emit = call.emit or (lambda e, d: None)
+    try:
+        svc._actor_may(actor, Permission.ANALYSIS_RUN, call.scope.case_id)
+    except AuthorizationError as e:
+        raise ToolFailed(str(e)[:200], code="requester_not_authorized")
+    job_id: Optional[str] = None
+    ours = False
+    prior = _prior_job(svc, call, name, ev, part)
+    if prior is not None:
+        view = svc.repo.get_job(prior["job_id"])
+        if view.status in ("queued", "running", "cancelling", "succeeded"):
+            job_id, ours = prior["job_id"], bool(prior.get("created"))
+            emit("tool.job_adopted", {"tool": name, "job_id": job_id, "state": view.status})
+    if job_id is None:
+        try:
+            view, created = svc._submit_analysis_as(actor, ev, name, part)
+        except QueueFullError as e:
+            raise TransientError(str(e)[:200], code="queue_full")
+        job_id, ours = view.job.id, created
+        emit("tool.job_submitted", {"tool": name, "job_id": job_id, "created": created, "evidence_id": ev, "partition": part})
+
+    def cancel_ours(reason: str) -> None:
+        if not ours:
+            return                                # an identical job another request owns is never cancelled by us
+        try:
+            svc._cancel_job_as(f"engine:{actor}"[:120], job_id)
+            emit("tool.job_cancel_requested", {"job_id": job_id, "reason": reason})
+        except (ValidationError, NotFoundError):
+            pass                                  # already finished
+
+    delay = POLL_MIN_S
+    stop_at = call.deadline - 0.5                 # leave time to cancel the job before the registry abandons this thread
+    while True:
+        if call.cancel.cancelled:
+            cancel_ours("task cancelled")
+            raise TaskCancelled(call.cancel.reason or "cancelled")
+        view = svc.repo.get_job(job_id)
+        if view.status == "succeeded":
+            break
+        if view.status in ("failed", "cancelled"):
+            reason = str((view.detail or {}).get("reason", view.state))[:100]
+            raise ToolFailed(f"worker job {view.status}: {reason}", code="worker_job_failed" if view.status == "failed" else "worker_job_cancelled")
+        if time.monotonic() >= stop_at:
+            cancel_ours("task timeout")
+            raise TaskTimedOut(f"worker job {job_id} did not finish in time (state {view.status})")
+        call.cancel.wait(delay)
+        delay = min(delay * 1.5, POLL_MAX_S)
+    if not view.run_id:
+        raise ToolFailed("worker job succeeded without a recorded run", code="worker_job_incomplete")
+    return _analysis_output(svc, svc.repo.get_run(view.run_id), name, "worker", job_id)
 
 
 class EvidenceAgent(Agent):
@@ -175,7 +255,7 @@ class AnalysisAgent(Agent):
             adapter = svc.registry.get(name)
             caps.append(CapabilitySpec(cap, f"Run the {name} adapter and report what it extracted", _obj({"evidence_id": _ID}, ["evidence_id"]),
                                        _obj({"run_id": {"type": "string"}, "tool": {"type": "string"}, "observation_count": {"type": "integer"}},
-                                            ["run_id", "tool", "observation_count"]), timeout_s=adapter.limits.timeout_s + 90))
+                                            ["run_id", "tool", "observation_count"]), timeout_s=min(adapter.limits.timeout_s * max(1, svc.job_max_attempts) + WORKER_WAIT_S + 60, 900.0)))
             perms.add(f"tool.invoke:analysis.{name}")
             self._tool_for[cap] = f"analysis.{name}"
         if not caps:
@@ -187,8 +267,8 @@ class AnalysisAgent(Agent):
     def accepts(self, task: Task) -> None:
         tool = self._tool_for[task.capability]
         st = self._tools.status(tool)
-        if st["status"] == UNAVAILABLE:
-            raise TaskRejected(f"{tool} is unavailable: {st['detail']}", code="tool_unavailable")
+        if st["status"] not in (AVAILABLE, DEGRADED):
+            raise TaskRejected(f"{tool} is {st['status']}: {st['detail']}", code="tool_unavailable")
 
     def run(self, ctx: ExecutionContext) -> Result:
         tool = self._tool_for[ctx.task.capability]
