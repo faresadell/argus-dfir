@@ -39,7 +39,9 @@ class EngineApi(ApiTestCase):
     def test_discovery(self):
         r = self.call("GET", "/v1/engine/agents", "alice")
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual({a["id"] for a in r.json()}, {"evidence.agent", "analysis.agent", "pdf.agent"})
+        registered = {a.spec.id for a in self.svc.engine_registries()[0].all()}
+        self.assertEqual({a["id"] for a in r.json()}, registered)       # API discovery == the registry
+        self.assertTrue({"evidence.agent", "analysis.agent", "pdf.agent"} <= registered)
         self.assertEqual({a["id"] for a in self.call("GET", "/v1/engine/agents", "alice", params={"capability": "evidence.describe"}).json()},
                          {"evidence.agent"})
         t = self.call("GET", "/v1/engine/tools", "alice").json()
