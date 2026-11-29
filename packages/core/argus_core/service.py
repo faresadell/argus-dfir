@@ -801,6 +801,15 @@ class EvidenceService:
             return ("missing_dependency", str(row.get("reason", "unavailable"))[:200])
         return ("worker_unavailable", "no worker has reported on this tool recently")
 
+    def engine_graph_state(self) -> tuple:
+        """(status, detail) of graph computation for the ENGINE. It only ever runs in a worker: needs a fresh worker report (never optimistic)."""
+        if self.inprocess_analysis:
+            return ("unavailable", "graph computation runs only in the worker, not in this in-process deployment")
+        n = len(self._fresh_worker_reports())
+        if n:
+            return ("available", f"{n} worker(s) reporting")
+        return ("worker_unavailable", "no worker has reported recently")
+
     def engine_services(self):
         """Access checker for the runner: re-verifies the requester NOW (user still exists/enabled, still holds engine.submit, still a member
         of the case, evidence still in the case) before every task attempt - the same rule the analysis worker applies to its requesters."""
@@ -921,6 +930,11 @@ class EvidenceService:
     # authorized per case: an artifact/entity/relationship id of another case is indistinguishable from a missing one.
     @requires(Permission.GRAPH_REQUEST, "case", "case_id")
     def request_graph(self, principal: Principal, case_id: str, params: Optional[dict] = None) -> dict:
+        return self._request_graph_as(principal.actor_id, case_id, params)
+
+    def _request_graph_as(self, actor: str, case_id: str, params: Optional[dict] = None) -> dict:
+        """Records the graph request for `actor` (the engine passes its requesting user). The worker re-verifies that actor (GRAPH_REQUEST + case
+        access) when it executes; the caller has already checked it here (`_actor_may`)."""
         from .graph.model import GraphRequest
         from .graph.rules import DEFAULT_PARAMS
         params = dict(params or {})
@@ -930,7 +944,7 @@ class EvidenceService:
         if isinstance(w, bool) or not isinstance(w, (int, float)) or not 0 <= w <= 3600:
             raise ValidationError("peer_window_seconds must be a number 0..3600")
         full = {**DEFAULT_PARAMS, **params}
-        req = GraphRequest(str(uuid.uuid4()), case_id, principal.actor_id, self.clock(), full)
+        req = GraphRequest(str(uuid.uuid4()), case_id, actor, self.clock(), full)
         appended, rid = self.repo.request_graph(req, max_pending=self.max_pending_graph)   # dedupe is atomic, inside the repository
         self._anchor(appended)
         return self.repo.graph_request_state(rid)

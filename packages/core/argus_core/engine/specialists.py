@@ -72,3 +72,37 @@ class PdfTriageAgent(Agent):
         if out["truncated"]:
             r.warnings.append("observations were truncated; facts above are from the included part only")
         return r
+
+
+_GIN = {"type": "object", "properties": {"evidence_id": _ID}, "required": ["evidence_id"], "additionalProperties": False}
+_GOUT = {"type": "object", "properties": {"request_id": {"type": "string"}, "run_id": {"type": "string"}, "counts": {"type": "object"},
+                                          "evidence_partition_artifacts": {"type": "integer"}},
+         "required": ["request_id", "run_id", "counts", "evidence_partition_artifacts"], "additionalProperties": False}
+
+
+class GraphAgent(Agent):
+    """Orchestrates the EXISTING evidence-graph pipeline as an engine task. It contains no correlation logic: the worker computes, this reports."""
+    spec = AgentSpec("graph.agent", "Evidence Graph Agent", "1.0.0",
+                     "Requests the case's evidence-graph computation from the graph pipeline and reports the recorded run (case-wide; scoped and attributed to one evidence item).",
+                     (CapabilitySpec("graph.compute", "Compute/refresh the evidence graph of the case and report the recorded run", _GIN, _GOUT, timeout_s=900),),
+                     frozenset({"tool.invoke:graph.compute", "graph.request"}))
+
+    def __init__(self, tools: ToolRegistry) -> None:
+        self._tools = tools
+
+    def accepts(self, task: Task) -> None:
+        st = self._tools.status("graph.compute")
+        if st["status"] not in (AVAILABLE, DEGRADED):
+            raise TaskRejected(f"graph.compute is {st['status']}: {st['detail']}", code="tool_unavailable")
+
+    def run(self, ctx: ExecutionContext) -> Result:
+        ev = ctx.inputs["evidence_id"]
+        out = ctx.tools.invoke("graph.compute", {"evidence_id": ev}).output
+        ref = EvidenceRef(ev, out["evidence_sha256"])
+        r = Result("ok", f"evidence graph computed (run {out['run_id'][:8]}); {out['evidence_partition_artifacts']} partition artifact(s) for this evidence",
+                   output={"request_id": out["request_id"], "run_id": out["run_id"], "counts": out["counts"],
+                           "evidence_partition_artifacts": out["evidence_partition_artifacts"]}, evidence_refs=[ref])
+        r.observation("Graph run recorded", basis=[ref], data={"run_id": out["run_id"], "request_id": out["request_id"], "counts": out["counts"],
+                                                              "input_digest": out["input_digest"]})
+        r.warnings.append("the graph is computed for the whole case from recorded analysis runs; it is not a statement about this evidence item alone")
+        return r

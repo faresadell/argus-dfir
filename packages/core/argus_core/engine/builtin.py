@@ -44,8 +44,13 @@ VERIFY_OUT = _obj({"evidence_id": _ID, "result": {"type": "string"}, "expected_s
 ANALYSIS_IN = _obj({"evidence_id": _ID}, ["evidence_id"])
 ANALYSIS_PART_IN = _obj({"evidence_id": _ID, "partition_artifact_id": {"type": "string", "minLength": 1, "maxLength": 128}},
                         ["evidence_id", "partition_artifact_id"])
+DISCOVER_IN = _obj({"evidence_id": _ID, "graph_run_id": {"type": "string", "minLength": 1, "maxLength": 128}}, ["evidence_id"])
+GRAPH_IN = _obj({"evidence_id": _ID}, ["evidence_id"])
+GRAPH_OUT = _obj({"request_id": _ID, "run_id": _ID, "state": {"type": "string"}, "case_id": _ID, "counts": {"type": "object"},
+                  "input_digest": {"type": "string"}, "evidence_id": _ID, "evidence_sha256": {"type": "string"}, "evidence_partition_artifacts": {"type": "integer"}},
+                 ["request_id", "run_id", "state", "case_id", "counts", "evidence_id", "evidence_sha256", "evidence_partition_artifacts"])
 PARTITIONS_OUT = _obj({"evidence_id": _ID, "evidence_sha256": {"type": "string"}, "count": {"type": "integer"},
-                       "partitions": {"type": "array", "maxItems": 64, "items": _obj({
+                       "graph_run_id": {"type": "string"}, "partitions": {"type": "array", "maxItems": 64, "items": _obj({
                            "artifact_id": _ID, "table": {"type": "integer"}, "entry": {"type": "integer"}, "start_sector": {"type": "integer"},
                            "length_sectors": {"type": "integer"}, "end_sector": {"type": "integer"}, "type_code": {"type": "integer"},
                            "freshness": {"type": "string"}, "run_id": {"type": "string"}},
@@ -118,6 +123,14 @@ def register_builtin_tools(tools: ToolRegistry, svc: Any) -> None:
             svc._actor_may(call.requested_by, Permission.GRAPH_READ, call.scope.case_id)
         except AuthorizationError as e:
             raise ToolFailed(str(e)[:200], code="requester_not_authorized")
+        gid = p.get("graph_run_id", "")
+        if gid:                                                      # a dependency's output reference: it must be a real, successful run of THIS case
+            try:
+                gr = svc.repo.get_graph_run(gid)
+            except NotFoundError:
+                raise ToolFailed("graph run not found", code="invalid_input")
+            if gr.case_id != rec.case_id or gr.status != "succeeded":
+                raise ToolFailed("graph run is not a successful run of this case", code="invalid_input")
         fresh = Freshness(svc.repo, rec.case_id)
         rows = []
         for a in svc.repo.artifacts_for_case(rec.case_id, type="disk_partition", evidence_id=rec.id):
@@ -132,13 +145,65 @@ def register_builtin_tools(tools: ToolRegistry, svc: Any) -> None:
                          "length_sectors": at["length_sectors"], "end_sector": at["end_sector"], "type_code": at["type_code"],
                          "freshness": st, "run_id": a.run_id or ""})
         rows.sort(key=lambda r: (r["table"], r["entry"], r["artifact_id"]))
-        return {"evidence_id": rec.id, "evidence_sha256": rec.sha256, "count": len(rows), "partitions": rows[:MAX_PARTITIONS]}
+        return {"evidence_id": rec.id, "evidence_sha256": rec.sha256, "count": len(rows), "graph_run_id": gid, "partitions": rows[:MAX_PARTITIONS]}
 
     tools.register(ToolSpec("graph.partitions", "List partition artifacts", "1.0.0",
                             "Lists the current, valid disk_partition artifacts of one evidence item from the evidence graph (read-only; no evidence content access).",
-                            DESCRIBE_IN, PARTITIONS_OUT, frozenset({"disk.partitions.discover"}), _guard(partitions),
+                            DISCOVER_IN, PARTITIONS_OUT, frozenset({"disk.partitions.discover"}), _guard(partitions),
                             permissions=frozenset({"graph.read"}), evidence_params=("evidence_id",), timeout_s=30,
                             restrictions={"reads_content": False, "network": "none", "shell": False}))
+
+    def graph_compute(call: ToolCall, p: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Asks the EXISTING graph pipeline to correlate the case (the API only records a request; the graph worker computes). Case-wide by nature;
+        `evidence_id` scopes the engine task and the provenance. Adopts a request this task already made (retry/recovery) or an identical pending one."""
+        rec = _in_case(svc, call, p["evidence_id"])
+        actor, emit = call.requested_by, (call.emit or (lambda e, d: None))
+        try:
+            svc._actor_may(actor, Permission.GRAPH_REQUEST, rec.case_id)
+        except AuthorizationError as e:
+            raise ToolFailed(str(e)[:200], code="requester_not_authorized")
+        rid = None
+        prior = [e["details"] for e in (svc.repo.engine_task_events(call.task_id) if call.task_id else []) if e["event"] == "tool.graph_requested"]
+        if prior:
+            if svc.repo.graph_request_state(prior[-1]["request_id"])["state"] != "failed":
+                rid = prior[-1]["request_id"]
+                emit("tool.graph_adopted", {"request_id": rid})
+        if rid is None:
+            try:
+                rid = svc._request_graph_as(actor, rec.case_id)["request"].id
+            except QueueFullError as e:
+                raise TransientError(str(e)[:200], code="queue_full")
+            except (ValidationError, NotFoundError, AuthorizationError) as e:
+                raise ToolFailed(str(e)[:200], code="invalid_input")
+            emit("tool.graph_requested", {"request_id": rid, "case_id": rec.case_id})
+        delay = POLL_MIN_S
+        while True:
+            if call.cancel.cancelled:
+                emit("tool.graph_wait_abandoned", {"request_id": rid, "note": "graph requests are not cancellable: it stays queued and the worker may still run it"})
+                raise TaskCancelled(call.cancel.reason or "cancelled")
+            st = svc.repo.graph_request_state(rid)
+            if st["state"] == "succeeded":
+                break
+            if st["state"] == "failed":
+                errs = [r.error for r in svc.repo.graph_runs_for_case(rec.case_id) if r.request_id == rid and r.status == "failed"]
+                raise ToolFailed(f"graph computation failed after {st['failed_attempts']} attempt(s): {(errs[-1] if errs else 'unknown')[:150]}", code="graph_failed")
+            if time.monotonic() >= call.deadline - 0.5:
+                emit("tool.graph_wait_abandoned", {"request_id": rid, "note": "timeout; the request stays queued"})
+                raise TaskTimedOut(f"graph request {rid} did not finish in time")
+            call.cancel.wait(delay)
+            delay = min(delay * 1.5, POLL_MAX_S)
+        run = st["run"]
+        n = len(svc.repo.artifacts_for_case(rec.case_id, type="disk_partition", evidence_id=rec.id))
+        return {"request_id": rid, "run_id": run.id, "state": "succeeded", "case_id": rec.case_id, "counts": {k: int(v) for k, v in run.counts.items() if isinstance(v, int)},
+                "input_digest": run.input_digest, "evidence_id": rec.id, "evidence_sha256": rec.sha256, "evidence_partition_artifacts": n}
+
+    tools.register(ToolSpec("graph.compute", "Compute the evidence graph", "1.0.0",
+                            "Requests the case's evidence-graph computation from the existing graph pipeline and waits (bounded) for the worker's recorded run. "
+                            "Requests are shared when an identical one is pending and cannot be cancelled once queued.",
+                            GRAPH_IN, GRAPH_OUT, frozenset({"graph.compute"}), _guard(graph_compute), permissions=frozenset({"graph.request"}),
+                            evidence_params=("evidence_id",), timeout_s=600,
+                            availability=lambda: svc.engine_graph_state(),
+                            restrictions={"reads_content": False, "network": "none", "shell": False, "execution": "graph worker"}))
 
     for name in svc.registry.names():
         cap = ADAPTER_CAPABILITIES.get(name)
@@ -309,7 +374,7 @@ class AnalysisAgent(Agent):
                 self._partition_caps.add(cap)
         if tools.get("graph.partitions") is not None:
             caps.append(CapabilitySpec("disk.partitions.discover", "List the usable partition artifacts of an evidence item (from the evidence graph)",
-                                       ANALYSIS_IN, _obj({"count": {"type": "integer"}, "partitions": {"type": "array"}}, ["count", "partitions"]),
+                                       DISCOVER_IN, _obj({"count": {"type": "integer"}, "partitions": {"type": "array"}, "graph_run_id": {"type": "string"}}, ["count", "partitions", "graph_run_id"]),
                                        timeout_s=60))
             perms.update({"tool.invoke:graph.partitions", "graph.read"})
             self._tool_for["disk.partitions.discover"] = "graph.partitions"
@@ -350,16 +415,16 @@ class AnalysisAgent(Agent):
         return r
 
     def _discover(self, ctx: ExecutionContext, tool: str, ev: str) -> Result:
-        out = ctx.tools.invoke(tool, {"evidence_id": ev}).output
+        args = {"evidence_id": ev, **({"graph_run_id": ctx.inputs["graph_run_id"]} if ctx.inputs.get("graph_run_id") else {})}
+        out = ctx.tools.invoke(tool, args).output
         ref = EvidenceRef(ev, out["evidence_sha256"])
         r = Result("ok" if out["count"] else "partial", f"{out['count']} usable partition artifact(s) in the evidence graph",
-                   output={"count": out["count"], "partitions": list(out["partitions"])}, evidence_refs=[ref])
+                   output={"count": out["count"], "partitions": list(out["partitions"]), "graph_run_id": out["graph_run_id"]}, evidence_refs=[ref])
         for pt in out["partitions"]:
             r.observation(f"partition table {pt['table']} entry {pt['entry']}: sectors {pt['start_sector']}-{pt['end_sector']} type {pt['type_code']:#04x}",
                           basis=[ref], data=dict(pt))
         if not out["count"]:
-            r.warnings.append("no usable disk_partition artifact exists for this evidence: run the disk.partitions.list analysis and a graph "
-                              "computation first; a non-partitioned or unsupported (non-MBR) image yields none")
+            r.warnings.append("no usable disk_partition artifact exists for this evidence: run disk.partitions.list and graph.compute first; a non-partitioned or unsupported (non-MBR) image yields none")
         return r
 
 
@@ -370,6 +435,9 @@ def default_engine(svc: Any) -> tuple:
     agents = AgentRegistry()
     agents.register(EvidenceAgent())
     agents.register(AnalysisAgent(svc, tools))
+    from .specialists import GraphAgent
+    if tools.get("graph.compute") is not None:
+        agents.register(GraphAgent(tools))
     if tools.get("analysis.qpdf") is not None:
         from .specialists import PdfTriageAgent
         agents.register(PdfTriageAgent(tools))
