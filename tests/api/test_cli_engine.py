@@ -216,5 +216,113 @@ class CliEngine(ApiTestCase):
         return " ".join(out.getvalue().split())
 
 
+
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+
+def _can_build() -> bool:
+    try:
+        import setuptools  # noqa: F401
+        import pip  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+@unittest.skipUnless(_can_build(), "pip/setuptools missing: the install test cannot run (skipped, NOT passed)")
+class InstalledClient(ApiTestCase):
+    """REAL `pip install` of packages/client into a scratch target (no network, no build isolation), then the REAL console scripts as subprocesses
+    against the REAL API server. PYTHONPATH contains ONLY the install target: nothing from the repository."""
+    with_worker = False
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.target = tempfile.mkdtemp(prefix="argus-client-")
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--no-build-isolation", "--no-index",
+                            "--disable-pip-version-check", "--root-user-action=ignore", "--target", cls.target,
+                            str(Path(__file__).resolve().parents[2] / "packages" / "client")], capture_output=True, text=True, timeout=300)
+        assert r.returncode == 0, r.stdout + r.stderr
+        shutil.rmtree(Path(__file__).resolve().parents[2] / "packages" / "client" / "build", ignore_errors=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.target, ignore_errors=True)
+        super().tearDownClass()
+
+    def script(self, name, *argv, token=None, **env):
+        e = {"PATH": os.environ["PATH"], "PYTHONPATH": self.target, "ARGUS_API_URL": self.base,
+             "ARGUS_SESSION_TOKEN": token if token is not None else self.tokens["alice"], "HOME": self.target}
+        e.update(env)
+        return subprocess.run([sys.executable, str(Path(self.target) / "bin" / name), *argv], capture_output=True, text=True, env=e, timeout=60)
+
+    def case_with_evidence(self):
+        import support_files
+        case = self.call("POST", "/v1/cases", "alice", json={"name": "I", "description": ""}).json()["id"]
+        pdf = support_files.make_pdf(Path(self.tmp) / "inst.pdf")
+        up = self.call("POST", f"/v1/cases/{case}/evidence", "alice", data=Path(pdf).read_bytes(),
+                       headers={"Content-Type": "application/octet-stream"}, params={"filename": "inst.pdf"})
+        return case, up.json()["id"]
+
+    def test_the_package_is_standalone_and_declares_no_dependencies(self):
+        info = next(Path(self.target).glob("argus_client-*.dist-info"))
+        self.assertNotIn("Requires-Dist", (info / "METADATA").read_text())
+        self.assertEqual(sorted(p.name for p in (Path(self.target) / "bin").iterdir()), ["argus-engine", "argus-engine-status", "argus-engine-submit"])
+        r = subprocess.run([sys.executable, "-c", "import sys, argus_client.cli as c; print(c.__file__); print('argus_core' in sys.modules)"],
+                           capture_output=True, text=True, env={"PATH": os.environ["PATH"], "PYTHONPATH": self.target})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.splitlines()[0].startswith(self.target))
+        self.assertEqual(r.stdout.splitlines()[1], "False")                       # the client never imports argus_core
+
+    def test_installed_entry_points_submit_and_status_against_the_real_api(self):
+        case, ev = self.case_with_evidence()
+        r = self.script("argus-engine-submit", "--case", case, "--capability", "evidence.describe", "--evidence", ev,
+                        "--tool", "evidence.describe", "--permission", "case.read")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["request_id"]
+        self.assertEqual(self.svc.repo.get_engine_request(rid)["status"], "queued")
+        self.assertNotIn(self.tokens["alice"], r.stdout + r.stderr)
+        r = self.script("argus-engine", "status", "--request", rid)
+        self.assertEqual((r.returncode, json.loads(r.stdout)["server_status"] if "server_status" in r.stdout else json.loads(r.stdout)["status"]), (0, "queued"))
+        r = self.script("argus-engine-status", "--request", rid, "--events")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.script("argus-engine", "submit", "--case", case, "--capability", "evidence.describe", "--evidence", ev, "--tool", "evidence.describe",
+                        "--permission", "case.read")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_installed_entry_points_keep_the_safety_rules_and_exit_codes(self):
+        case, ev = self.case_with_evidence()
+        a = ("--case", case, "--capability", "evidence.describe", "--evidence", ev)
+        self.assertEqual(self.script("argus-engine-submit", *a, token="bad").returncode, 4)
+        self.assertEqual(self.script("argus-engine-submit", *a, token=self.tokens["bob"]).returncode, 5)
+        r = self.script("argus-engine-submit", *a, ARGUS_API_URL="http://argus.example.invalid:8080")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("cleartext", r.stderr)
+        r = self.script("argus-engine-submit", *a, ARGUS_API_URL="http://127.0.0.1:9")
+        self.assertEqual(r.returncode, 8)
+        self.assertEqual(r.stdout, "")
+        r = self.script("argus-engine-submit", *a, ARGUS_SESSION_TOKEN="", ARGUS_SESSION_FILE=str(Path(self.target) / "nope"))
+        self.assertEqual(r.returncode, 4)
+        sess = Path(self.target) / "sess"                                         # a group-readable session file is refused
+        sess.write_text(self.tokens["alice"])
+        sess.chmod(0o640)
+        r = self.script("argus-engine-submit", *a, ARGUS_SESSION_TOKEN="", ARGUS_SESSION_FILE=str(sess))
+        self.assertEqual(r.returncode, 4)
+        self.assertNotIn(self.tokens["alice"], r.stdout + r.stderr)
+        sess.chmod(0o600)
+        self.assertEqual(self.script("argus-engine-submit", *a, ARGUS_SESSION_TOKEN="", ARGUS_SESSION_FILE=str(sess)).returncode, 0)
+
+    def test_argus_core_cli_hands_the_commands_over_and_stays_free_of_networking(self):
+        r = subprocess.run([sys.executable, "-m", "argus_core.cli", "engine-status", "--help"], capture_output=True, text=True,
+                           env={"PATH": os.environ["PATH"], "PYTHONPATH": os.pathsep.join([str(Path(__file__).resolve().parents[2] / "packages" / "core"), self.target])})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--request", r.stdout)
+        r = subprocess.run([sys.executable, "-m", "argus_core.cli", "engine-status", "--request", "x"], capture_output=True, text=True,
+                           env={"PATH": os.environ["PATH"], "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "packages" / "core")})
+        self.assertEqual(r.returncode, 2)                                           # without the client package: a clear error, no traceback
+        self.assertIn("pip install", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

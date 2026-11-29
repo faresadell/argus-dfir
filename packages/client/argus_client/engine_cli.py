@@ -10,6 +10,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import stat
 import sys
 import time
 import urllib.error
@@ -97,13 +98,37 @@ def _server_error(status: int, body: Any, what: str) -> CliError:
     return CliError(1, "unexpected_response", f"{what}: HTTP {status}: {msg}", **extra)
 
 
-def _token() -> str:
-    from argus_core.cli import _read_token                      # the existing session-token reader (env or private session file)
-    from argus_core.errors import AuthenticationError
+def _session_file() -> str:
+    return os.environ.get("ARGUS_SESSION_FILE") or os.path.join(os.path.expanduser("~"), ".config", "argus", "session")
+
+
+def _read_private(path: str) -> str:
+    """Reads the session file written by `argus-core login`: refuses symlinks, non-regular files, foreign owners and group/other access."""
     try:
-        return _read_token()
-    except AuthenticationError as e:
-        raise CliError(4, "not_authenticated", str(e)) from e
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise CliError(4, "not_authenticated", f"cannot open the session file: {e.strerror}") from e
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077 or st.st_size > 4096:
+            raise CliError(4, "not_authenticated", "the session file must be a regular file (<= 4 KiB) owned by you with no group/other access (chmod 600)")
+        return os.read(fd, 4096).decode("utf-8").strip()
+    finally:
+        os.close(fd)
+
+
+def _token() -> str:
+    """The session token: ARGUS_SESSION_TOKEN, else the private session file (same sources as the service-level CLI). Never taken from argv."""
+    tok = (os.environ.get("ARGUS_SESSION_TOKEN") or "").strip()
+    if tok:
+        return tok
+    path = _session_file()
+    if not os.path.lexists(path):
+        raise CliError(4, "not_authenticated", "not logged in (no ARGUS_SESSION_TOKEN and no session file)")
+    tok = _read_private(path)
+    if not tok:
+        raise CliError(4, "not_authenticated", "the session file is empty")
+    return tok
 
 
 def _pairs(items: list) -> dict:

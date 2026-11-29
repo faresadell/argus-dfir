@@ -41,6 +41,7 @@ import json
 import os
 import stat
 import sys
+from typing import Optional
 
 from .auth import Authenticator, UnconfiguredAuthenticator
 from .config import AuthSettings, Config
@@ -148,7 +149,27 @@ ACCOUNT_CMDS = {"bootstrap-admin", "login", "logout", "whoami", "passwd", "users
                 "user-disable", "user-enable", "user-revoke-sessions", "user-reset-password"}
 
 
+def _subcommand(argv) -> Optional[str]:
+    """The first non-option token before any engine-client command (global options such as --data-dir take a value)."""
+    it = iter(argv)
+    for tok in it:
+        if tok == "--data-dir":
+            next(it, None)
+        elif not tok.startswith("-"):
+            return tok
+    return None
+
+
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if _subcommand(argv) in ("engine-submit", "engine-status"):
+        try:
+            from argus_client import cli as client_cli         # standalone package: argus_core itself contains no HTTP stack
+        except ImportError:
+            print(json.dumps({"error": "usage", "detail": "engine-submit/engine-status need the argus-client package: pip install packages/client"}),
+                  file=sys.stderr)
+            return 2
+        return client_cli.main(argv[argv.index(_subcommand(argv)):])
     p = argparse.ArgumentParser(prog="argus-core")
     p.add_argument("--data-dir", help="development SQLite mode; omit to configure via ARGUS_* environment variables")
     common = argparse.ArgumentParser(add_help=False)
@@ -197,42 +218,9 @@ def main(argv=None) -> int:
     rp = sub.add_parser("report", parents=[common]); rp.add_argument("--case", required=True)
     rp.add_argument("--out", required=True, help="directory to write the report file(s) into")
     rp.add_argument("--format", choices=["json", "pdf", "both"], default="both")
-    # HTTP-API clients: no database, no service, no development identity (packages/client/argus_client/engine_cli.py; the client lives outside argus_core, which has no network stack)
-    net = argparse.ArgumentParser(add_help=False)
-    net.add_argument("--api-url", help="API base URL, e.g. https://argus.example:8443 (or ARGUS_API_URL)")
-    net.add_argument("--timeout", type=float, default=15.0, help="per-HTTP-call timeout in seconds (default 15)")
-    es_ = sub.add_parser("engine-submit", parents=[net], help="submit an investigation request to the engine through the API",
-                         description="Submit an investigation request for a case through the authenticated API. Give a full task graph with --request FILE "
-                                     "(or - for stdin), or one task with --capability/--evidence. The request is reported as queued only when the server "
-                                     "confirms it. Needs a session (argus-core login) in ARGUS_AUTH=session deployments.")
-    es_.add_argument("--case", required=True)
-    es_.add_argument("--request", metavar="FILE", help="JSON: {tasks:[...], evidence_ids:[...], ...} (docs/spec/ENGINE.md); - reads stdin")
-    es_.add_argument("--capability", help="single-task shortcut: the capability to run (see `engine-agents`)")
-    es_.add_argument("--evidence", action="append", help="evidence id (repeatable); the first becomes the task input evidence_id")
-    es_.add_argument("--tool", action="append", help="tool the task may call (repeatable; default none)")
-    es_.add_argument("--permission", action="append", help="permission delegated to the task (repeatable)")
-    es_.add_argument("--input", action="append", metavar="KEY=VALUE", help="extra task input (value parsed as JSON when valid)")
-    es_.add_argument("--node", default="t1", help="task name in the shortcut form (default t1)")
-    es_.add_argument("--timeout-s", dest="timeout_s", type=float, help="task timeout in seconds (max 900)")
-    es_.add_argument("--authorize-intrusive", action="store_true")
-    es_.add_argument("--authorization-reason", default="")
-    st_ = sub.add_parser("engine-status", parents=[net], help="show an engine request: tasks, agents, errors, warnings, optionally the result",
-                         description="Show the status of an engine request through the authenticated API. --events lists each task's recorded events "
-                                     "(tool start/finish, adopted worker jobs ...), --result prints the consolidated structured result, --wait SECONDS "
-                                     "polls (bounded) until the request is finished.")
-    st_.add_argument("--request", dest="request_id", required=True)
-    st_.add_argument("--events", action="store_true")
-    st_.add_argument("--result", action="store_true")
-    st_.add_argument("--wait", type=float, default=0.0, metavar="SECONDS")
+    # `engine-submit` / `engine-status` are HTTP-API clients that live in the standalone `argus-client` package (argus_core has no network stack);
+    # they are handed over BEFORE the database or the service is touched. Install it with `pip install packages/client` (docs/spec/ENGINE.md).
     a = p.parse_args(argv)
-    if a.cmd in ("engine-submit", "engine-status"):
-        try:
-            from argus_client import engine_cli            # separate package: argus_core itself contains no HTTP stack
-        except ImportError:
-            print(json.dumps({"error": "usage", "detail": "the argus_client package (packages/client) is not on PYTHONPATH"}), file=sys.stderr)
-            return 2
-        return engine_cli.run(a)
-
     try:
         cfg = None if a.data_dir else Config.from_env()  # configuration errors first, before any storage is touched
         env = os.environ.get("ARGUS_ENV", "development")
