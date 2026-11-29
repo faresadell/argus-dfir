@@ -60,6 +60,20 @@ Each task has an append-only hash-chained event log (`engine_task_events`), and 
 ## Partition analysis
 Capabilities of `analysis.agent`: `disk.partitions.list` (mmls job), `disk.partitions.discover` (tool `graph.partitions`: current, valid `disk_partition` artifacts of the evidence graph, read-only), `disk.partition.entries.list` (fls job; needs `partition_artifact_id`, validated against case/evidence/graph freshness at submission and again by the worker against the actual bytes). Chain them with `depends_on` + `input_refs` (`/output/partitions/N/artifact_id`). No partition artifact => discover returns `partial` with a warning and a dependent task fails; nothing is invented. The graph step is an engine task too: `graph.agent` / `graph.compute` (tool `graph.compute`, permission `graph.request`) records a request with the EXISTING graph pipeline as the requesting user and waits (bounded polling) for the graph worker's recorded run; it contains no correlation logic. Retry/recovery adopts the request noted in the task's `tool.graph_requested` event; an identical pending request is shared. Graph requests cannot be cancelled once queued, so cancel/timeout stop the wait, record `tool.graph_wait_abandoned`, and leave the request to the worker. `disk.partitions.discover` accepts the graph task's `run_id` as `graph_run_id` (validated: a successful run of the same case). The full DAG is `mmls -> graph -> discover -> fls` with `depends_on` + `input_refs`. Availability needs a fresh worker report (`worker_unavailable` otherwise; `unavailable` in in-process deployments).
 
+## CLI: `engine-submit` / `engine-status`
+
+Thin clients of the authenticated HTTP API (`POST /v1/cases/{case}/engine/requests`, `GET /v1/engine/requests/{id}`, `GET /v1/engine/tasks/{id}`); they never open the database. Authentication reuses the `login` session (`ARGUS_SESSION_TOKEN` or the private session file). The API base comes from `--api-url` / `ARGUS_API_URL`; cleartext `http` to a non-loopback host is refused unless `ARGUS_ALLOW_HTTP=1`. The token is never printed.
+
+```
+argus engine-submit --case CASE --capability evidence.describe --evidence EV --tool evidence.describe --permission case.read
+argus engine-submit --case CASE --request graph.json        # full task graph (JSON: {"tasks":[...]}); "-" reads stdin
+argus engine-status --request REQ_ID [--wait 60] [--events] [--result]
+```
+
+`engine-submit` prints "queued" only when the server answered HTTP 202 with a request id; it prints that id and the server's status. `engine-status` shows per-task state, agent, attempt, tool/error details, request-level errors, optionally task event names (`--events`) and the final structured result (`--result`); `--wait` polls with a bounded timeout.
+
+Exit codes: 0 ok, 2 invalid input / server validation, 3 not found, 4 not authenticated, 5 not authorized (the API answers 403 for unknown ids, so "unknown" and "forbidden" are not distinguished), 7 queue saturated / API unavailable (nothing was queued), 8 API unreachable, 1 unexpected. Tests: `tests/api/test_cli_engine.py` (real API server, real sessions, real EngineRunner; no mocks).
+
 ## Not verified / known limits
 - PostgreSQL: migration 0010 applied and its triggers exercised on a temporary PG16 server, grants files applied; the psycopg driver path of `EngineRepositoryMixin` was NOT run (no psycopg here). Engine-table privileges for API submitter / worker runner / read-only observer are tested on a real PG16 with `psql` + `SET ROLE` (tests/integration/test_postgres_engine_roles.py); the psycopg LOGIN-role path is not run here.
 - exiftool and sleuthkit adapter paths were not executed here (binaries absent); qpdf was executed for real, including through the worker queue (tests/integration/test_engine_worker.py; the worker backend there is the unsafe-local process runner unless runc is usable - not a sandbox).
