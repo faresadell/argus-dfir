@@ -62,7 +62,7 @@ Capabilities of `analysis.agent`: `disk.partitions.list` (mmls job), `disk.parti
 
 ## CLI: `engine-submit` / `engine-status`
 
-Thin clients of the authenticated HTTP API (`POST /v1/cases/{case}/engine/requests`, `GET /v1/engine/requests/{id}`, `GET /v1/engine/tasks/{id}`); they never open the database. Authentication reuses the `login` session (`ARGUS_SESSION_TOKEN` or the private session file). The API base comes from `--api-url` / `ARGUS_API_URL`; cleartext `http` to a non-loopback host is refused unless `ARGUS_ALLOW_HTTP=1`. The token is never printed.
+Thin clients of the authenticated HTTP API (package `packages/client/argus_client`, kept outside `argus_core` whose invariant is no network stack; it must be on `PYTHONPATH`) (`POST /v1/cases/{case}/engine/requests`, `GET /v1/engine/requests/{id}`, `GET /v1/engine/tasks/{id}`); they never open the database. Authentication reuses the `login` session (`ARGUS_SESSION_TOKEN` or the private session file). The API base comes from `--api-url` / `ARGUS_API_URL`; cleartext `http` to a non-loopback host is refused unless `ARGUS_ALLOW_HTTP=1`. The token is never printed.
 
 ```
 argus engine-submit --case CASE --capability evidence.describe --evidence EV --tool evidence.describe --permission case.read
@@ -72,7 +72,7 @@ argus engine-status --request REQ_ID [--wait 60] [--events] [--result]
 
 `engine-submit` prints "queued" only when the server answered HTTP 202 with a request id; it prints that id and the server's status. `engine-status` shows per-task state, agent, attempt, tool/error details, request-level errors, optionally task event names (`--events`) and the final structured result (`--result`); `--wait` polls with a bounded timeout.
 
-Exit codes: 0 ok, 2 invalid input / server validation, 3 not found, 4 not authenticated, 5 not authorized (the API answers 403 for unknown ids, so "unknown" and "forbidden" are not distinguished), 7 queue saturated / API unavailable (nothing was queued), 8 API unreachable, 1 unexpected. Tests: `tests/api/test_cli_engine.py` (real API server, real sessions, real EngineRunner; no mocks).
+Exit codes: 0 ok, 2 invalid input / server validation, 3 not found, 4 not authenticated, 5 not authorized (the API answers 403 for unknown ids, so "unknown" and "forbidden" are not distinguished), 7 queue saturated / API unavailable (nothing was queued), 8 API unreachable, 1 unexpected. Tests: `tests/api/test_engine_cli.py` (real API server, real sessions, real EngineRunner; no mocks).
 
 ## Not verified / known limits
 - PostgreSQL: migration 0010 applied and its triggers exercised on a temporary PG16 server, grants files applied; the psycopg driver path of `EngineRepositoryMixin` was NOT run (no psycopg here). Engine-table privileges for API submitter / worker runner / read-only observer are tested on a real PG16 with `psql` + `SET ROLE` (tests/integration/test_postgres_engine_roles.py); the psycopg LOGIN-role path is not run here.

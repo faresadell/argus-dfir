@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support_api import ApiTestCase  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "client"))
 from argus_core import cli  # noqa: E402
 from argus_core.engine.runtime import EngineRunner  # noqa: E402
 

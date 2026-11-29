@@ -98,8 +98,8 @@ def _server_error(status: int, body: Any, what: str) -> CliError:
 
 
 def _token() -> str:
-    from .cli import _read_token                      # the existing session-token reader (env or private session file)
-    from .errors import AuthenticationError
+    from argus_core.cli import _read_token                      # the existing session-token reader (env or private session file)
+    from argus_core.errors import AuthenticationError
     try:
         return _read_token()
     except AuthenticationError as e:

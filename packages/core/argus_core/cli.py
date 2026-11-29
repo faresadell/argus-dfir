@@ -197,7 +197,7 @@ def main(argv=None) -> int:
     rp = sub.add_parser("report", parents=[common]); rp.add_argument("--case", required=True)
     rp.add_argument("--out", required=True, help="directory to write the report file(s) into")
     rp.add_argument("--format", choices=["json", "pdf", "both"], default="both")
-    # HTTP-API clients: no database, no service, no development identity (see cli_engine.py for exit codes)
+    # HTTP-API clients: no database, no service, no development identity (packages/client/argus_client/engine_cli.py; the client lives outside argus_core, which has no network stack)
     net = argparse.ArgumentParser(add_help=False)
     net.add_argument("--api-url", help="API base URL, e.g. https://argus.example:8443 (or ARGUS_API_URL)")
     net.add_argument("--timeout", type=float, default=15.0, help="per-HTTP-call timeout in seconds (default 15)")
@@ -226,8 +226,12 @@ def main(argv=None) -> int:
     st_.add_argument("--wait", type=float, default=0.0, metavar="SECONDS")
     a = p.parse_args(argv)
     if a.cmd in ("engine-submit", "engine-status"):
-        from . import cli_engine
-        return cli_engine.run(a)
+        try:
+            from argus_client import engine_cli            # separate package: argus_core itself contains no HTTP stack
+        except ImportError:
+            print(json.dumps({"error": "usage", "detail": "the argus_client package (packages/client) is not on PYTHONPATH"}), file=sys.stderr)
+            return 2
+        return engine_cli.run(a)
 
     try:
         cfg = None if a.data_dir else Config.from_env()  # configuration errors first, before any storage is touched
