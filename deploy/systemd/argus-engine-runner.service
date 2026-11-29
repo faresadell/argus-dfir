@@ -1,0 +1,75 @@
+# TEMPLATE for the ARGUS engine runner (the persistent `EngineRunner.serve` process). Install with scripts/install_engine_runner.sh (it substitutes
+# nothing secret; paths below are the standard /opt/argus + /etc/argus + /var/lib/argus layout of the other units).
+# It does NOT run as root: analysis itself happens in the separate argus-worker (rootful runc); this process only claims queued engine requests and
+# talks to the database. It logs in as a dedicated ARGUS service account whose password is a systemd credential (file), never in this unit.
+# Checked with `systemd-analyze verify` / `security --offline`; the directives only restrict what the process can reach IF systemd enforces them.
+[Unit]
+Description=ARGUS DFIR engine runner
+Documentation=file:///opt/argus/docs/spec/ENGINE.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+# a configuration that does not validate must not even start (see ExecStartPre)
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=argus-engine
+Group=argus-engine
+WorkingDirectory=/opt/argus
+Environment=PYTHONPATH=/opt/argus/packages/core:/opt/argus/packages/client:/opt/argus/services/runner
+Environment=PYTHONUNBUFFERED=1
+Environment=ARGUS_RUNNER_PASSWORD_FILE=%d/runner_password
+Environment=ARGUS_DATABASE_URL_FILE=%d/database_url
+EnvironmentFile=/etc/argus/engine-runner.env
+LoadCredential=database_url:/etc/argus/secrets/engine_runner_database_url
+LoadCredential=runner_password:/etc/argus/secrets/engine_runner_password
+RuntimeDirectory=argus-engine
+RuntimeDirectoryMode=0755
+ExecStartPre=/opt/argus/venv/bin/python -m argus_runner check
+ExecStart=/opt/argus/venv/bin/python -m argus_runner serve
+# SIGTERM = graceful: stop claiming, drain ARGUS_RUNNER_DRAIN_S (<= 60), interrupt what is left (attempt refunded), release leases. The stop
+# timeout must exceed drain + the engine's own shutdown grace (~12 s); SIGKILL afterwards is safe (leases expire and the next runner recovers).
+KillSignal=SIGTERM
+TimeoutStopSec=100
+TimeoutStartSec=90
+WatchdogSec=60
+Restart=on-failure
+RestartSec=5
+# 2 invalid configuration, 4 service identity unusable/revoked, 5 not permitted, 75 another runner holds this state directory: restarting cannot help
+RestartPreventExitStatus=2 4 5 75
+SuccessExitStatus=0
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=argus-engine-runner
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+# the evidence store, anchors and (development) database live under the data directory; nothing else is writable
+ReadWritePaths=/var/lib/argus
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

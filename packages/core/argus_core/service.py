@@ -912,13 +912,16 @@ class EvidenceService:
         return done
 
     @requires(Permission.ENGINE_SUBMIT)
-    def engine_serve(self, principal: Principal, stop, *, max_requests: int = 2, idle_poll_s: float = 1.0, drain_s: float = 30.0) -> dict:
+    def engine_serve(self, principal: Principal, stop, *, max_requests: int = 2, idle_poll_s: float = 1.0, drain_s: float = 30.0,
+                     on_tick=None, guard=None, guard_interval_s: float = 30.0, lease_s: float = 60.0) -> dict:
         """The persistent runner: serves queued requests until `stop` (a threading.Event) is set, then drains/releases gracefully. Same trust model as
         `engine_run_pending`: every request was authorised at submission and is re-verified per attempt against its requester."""
         from .engine.runtime import EngineRunner
         agents, tools = self.engine_registries()
-        runner = EngineRunner(self.repo, agents, tools, self.engine_services(), owner=f"serve:{principal.actor_id}"[:100], clock=self.clock)
-        return runner.serve(stop, max_requests=max_requests, idle_poll_s=idle_poll_s, drain_s=drain_s)
+        runner = EngineRunner(self.repo, agents, tools, self.engine_services(), owner=f"serve:{principal.actor_id}"[:100], clock=self.clock,
+                              lease_s=lease_s)
+        return runner.serve(stop, max_requests=max_requests, idle_poll_s=idle_poll_s, drain_s=drain_s, on_tick=on_tick, guard=guard,
+                            guard_interval_s=guard_interval_s)
 
     @requires(Permission.ENGINE_SUBMIT, "engine_request", "request_id")
     def cancel_engine_request(self, principal: Principal, request_id: str) -> dict:

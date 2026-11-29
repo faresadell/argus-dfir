@@ -118,16 +118,33 @@ class EngineRunner:
         self._drive(rid)
         return self.repo.get_engine_request(rid)
 
-    def serve(self, stop: threading.Event, *, max_requests: int = 2, idle_poll_s: float = 1.0, drain_s: float = 30.0) -> dict:
+    def serve(self, stop: threading.Event, *, max_requests: int = 2, idle_poll_s: float = 1.0, drain_s: float = 30.0,
+              on_tick: Optional[Callable[[dict], None]] = None, guard: Optional[Callable[[], Optional[str]]] = None,
+              guard_interval_s: float = 30.0) -> dict:
         """Long-running loop (a daemon process): claims requests fairly while fewer than `max_requests` are in flight (bounded concurrency; each request
         has its own runner so `max_parallel` tasks apply per request), sleeps `idle_poll_s` when idle (no busy loop), and on `stop` finishes claiming,
         lets in-flight requests drain for `drain_s`, then releases the rest unfinished for the next runner (their worker jobs are adopted, not
-        cancelled). Returns counters. Crash recovery is the existing lease expiry; this adds nothing a crash does not already rely on."""
+        cancelled). Returns counters. Crash recovery is the existing lease expiry; this adds nothing a crash does not already rely on.
+
+        Operations hooks (all optional, none changes what a request may do): `on_tick(state)` is called every loop iteration with the live state
+        ({state: serving|degraded|draining, in_flight, claimed, errors, claim_errors, consecutive_claim_errors, last_claim_error, stopped_by}) so a
+        service wrapper can publish a heartbeat; `guard()` is evaluated every `guard_interval_s` and returns a reason string when the runner must stop
+        (e.g. its service identity was disabled or revoked): serving then stops exactly like a graceful shutdown (drain, then release unfinished
+        requests) and `stats["stopped_by"]` carries the reason. A database error while claiming never kills the daemon: it is counted, reported as
+        `degraded`, and retried with a bounded backoff; running requests keep their own lease handling."""
         if not 1 <= max_requests <= 8:
             raise ValidationError("max_requests must be 1..8")
         live: list = []                                  # (thread, runner)
-        stats = {"claimed": 0, "released": 0, "errors": 0}
+        stats = {"claimed": 0, "released": 0, "errors": 0, "claim_errors": 0, "stopped_by": None}
         seq = 0
+        consecutive, last_err, next_guard = 0, None, time.monotonic() + guard_interval_s
+
+        def tick(state: str) -> None:
+            if on_tick is not None:
+                try:
+                    on_tick({"state": state, "in_flight": len(live), "consecutive_claim_errors": consecutive, "last_claim_error": last_err, **stats})
+                except Exception:                        # noqa: BLE001 - a broken heartbeat must never stop request processing
+                    pass
 
         def drive(child: "EngineRunner", rid: str) -> None:
             try:
@@ -138,20 +155,40 @@ class EngineRunner:
                 stats["errors"] += 1
         while not stop.is_set():
             live = [x for x in live if x[0].is_alive()]
+            if guard is not None and time.monotonic() >= next_guard:
+                next_guard = time.monotonic() + guard_interval_s
+                try:
+                    why = guard()
+                except Exception as ex:                  # noqa: BLE001 - an unverifiable identity is NOT a valid one: fail closed
+                    why = f"guard could not verify the service identity: {type(ex).__name__}"
+                if why:
+                    stats["stopped_by"] = why
+                    break
             claimed = None
             if len(live) < max_requests:
                 seq += 1
                 child = EngineRunner(self.repo, self.agents, self.tools, self.services, owner=f"{self.owner}/{seq}"[:120], clock=self.clock,
                                      max_parallel=self.max_parallel, lease_s=self.lease_s, poll_s=self.poll_s, retry_backoff_s=self.backoff)
                 now = self.clock()
-                claimed = self.repo.claim_engine_request(child.owner, now=now, expires_at=_iso_plus(now, self.lease_s))
+                try:
+                    claimed = self.repo.claim_engine_request(child.owner, now=now, expires_at=_iso_plus(now, self.lease_s))
+                    consecutive, last_err = 0, None
+                except Exception as ex:                  # noqa: BLE001 - e.g. the database restarted: stay alive, report degraded, back off
+                    stats["claim_errors"] += 1
+                    consecutive += 1
+                    last_err = type(ex).__name__
+                    tick("degraded")
+                    stop.wait(min(30.0, idle_poll_s * (2 ** min(consecutive, 5))))
+                    continue
                 if claimed:
                     th = threading.Thread(target=drive, args=(child, claimed), name=f"engine-req-{claimed[:8]}", daemon=True)
                     live.append((th, child))
                     th.start()
                     stats["claimed"] += 1
+            tick("serving")
             if not claimed:
                 stop.wait(idle_poll_s)
+        tick("draining")
         end = time.monotonic() + drain_s
         for th, _c in live:
             th.join(max(0.0, end - time.monotonic()))
