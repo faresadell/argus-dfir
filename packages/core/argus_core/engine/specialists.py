@@ -1,0 +1,74 @@
+"""Specialist agents built ONLY on registered tools. Each states what it derives, from which tool observations, and what it does not look at."""
+from __future__ import annotations
+
+import json
+from typing import Any, Mapping
+
+from .agents import Agent, AgentSpec, CapabilitySpec
+from .contracts import ExecutionContext, Task, TaskRejected
+from .results import EvidenceRef, Result
+from .tools import AVAILABLE, DEGRADED, ToolRegistry
+
+_ID = {"type": "string", "minLength": 1, "maxLength": 128}
+_IN = {"type": "object", "properties": {"evidence_id": _ID}, "required": ["evidence_id"], "additionalProperties": False}
+_OUT = {"type": "object", "properties": {"pdf_version": {"type": "string"}, "encrypted": {"type": "boolean"}, "warning_count": {"type": "integer"},
+                                         "info": {"type": "object", "additionalProperties": True}, "run_id": {"type": "string"}},
+        "required": ["pdf_version", "encrypted", "warning_count", "info", "run_id"], "additionalProperties": False}
+INFO_KEYS = ("Title", "Author", "Creator", "Producer", "CreationDate", "ModDate")
+LIMITS = ("qpdf adapter reports only the trailer, the Info dictionary and qpdf's own warnings: page content, embedded files, scripts and "
+          "actions were NOT examined by this capability")
+
+
+def derive(observations: list) -> dict:
+    """Pure function: qpdf observations -> facts. Every fact names the observation key it was read from."""
+    by = {o["key"]: o["value"] for o in observations}
+
+    def val(k: str):
+        try:
+            return json.loads(by[k])
+        except (KeyError, ValueError):
+            return None
+    info = {k: val(f"Info:{k}") for k in INFO_KEYS if f"Info:{k}" in by}
+    warn = val("qpdf:warnings") if "qpdf:warnings" in by else None
+    return {"pdf_version": str(val("qpdf:pdfversion") or ""), "encrypted": "Trailer:Encrypt" in by, "info": info,
+            "warning_count": len([x for x in str(warn).splitlines() if x.strip()]) if warn else 0, "warning_text": str(warn)[:500] if warn else "",
+            "keys": {"version": "qpdf:pdfversion", "encrypted": "Trailer:Encrypt", "warnings": "qpdf:warnings"}}
+
+
+class PdfTriageAgent(Agent):
+    spec = AgentSpec("pdf.agent", "PDF Triage Agent", "1.0.0",
+                     "Triages a PDF from the structure qpdf reports (version, encryption declaration, Info metadata, structural warnings). " + LIMITS + ".",
+                     (CapabilitySpec("pdf.triage", "Facts about a PDF's declared structure, from a real qpdf run", _IN, _OUT, timeout_s=900),),
+                     frozenset({"tool.invoke:analysis.qpdf", "analysis.run", "evidence.open_for_analysis"}))
+
+    def __init__(self, tools: ToolRegistry) -> None:
+        self._tools = tools
+
+    def accepts(self, task: Task) -> None:
+        st = self._tools.status("analysis.qpdf")
+        if st["status"] not in (AVAILABLE, DEGRADED):
+            raise TaskRejected(f"analysis.qpdf is {st['status']}: {st['detail']}", code="tool_unavailable")
+
+    def run(self, ctx: ExecutionContext) -> Result:
+        ev = ctx.inputs["evidence_id"]
+        out: Mapping[str, Any] = ctx.tools.invoke("analysis.qpdf", {"evidence_id": ev}).output
+        ref = EvidenceRef(ev, out["evidence_sha256_before"])
+        d = derive(list(out["observations"]))
+        r = Result("partial" if out["truncated"] else "ok",
+                   f"PDF {d['pdf_version'] or '?'}; {'encryption declared' if d['encrypted'] else 'no encryption declared'}; {d['warning_count']} qpdf warning(s)",
+                   output={"pdf_version": d["pdf_version"], "encrypted": d["encrypted"], "warning_count": d["warning_count"], "info": d["info"],
+                           "run_id": out["run_id"]}, evidence_refs=[ref])
+        r.observation(f"PDF version {d['pdf_version']}", basis=[ref], data={"source_key": d["keys"]["version"], "run_id": out["run_id"]})
+        for k, v in d["info"].items():
+            r.observation(f"Info {k} = {v}", basis=[ref], data={"source_key": f"Info:{k}", "run_id": out["run_id"]})
+        if d["encrypted"]:
+            r.finding("The PDF declares encryption (trailer /Encrypt present)", basis=[ref], severity="info", confidence=1.0,
+                      data={"source_key": d["keys"]["encrypted"], "run_id": out["run_id"]}, detail="Read from the qpdf trailer output; not an assessment of the content.")
+        if d["warning_count"]:
+            r.observation(f"qpdf reported {d['warning_count']} warning(s)", basis=[ref], data={"source_key": d["keys"]["warnings"], "text": d["warning_text"]})
+            r.hypothesis("The file structure may be damaged or non-conformant (corruption or deliberate malformation are both possible)", confidence=0.4,
+                         basis=[ref], data={"source_key": d["keys"]["warnings"]})
+        r.warnings.append(LIMITS)
+        if out["truncated"]:
+            r.warnings.append("observations were truncated; facts above are from the included part only")
+        return r

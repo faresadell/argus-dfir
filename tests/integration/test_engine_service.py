@@ -46,7 +46,7 @@ class EngineServiceBase(support.ServiceTestCase):
 class DiscoveryAndRbac(EngineServiceBase):
     def test_discovery(self):
         agents = {a["id"]: a for a in self.svc.engine_list_agents(self.examiner)}
-        self.assertEqual(set(agents), {"evidence.agent", "analysis.agent"})
+        self.assertEqual(set(agents), {"evidence.agent", "analysis.agent", "pdf.agent"})
         self.assertEqual([c["name"] for c in agents["evidence.agent"]["capabilities"]], ["evidence.describe", "evidence.verify_integrity"])
         tools = {t["id"]: t for t in self.svc.engine_list_tools(self.examiner)}
         self.assertIn("evidence.verify", tools)

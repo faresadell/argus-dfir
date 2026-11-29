@@ -51,6 +51,9 @@ Each task has an append-only hash-chained event log (`engine_task_events`), and 
 ## Persistence and recovery
 `engine_requests` (lease, cancel flag), `engine_tasks` (mutable: state, attempt, agent, result, error, timestamps; definition immutable by trigger), `engine_task_events`. No deletes. A dead runner's lease expires; the next claim recovers tasks stuck in validated/assigned/running: back to `queued`, or `failed (runner_lost)` when the started attempt was the last allowed; completed tasks are never re-run.
 
+## PDF triage specialist
+`pdf.agent` / `pdf.triage` runs `analysis.qpdf` (through the worker) and derives only what qpdf reports: PDF version, whether the trailer declares `/Encrypt` (an evidence-supported finding, info severity), Info metadata, and qpdf warning count (an observation plus a low-confidence hypothesis about damage). It states in every result that page content, embedded files, scripts and actions were NOT examined. Each item names its source observation key and run id.
+
 ## Persistent runner
 `engine-serve` claims requests while fewer than `--max-requests` are in flight (each request has its own runner, `max_parallel` tasks each), sleeps `--idle-poll` when idle, and on SIGTERM/SIGINT stops claiming, drains for `--drain` s, then interrupts what remains: tasks go back to `queued` with the interrupted attempt refunded (`task.interrupted`), the lease is released so the next runner claims at once, and worker jobs are NOT cancelled (the next runner adopts them from `tool.job_submitted`). Claim order is fair across cases (fewest leased requests first, then oldest); one case may hold at most 25 pending requests (503 `queue_full`), the whole queue 200. Expired leases of dead runners are re-claimed and their stuck tasks recovered.
 

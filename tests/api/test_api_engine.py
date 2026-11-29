@@ -39,7 +39,7 @@ class EngineApi(ApiTestCase):
     def test_discovery(self):
         r = self.call("GET", "/v1/engine/agents", "alice")
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual({a["id"] for a in r.json()}, {"evidence.agent", "analysis.agent"})
+        self.assertEqual({a["id"] for a in r.json()}, {"evidence.agent", "analysis.agent", "pdf.agent"})
         self.assertEqual({a["id"] for a in self.call("GET", "/v1/engine/agents", "alice", params={"capability": "evidence.describe"}).json()},
                          {"evidence.agent"})
         t = self.call("GET", "/v1/engine/tools", "alice").json()

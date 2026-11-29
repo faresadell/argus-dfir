@@ -370,4 +370,7 @@ def default_engine(svc: Any) -> tuple:
     agents = AgentRegistry()
     agents.register(EvidenceAgent())
     agents.register(AnalysisAgent(svc, tools))
+    if tools.get("analysis.qpdf") is not None:
+        from .specialists import PdfTriageAgent
+        agents.register(PdfTriageAgent(tools))
     return agents, tools
