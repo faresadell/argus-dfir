@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "note": "Reproducible tool environment manifest. 'integrated' = ARGUS has an adapter/tool that uses it; 'planned' = NOT integrated, listed so nothing is installed unreviewed. A tool is never reported available because it appears here: scripts/check_tool_environment.py probes the real binary. license_status 'verified' means docs/LICENSE_MATRIX.md records the source that was read; 'open' means not verified and must not be bundled.",
+  "tools": [
+    {"id": "qpdf", "binary": "qpdf", "version_cmd": ["--version"], "pinned_version": "11.9.0", "scope": "host-or-container",
+     "install": {"apt": "qpdf=11.9.0-1build1"}, "source": "Ubuntu 24.04 package / https://github.com/qpdf/qpdf", "sha256": null,
+     "license": "Apache-2.0", "license_status": "verified", "argus_status": "integrated", "capabilities": ["pdf.triage"]},
+    {"id": "sleuthkit", "binary": "mmls", "version_cmd": ["-V"], "pinned_version": "4.14.0", "scope": "container",
+     "install": {"source_build": "./configure --disable-java --disable-shared --enable-static"},
+     "source": "https://github.com/sleuthkit/sleuthkit/releases (sleuthkit-4.14.0.tar.gz)", "sha256": "fb6ea1801bcfc4c7d3a283d7592c6bd65add655411749513b5c429b86541e9a9",
+     "license": "IPL-1.0 / CPL-1.0 (fstools, vstools); GPL parts not copied", "license_status": "verified", "argus_status": "integrated",
+     "capabilities": ["disk.partitions.list", "disk.files.list"], "companion_binaries": ["fls"]},
+    {"id": "exiftool", "binary": "exiftool", "version_cmd": ["-ver"], "pinned_version": "13.59", "scope": "container",
+     "install": {"git": "https://github.com/exiftool/exiftool @ 2200871d9cef988051d2a99d67df3bda6cbb30a8"}, "source": "https://github.com/exiftool/exiftool", "sha256": null,
+     "license": "Artistic-1.0-Perl OR GPL-1.0-or-later (README) ", "license_status": "verified", "argus_status": "integrated", "capabilities": ["file.metadata"]},
+    {"id": "e2fsprogs", "binary": "mke2fs", "version_cmd": ["-V"], "pinned_version": "1.47", "scope": "test-fixtures-only",
+     "install": {"apt": "e2fsprogs"}, "source": "Ubuntu 24.04 package", "sha256": null, "license": "not reviewed here", "license_status": "open",
+     "argus_status": "test-only", "capabilities": []},
+    {"id": "yara", "binary": "yara", "version_cmd": ["--version"], "pinned_version": null, "scope": "container", "install": {}, "source": "https://github.com/VirusTotal/yara",
+     "sha256": null, "license": "unverified (believed BSD-3-Clause)", "license_status": "open", "argus_status": "planned", "capabilities": ["malware.yara"]},
+    {"id": "tshark", "binary": "tshark", "version_cmd": ["--version"], "pinned_version": null, "scope": "container", "install": {}, "source": "https://www.wireshark.org/",
+     "sha256": null, "license": "unverified (believed GPL-2.0-or-later)", "license_status": "open", "argus_status": "planned", "capabilities": ["network.pcap.protocols"]},
+    {"id": "volatility3", "binary": "vol", "version_cmd": ["--help"], "pinned_version": null, "scope": "container", "install": {}, "source": "https://github.com/volatilityfoundation/volatility3",
+     "sha256": null, "license": "unverified (Volatility Software License, non-OSI)", "license_status": "open", "argus_status": "planned", "capabilities": ["memory.processes"]},
+    {"id": "evtx_dump", "binary": "evtx_dump", "version_cmd": ["--version"], "pinned_version": null, "scope": "container", "install": {}, "source": "https://github.com/omerbenamram/evtx",
+     "sha256": null, "license": "unverified", "license_status": "open", "argus_status": "planned", "capabilities": ["windows.eventlogs"]}
+  ],
+  "in_process_parsers": [
+    {"id": "pcap.summary", "module": "argus_core.engine.parsers.pcap", "argus_status": "integrated", "limits": "Ethernet/raw IP, TCP/UDP flows and DNS queries only"},
+    {"id": "linux.auth_log", "module": "argus_core.engine.parsers.authlog", "argus_status": "integrated", "limits": "sshd/sudo/useradd lines only"}
+  ]
+}
