@@ -81,6 +81,7 @@ and send the header itself.
 | POST | `/v1/cases/{case_id}/engine/requests` | Bearer | Submit an investigation request (task graph); recorded only, executed by the engine runner | rate:sensitive, pre-check before body |
 | POST | `/v1/cases/{case_id}/engine/investigations` | Bearer | Submit ONE investigation for 1..4 evidence items: the engine plans verify -> classify -> PDF triage / disk partition pipeline by type; returns the recorded request plus `plan` (planned and unplanned capabilities with reasons) | rate:sensitive, pre-check before body |
 | GET | `/v1/cases/{case_id}/engine/requests` | Bearer | Execution history of the case (newest first) | - |
+| GET | `/v1/engine/requests/{request_id}/report` | Bearer | Investigation report of a finished request (json, html or pdf), built only from recorded results | rate:sensitive |
 | GET | `/v1/engine/requests/{request_id}` | Bearer | Status of a request, its tasks and, when finished, the consolidated result | - |
 | POST | `/v1/engine/requests/{request_id}/cancel` | Bearer | Ask for cancellation; the runner stops running tasks and cancels the rest | rate:sensitive, pre-check before body |
 | GET | `/v1/engine/tasks/{task_id}` | Bearer | One task: state, result, error and its hash-chained event history | - |
@@ -166,4 +167,4 @@ Consistency (what is and is not promised): consecutive cursor pages are NOT a sn
 
 
 ## Phase 23 additions (agent & tool engine; migration 0010)
-New endpoints under tag `engine` (all require a session; `engine.read` / `engine.submit`, examiner role, case membership): `GET /v1/engine/agents`, `GET /v1/engine/tools`, `GET /v1/engine/tools/{tool_id}/status`, `POST /v1/cases/{case_id}/engine/requests` (202), `GET /v1/cases/{case_id}/engine/requests`, `GET /v1/engine/requests/{request_id}`, `POST /v1/engine/requests/{request_id}/cancel` (202), `GET /v1/engine/tasks/{task_id}`. The API only records requests and the cancel flag; execution is done by the engine runner. See docs/spec/ENGINE.md.
+New endpoints under tag `engine` (all require a session; `engine.read` / `engine.submit`, examiner role, case membership): `GET /v1/engine/agents`, `GET /v1/engine/tools`, `GET /v1/engine/tools/{tool_id}/status`, `POST /v1/cases/{case_id}/engine/requests` (202), `GET /v1/cases/{case_id}/engine/requests`, `GET /v1/engine/requests/{request_id}`, `POST /v1/engine/requests/{request_id}/cancel` (202), `GET /v1/engine/tasks/{task_id}`, `GET /v1/engine/requests/{request_id}/report?format=json|html|pdf`. The API only records requests and the cancel flag; execution is done by the engine runner. See docs/spec/ENGINE.md.

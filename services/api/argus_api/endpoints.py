@@ -524,6 +524,17 @@ def h_engine_investigate(c: Ctx):
     return S.EngineInvestigationOut.model_validate(c.svc.submit_investigation(c.principal, c.params["case_id"], list(c.body.evidence_ids))).model_dump(mode="json")
 
 
+def h_engine_report(c: Ctx):
+    fmt = c.query.get("format", "json")
+    data = c.svc.engine_report(c.principal, c.params["request_id"], fmt)
+    if fmt == "json":
+        return data
+    data, sha = data
+    mime, ext = ("text/html; charset=utf-8", "html") if fmt == "html" else ("application/pdf", "pdf")
+    return Response(content=data if fmt == "pdf" else data.encode("utf-8"), media_type=mime, headers={
+        "Content-Disposition": f'attachment; filename="argus-investigation-{c.params["request_id"]}.{ext}"', "X-Report-SHA256": sha})
+
+
 def h_engine_requests(c: Ctx):
     return _list(S.EngineRequestListItemOut, c.svc.list_engine_requests(c.principal, c.params["case_id"], _int_q(c.query, "limit", 50)))
 
@@ -700,6 +711,8 @@ ENDPOINTS: list[Endpoint] = [
       precheck=(P.ENGINE_SUBMIT, "case", "case_id")),
     E("GET", "/v1/cases/{case_id}/engine/requests", "engine_requests", "Execution history of the case (newest first)", "engine",
       h_engine_requests, response=S.EngineRequestListItemOut, is_list=True, query=(("limit", "1-200, default 50"),)),
+    E("GET", "/v1/engine/requests/{request_id}/report", "engine_report", "Investigation report of a finished request (json, html or pdf), built only from recorded results", "engine",
+      h_engine_report, rate="sensitive", query=(("format", "json (default), html or pdf"),), download={"text/html": "HTML report", "application/pdf": "PDF report"}),
     E("GET", "/v1/engine/requests/{request_id}", "engine_request_get", "Status of a request, its tasks and, when finished, the consolidated result", "engine",
       h_engine_request_get, response=S.EngineRequestOut),
     E("POST", "/v1/engine/requests/{request_id}/cancel", "engine_cancel", "Ask for cancellation; the runner stops running tasks and cancels the rest", "engine",

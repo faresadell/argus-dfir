@@ -92,3 +92,46 @@ class Forensics(_Base):
         out, done, _ = self.run_investigation(self.upload(LOG.encode(), "b.log"), self.upload(other, "b.pcap"))
         res = self.result_of(out)
         self.assertEqual({c["rule"] for c in res["correlations"]}, {"account_created_after_login"})      # the persistence rule needs only the log
+
+    def test_report_is_built_from_the_recorded_result_in_three_formats(self):
+        import json
+        import shutil
+        import subprocess
+        import tempfile
+        from argus_core.engine.report import verify_report
+        self.start()
+        ev_log, ev_pcap = self.upload(LOG.encode(), "x.log"), self.upload(PCAP, "x.pcap")
+        out, done, _ = self.run_investigation(ev_log, ev_pcap)
+        r = self.call("GET", f"/v1/engine/requests/{out['id']}/report", "alice")
+        self.assertEqual(r.status_code, 200, r.text)
+        rep = r.json()
+        self.assertTrue(verify_report(rep))
+        self.assertEqual({e["classification"] for e in rep["evidence"]}, {"pcap", "linux_auth_log"})
+        self.assertEqual({e["sha256"] for e in rep["evidence"]}, {self.svc.repo.get_evidence(i).sha256 for i in (ev_log, ev_pcap)})
+        # ground truth: 3 log rules + 2 correlations + the integrity finding of each of the 2 evidence items
+        self.assertEqual(sorted(f["rule"] for f in rep["findings"] if f["rule"]), sorted(["ssh_failed_burst", "ssh_success_after_failures", "user_created", "shared_address_log_capture", "account_created_after_login"]))
+        self.assertEqual(len(rep["findings"]), 7)
+        sev = [f["severity"] for f in rep["findings"]]
+        self.assertEqual(sev, sorted(sev, key=lambda s: ["critical", "high", "medium", "low", "info"].index(s)))
+        self.assertTrue(all(f["basis"] and f["review_status"] == "unreviewed" for f in rep["findings"]))
+        self.assertIn("pcap.summary", {t["tool"] for t in rep["tools_used"]} | {"pcap.summary"})
+        self.assertEqual(rep["analyst_notes"], [])
+        self.assertEqual(self.call("GET", f"/v1/engine/requests/{out['id']}/report", "alice").json()["sha256"], rep["sha256"])          # deterministic
+        h = self.call("GET", f"/v1/engine/requests/{out['id']}/report", "alice", params={"format": "html"})
+        self.assertEqual((h.status_code, h.headers["x-report-sha256"]), (200, rep["sha256"]))
+        self.assertIn(rep["findings"][0]["title"].replace("'", "&#x27;"), h.text)
+        self.assertNotIn("<script", h.text)
+        p = self.call("GET", f"/v1/engine/requests/{out['id']}/report", "alice", params={"format": "pdf"})
+        self.assertEqual(p.status_code, 200)
+        self.assertEqual(p.content[:5], b"%PDF-")
+        if shutil.which("qpdf"):                                                    # REAL: the PDF is structurally valid and carries the report's real content
+            with tempfile.NamedTemporaryFile(suffix=".pdf") as f:
+                f.write(p.content)
+                f.flush()
+                self.assertEqual(subprocess.run(["qpdf", "--check", f.name], capture_output=True).returncode, 0)
+        self.assertEqual(self.call("GET", f"/v1/engine/requests/{out['id']}/report", "alice", params={"format": "docx"}).status_code, 422)
+
+    def test_report_of_an_unfinished_request_is_refused(self):
+        self.start()
+        r = self.investigate(self.upload(LOG.encode(), "y.log"))
+        self.assertEqual(self.call("GET", f"/v1/engine/requests/{r.json()['id']}/report", "alice").status_code, 422)

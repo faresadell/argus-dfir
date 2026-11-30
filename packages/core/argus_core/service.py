@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import dataclasses
 import hashlib
 import inspect
 import logging
@@ -955,6 +956,25 @@ class EvidenceService:
         t["events"] = self.repo.engine_task_events(task_id)
         t["event_chain_valid"] = self.repo.verify_engine_task_chain(task_id)
         return t
+
+    @requires(Permission.ENGINE_READ, "engine_request", "request_id")
+    def engine_report(self, principal: Principal, request_id: str, fmt: str = "json") -> Any:  # json: dict; html/pdf: (content, report sha256)
+        """Investigation report of a FINISHED request (see engine/report.py): built only from recorded data. fmt: json (dict), html (str) or pdf (bytes).
+        `generated_at` is the request's own finish time, so the same finished request always yields the same report (and hash)."""
+        from .engine import report as R
+        if fmt not in ("json", "html", "pdf"):
+            raise ValidationError("format must be json, html or pdf")
+        req = self.repo.get_engine_request(request_id)
+        if req["status"] not in ("completed", "partial", "failed") or not req.get("result"):
+            raise ValidationError("the request has not finished: there is no result to report yet")
+        want = set((req["params"].get("scope") or {}).get("evidence_ids") or [])
+        ev = [{**dataclasses.asdict(e)} for e in self.repo.list_evidence(req["case_id"]) if e.id in want]
+        case = dataclasses.asdict(self.repo.get_case(req["case_id"]))
+        agents, tools = self.engine_registries()
+        rep = R.build_report(case=case, evidence=ev, request=req, tasks=self.repo.list_engine_tasks(request_id), consolidated=req["result"],
+                             tools=[tools.describe(t) for t in tools.all()], generated_at=req.get("finished_at") or self.clock())
+        self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_report_rendered", "engine_request", request_id, {"format": fmt, "sha256": rep["sha256"]}))
+        return rep if fmt == "json" else (R.render_html(rep) if fmt == "html" else R.render_pdf(rep), rep["sha256"])
 
     @requires(Permission.ENGINE_SUBMIT)
     def engine_run_pending(self, principal: Principal, max_requests: int = 1) -> list:

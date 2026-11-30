@@ -147,8 +147,8 @@ class Api:
             raise ApiError(422, "validation_error", "source_description too long")
         if "declared_sha256" in q and not _SHA256.match(q["declared_sha256"]):
             raise ApiError(422, "validation_error", "declared_sha256 must be 64 hex characters")
-        if "format" in q and q["format"] not in ("json", "pdf"):
-            raise ApiError(422, "validation_error", "format must be json or pdf")
+        if "format" in q and q["format"] not in ("json", "pdf", "html"):
+            raise ApiError(422, "validation_error", "format must be json, pdf or html")
         for name, lo, hi in (("limit", 1, 5000), ("offset", 0, 10**9)):
             if name in q:
                 if not q[name].isdigit() or not lo <= int(q[name]) <= hi:
