@@ -89,6 +89,34 @@ class PdfAgent(tw.WorkerBackedEngine):
         self.assertTrue(f[0]["basis"])
 
     @unittest.skipUnless(tw.QPDF, "qpdf not installed: NOT run")
+    def test_real_pdf_dates_become_timeline_events_with_source_and_normalized_time(self):
+        """REAL qpdf on a hand-written PDF whose Info dates are known exactly."""
+        pdf = support_files.make_info_pdf(self.tmp_src / "dates.pdf", {"CreationDate": "D:20240501100000+02'00'", "ModDate": "D:20240502"})
+        ev = self.upload_bytes(pdf.read_bytes(), "dates.pdf")
+        self.start()
+        done, t = self.run_triage(ev)
+        self.assertEqual(done["status"], "completed", done)
+        tl = {e["kind"]: e for e in t["result"]["result"]["timeline"]}
+        c, m = tl["pdf.created"], tl["pdf.modified"]
+        self.assertEqual((c["source_timestamp"], c["normalized_utc"], c["timezone_basis"], c["precision"]), ("D:20240501100000+02'00'", "2024-05-01T08:00:00Z", "offset", "second"))
+        self.assertEqual((m["normalized_utc"], m["timezone_basis"], m["precision"], m["placed"]), (None, "unknown", "day", False))   # no offset: NOT assumed UTC
+        self.assertTrue(all(e["basis"][0]["evidence_id"] == ev and e["basis"][0]["sha256"] for e in (c, m)))
+
+    @unittest.skipUnless(tw.QPDF, "qpdf not installed: NOT run")
+    def test_missing_or_invalid_pdf_dates_create_no_event(self):
+        """REAL: no date -> no event; garbage date -> an observation of the raw value, still no event."""
+        none = self.upload_bytes(support_files.make_info_pdf(self.tmp_src / "nodate.pdf", {"Title": "t"}).read_bytes(), "nodate.pdf")
+        bad = self.upload_bytes(support_files.make_info_pdf(self.tmp_src / "baddate.pdf", {"CreationDate": "yesterday"}).read_bytes(), "baddate.pdf")
+        self.start()
+        _, t1 = self.run_triage(none)
+        self.assertEqual(t1["result"]["result"]["timeline"], [])
+        _, t2 = self.run_triage(bad)
+        r = t2["result"]["result"]
+        self.assertEqual(r["timeline"], [])
+        obs = [i for i in r["items"] if "not a valid PDF date" in i["title"]]
+        self.assertEqual((len(obs), obs[0]["data"]["raw"]), (1, "yesterday"))
+
+    @unittest.skipUnless(tw.QPDF, "qpdf not installed: NOT run")
     def test_corrupt_pdf_fails_honestly_with_no_facts(self):
         """REAL: not a PDF at all -> the worker job fails, the task fails, nothing is invented."""
         ev = self.upload_bytes(b"%PDF-1.4\nthis is not a pdf\n" * 5, "bad.pdf")

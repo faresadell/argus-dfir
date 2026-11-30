@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping
 
+from ..errors import ValidationError
 from .agents import Agent, AgentSpec, CapabilitySpec
 from .contracts import ExecutionContext, Task, TaskRejected
 from .results import EvidenceRef, Result
@@ -17,6 +18,18 @@ _OUT = {"type": "object", "properties": {"pdf_version": {"type": "string"}, "enc
 INFO_KEYS = ("Title", "Author", "Creator", "Producer", "CreationDate", "ModDate")
 LIMITS = ("qpdf adapter reports only the trailer, the Info dictionary and qpdf's own warnings: page content, embedded files, scripts and "
           "actions were NOT examined by this capability")
+
+
+def qpdf_text(v: Any) -> Any:
+    """qpdf's JSON writes PDF strings as "u:<text>" (unicode text) or "b:<hex>" (binary); anything else is returned unchanged."""
+    if isinstance(v, str) and v.startswith("u:"):
+        return v[2:]
+    if isinstance(v, str) and v.startswith("b:"):
+        try:
+            return bytes.fromhex(v[2:]).decode("latin-1")
+        except ValueError:
+            return v
+    return v
 
 
 def derive(observations: list) -> dict:
@@ -61,6 +74,16 @@ class PdfTriageAgent(Agent):
         r.observation(f"PDF version {d['pdf_version']}", basis=[ref], data={"source_key": d["keys"]["version"], "run_id": out["run_id"]})
         for k, v in d["info"].items():
             r.observation(f"Info {k} = {v}", basis=[ref], data={"source_key": f"Info:{k}", "run_id": out["run_id"]})
+        for key, kind, what in (("CreationDate", "pdf.created", "creation"), ("ModDate", "pdf.modified", "modification")):
+            raw = qpdf_text(d["info"].get(key))
+            if not isinstance(raw, str) or not raw.strip():
+                continue                                                  # no date in the file: no event is invented
+            try:
+                r.timeline_event(kind, f"PDF {what} date as declared in the document Info dictionary", raw, ts_kind="pdf", basis=[ref],
+                                 source_field=f"Info:{key}", data={"run_id": out["run_id"]})
+            except ValidationError:
+                r.observation(f"Info {key} is present but is not a valid PDF date; no timeline event was created", basis=[ref],
+                              data={"source_key": f"Info:{key}", "raw": raw[:100], "run_id": out["run_id"]})
         if d["encrypted"]:
             r.finding("The PDF declares encryption (trailer /Encrypt present)", basis=[ref], severity="info", confidence=1.0,
                       data={"source_key": d["keys"]["encrypted"], "run_id": out["run_id"]}, detail="Read from the qpdf trailer output; not an assessment of the content.")

@@ -161,18 +161,33 @@ def plan(request: Mapping[str, Any], *, case_id: str, requester_permissions: fro
     return params, out_tasks
 
 
+SKIPPED = ("condition_not_met", "dependency_skipped")
+
+
 def consolidate(request_status: str, tasks: list) -> dict:
     """One structured result for the whole request. Findings, hypotheses, observations and indicators are kept in separate lists and every item
-    carries its source (node, task id, agent) so nothing is detached from where it came from."""
+    carries its source (node, task id, agent) so nothing is detached from where it came from.
+
+    Aggregation rules (deterministic, order-independent):
+      * items are de-duplicated by `item_id` (a content hash of kind, title, detail, severity, confidence, data and evidence basis): the same claim
+        reported by several tasks is ONE item whose `source` is the first reporter (nodes sorted) and `also_from` lists the others. A finding and a
+        hypothesis with the same wording are different items (the kind is part of the id); different data or different evidence are different items;
+      * timeline events are de-duplicated by `event_id` the same way, then ordered by (normalized_utc, kind, event_id). Events whose timestamp could not
+        be placed on the UTC timeline without an assumption go to `timeline_unplaced`, never into the ordered list;
+      * a task the engine SKIPPED (its branch does not apply, or its dependency was skipped) is listed in `skipped`, not in `errors`."""
     out: dict = {"status": request_status, "tasks": {}, "findings": [], "hypotheses": [], "observations": [], "indicators": [],
-                 "evidence_refs": [], "warnings": [], "errors": [], "counts": {}}
+                 "timeline": [], "timeline_unplaced": [], "skipped": [], "evidence_refs": [], "warnings": [], "errors": [], "counts": {}}
     seen_refs = set()
+    index: dict = {}
     counts: dict = {}
+    events: dict = {}
     for t in sorted(tasks, key=lambda x: x["node"]):
         counts[t["state"]] = counts.get(t["state"], 0) + 1
         out["tasks"][t["node"]] = {"task_id": t["id"], "state": t["state"], "agent": t["agent_id"], "attempts": t["attempt"],
                                    "error_code": t["error_code"]}
-        if t["error_code"] and t["state"] in ("failed", "timed_out", "cancelled"):
+        if t["state"] == "cancelled" and t["error_code"] in SKIPPED:
+            out["skipped"].append({"node": t["node"], "reason": t["error_code"], "message": t["error_message"] or ""})
+        elif t["error_code"] and t["state"] in ("failed", "timed_out", "cancelled"):
             out["errors"].append({"node": t["node"], "state": t["state"], "code": t["error_code"], "message": t["error_message"] or ""})
         res = (t.get("result") or {}).get("result")
         if not res:
@@ -180,9 +195,20 @@ def consolidate(request_status: str, tasks: list) -> dict:
         src = {"node": t["node"], "task_id": t["id"], "agent": t["agent_id"]}
         for it in res.get("items", []):
             bucket = {"finding": "findings", "hypothesis": "hypotheses", "observation": "observations"}[it["kind"]]
-            out[bucket].append({**it, "source": src})
+            key = it.get("item_id") or (bucket, it["title"])
+            if key in index:
+                index[key].setdefault("also_from", []).append(src)
+                continue
+            merged = {**it, "source": src}
+            index[key] = merged
+            out[bucket].append(merged)
         for ind in res.get("indicators", []):
             out["indicators"].append({**ind, "source": src})
+        for ev in res.get("timeline", []):
+            if ev["event_id"] in events:
+                events[ev["event_id"]].setdefault("also_from", []).append(src)
+            else:
+                events[ev["event_id"]] = {**ev, "source": src}
         for ref in res.get("evidence_refs", []):
             k = (ref["evidence_id"], ref.get("sha256"), ref.get("locator"))
             if k not in seen_refs:
@@ -190,5 +216,8 @@ def consolidate(request_status: str, tasks: list) -> dict:
                 out["evidence_refs"].append(ref)
         for w in res.get("warnings", []):
             out["warnings"].append({"node": t["node"], "warning": w})
+    placed = sorted((e for e in events.values() if e["normalized_utc"] is not None), key=lambda e: (e["normalized_utc"], e["kind"], e["event_id"]))
+    out["timeline"] = placed
+    out["timeline_unplaced"] = sorted((e for e in events.values() if e["normalized_utc"] is None), key=lambda e: (e["source_timestamp"], e["event_id"]))
     out["counts"] = counts
     return out

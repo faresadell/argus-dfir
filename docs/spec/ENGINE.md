@@ -68,6 +68,12 @@ Per evidence item: `verify` (integrity) -> `classify` (new capability `evidence.
 
 Engine fix made for this: a task's **condition is now evaluated before its input references are resolved**, so a skipped task never fails on references that cannot resolve.
 
+## Findings, observations and the timeline
+
+- **Items** (`findings` / `hypotheses` / `observations`) carry a deterministic `item_id` (content hash of kind, title, detail, severity, confidence, data and evidence basis). A finding requires evidence (`basis`), may cite the observations of the same result it rests on (`supported_by`, validated), and gets a warning when a basis reference lacks the recorded sha256 (its integrity reference). `ai_assisted` agents can only emit hypotheses (unchanged).
+- **Timeline events** (`engine/timeline.py`, `Result.timeline_event`): `source_timestamp` (verbatim), `normalized_utc`, `precision` (year..microsecond, never inflated), `timezone_basis` (`utc` | `offset` | `unknown` | `assumed:<tz>`), `uncertain`, `basis` (evidence refs, mandatory), `source_field`. **No timestamp in the artifact, no event.** A timestamp without an offset is *unplaced* (`normalized_utc` null) unless the caller explicitly assumes UTC, which is recorded and flagged `uncertain`. Parsers: ISO-8601, PDF dates (`D:...`), epoch seconds; invalid values raise instead of being guessed. `pdf.agent` emits `pdf.created` / `pdf.modified` from the Info dictionary of a real qpdf run (an invalid date becomes an observation of the raw value).
+- **Aggregation** (`consolidate`): duplicates (same `item_id` / `event_id`) from several tasks merge into one item with `also_from`; a finding and a hypothesis are never merged; the timeline is ordered by `(normalized_utc, kind, event_id)`, unplaced events are listed apart in `timeline_unplaced`; skipped tasks are listed in `skipped`, not in `errors`. Output is independent of task order.
+
 ## Running as a service (systemd)
 
 `deploy/systemd/argus-engine-runner.service` + `scripts/install_engine_runner.sh install|uninstall [--prefix P] [--enable] [--purge]` run `python -m argus_runner serve` (`services/runner`) as the **non-root** user `argus-engine`. The installer never creates, prints or removes a secret, never starts the service unless `--enable`, and never touches `/var/lib/argus` or `/etc/argus/secrets`.
