@@ -957,6 +957,40 @@ class EvidenceService:
         t["event_chain_valid"] = self.repo.verify_engine_task_chain(task_id)
         return t
 
+    REVIEW_DECISIONS = ("confirmed", "false_positive", "needs_more_analysis")
+
+    def _engine_finding_history(self, request_id: str) -> dict:
+        """item_id -> [review events, oldest first], read from the hash-chained audit log (append-only; nothing is edited or deleted, a later decision supersedes
+        an earlier one but the earlier one stays visible)."""
+        out: dict = {}
+        for e in self.repo.audit_chain():
+            p = e.payload
+            if p.get("action") == "engine_finding_reviewed" and p.get("object_id") == request_id:
+                d = p.get("details") or {}
+                out.setdefault(d.get("item_id"), []).append({"at": p["at"], "reviewer": p["actor"], "decision": d.get("decision"), "comment": d.get("comment", ""), "audit_seq": e.seq})
+        return out
+
+    @requires(Permission.FINDING_REVIEW, "engine_request", "request_id")
+    def review_engine_finding(self, principal: Principal, request_id: str, item_id: str, decision: str, comment: str = "") -> dict:
+        """Analyst review of ONE finding of a finished engine request: confirmed | false_positive | needs_more_analysis. Recorded in the audit chain with the
+        finding's content id; the report then shows the latest status and the full history. The finding itself is never altered."""
+        if decision not in self.REVIEW_DECISIONS:
+            raise ValidationError("decision must be one of: " + ", ".join(self.REVIEW_DECISIONS))
+        if not isinstance(comment, str) or len(comment) > 1000:
+            raise ValidationError("comment must be text of at most 1000 characters")
+        req = self.repo.get_engine_request(request_id)
+        found = [f for f in (req.get("result") or {}).get("findings", []) if f["item_id"] == item_id]
+        if not found:
+            raise NotFoundError("no such finding in this request")
+        self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_finding_reviewed", "engine_request", request_id,
+                                            {"item_id": item_id, "decision": decision, "comment": comment}))
+        return {"item_id": item_id, "history": self._engine_finding_history(request_id)[item_id]}
+
+    @requires(Permission.ENGINE_READ, "engine_request", "request_id")
+    def engine_finding_reviews(self, principal: Principal, request_id: str) -> dict:
+        self.repo.get_engine_request(request_id)
+        return self._engine_finding_history(request_id)
+
     @requires(Permission.ENGINE_READ, "engine_request", "request_id")
     def engine_report(self, principal: Principal, request_id: str, fmt: str = "json") -> Any:  # json: dict; html/pdf: (content, report sha256)
         """Investigation report of a FINISHED request (see engine/report.py): built only from recorded data. fmt: json (dict), html (str) or pdf (bytes).
@@ -972,7 +1006,8 @@ class EvidenceService:
         case = dataclasses.asdict(self.repo.get_case(req["case_id"]))
         agents, tools = self.engine_registries()
         rep = R.build_report(case=case, evidence=ev, request=req, tasks=self.repo.list_engine_tasks(request_id), consolidated=req["result"],
-                             tools=[tools.describe(t) for t in tools.all()], generated_at=req.get("finished_at") or self.clock())
+                             tools=[tools.describe(t) for t in tools.all()], generated_at=req.get("finished_at") or self.clock(),
+                             reviews=self._engine_finding_history(request_id))
         self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_report_rendered", "engine_request", request_id, {"format": fmt, "sha256": rep["sha256"]}))
         return rep if fmt == "json" else (R.render_html(rep) if fmt == "html" else R.render_pdf(rep), rep["sha256"])
 

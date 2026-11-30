@@ -24,7 +24,7 @@ def clean(v: Any, n: int = 600) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def build_report(*, case: dict, evidence: list, request: dict, tasks: list, consolidated: dict, tools: list, generated_at: str) -> dict:
+def build_report(*, case: dict, evidence: list, request: dict, tasks: list, consolidated: dict, tools: list, generated_at: str, reviews: Optional[dict] = None) -> dict:
     """`tools`: [{id, version, availability, availability_detail}] of the registry as it is NOW (reported separately from what ran)."""
     cons = consolidated or {}
     classes: dict = {}
@@ -46,12 +46,14 @@ def build_report(*, case: dict, evidence: list, request: dict, tasks: list, cons
                 "analysis": cover[e["id"]]} for e in evidence]
     findings = sorted(cons.get("findings", []), key=lambda f: (SEV.get(f.get("severity"), 5), f["title"]))
     fnd = [{"item_id": f["item_id"], "title": clean(f["title"]), "detail": clean(f.get("detail", ""), 1200), "severity": f.get("severity"), "confidence": f.get("confidence"),
-            "origin": f.get("source", {}).get("agent", ""), "basis": f.get("basis", []), "review_status": "unreviewed", "rule": f.get("data", {}).get("rule", ""),
+            "origin": f.get("source", {}).get("agent", ""), "basis": f.get("basis", []), "review_status": (reviews or {}).get(f["item_id"], [{}])[-1].get("decision", "unreviewed"), "review_history": (reviews or {}).get(f["item_id"], []), "rule": f.get("data", {}).get("rule", ""),
             "correlation_id": f.get("data", {}).get("correlation_id", "")} for f in findings]
     sev: dict = {}
     for f in fnd:
         sev[f["severity"] or "unrated"] = sev.get(f["severity"] or "unrated", 0) + 1
     states = cons.get("counts", {})
+    unrev = sum(1 for f in fnd if f["review_status"] == "unreviewed")
+    fp = [f for f in fnd if f["review_status"] == "false_positive"]
     not_done = [{"node": k, **{x: v[x] for x in ("state", "error_code") if x in v}} for k, v in cons.get("tasks", {}).items() if v["state"] != "completed"]
     summary = (f"Investigation of {len(ev_rows)} evidence item(s) in case '{clean(case['name'], 100)}': {len(fnd)} finding(s)"
                + (" (" + ", ".join(f"{n} {k}" for k, n in sorted(sev.items(), key=lambda x: SEV.get(x[0], 5))) + ")" if fnd else "")
@@ -80,7 +82,7 @@ def build_report(*, case: dict, evidence: list, request: dict, tasks: list, cons
         "unavailable_capabilities": [t for t in [{"tool": t["id"], "status": t["availability"], "detail": clean(t["availability_detail"], 200)} for t in tools] if t["status"] not in ("available", "degraded")],
         "analyst_notes": [],
         "conclusion": ("No findings were produced. This reflects only what the executed analyses could examine (see coverage and limitations); it does not show the evidence is clean."
-                       if not fnd else f"{len(fnd)} finding(s) are reported, all unreviewed by an analyst. Each cites the evidence it rests on; hypotheses and unexamined data are not included."),
+                       if not fnd else f"{len(fnd)} finding(s) are reported, {unrev} not yet reviewed by an analyst, {len(fp)} marked false positive by an analyst (kept in the report with their history). Each cites the evidence it rests on; hypotheses and unexamined data are not included."),
         "appendix": {"finding_ids": [f["item_id"] for f in fnd], "observation_count": len(cons.get("observations", [])), "indicator_count": len(cons.get("indicators", [])),
                      "request_params_sha256": hashlib.sha256(canonical(request.get("params", {})).encode()).hexdigest()},
     }
@@ -160,7 +162,7 @@ def render_pdf(r: dict) -> bytes:
     sec("Methodology", r["methodology"])
     sec("Tools and versions used", head=["Tool", "Version"], rows=[[t["tool"], t["version"]] for t in r["tools_used"]])
     sec("Analysis coverage", head=["Evidence", "Task", "State", "Reason"], rows=[[e["evidence_id"], a["node"], a["state"], a["reason"]] for e in r["evidence"] for a in e["analysis"]], widths=[W * .2, W * .2, W * .15, W * .45])
-    sec("Findings", head=["Severity", "Conf.", "Finding", "Evidence"], rows=[[f["severity"] or "unrated", f["confidence"], f["title"] + " - " + f["detail"], "; ".join(b["evidence_id"] + (f" ({b['locator']})" if b.get("locator") else "") for b in f["basis"])] for f in r["findings"]], widths=[W * .1, W * .08, W * .55, W * .27])
+    sec("Findings", head=["Severity", "Conf.", "Finding", "Evidence", "Review"], rows=[[f["severity"] or "unrated", f["confidence"], f["title"] + " - " + f["detail"], "; ".join(b["evidence_id"] + (f" ({b['locator']})" if b.get("locator") else "") for b in f["basis"]), f["review_status"]] for f in r["findings"]], widths=[W * .09, W * .07, W * .5, W * .22, W * .12])
     sec("Timeline (UTC)", head=["When (UTC)", "Event", "Source timestamp", "Zone"], rows=[[t["when_utc"], t["description"], t["source_timestamp"], t["timezone_basis"]] for t in r["timeline"]], widths=[W * .2, W * .45, W * .22, W * .13])
     if r["timeline_unplaced"]:
         sec("Unplaced timeline events", head=["Event", "Source timestamp"], rows=[[t["description"], t["source_timestamp"]] for t in r["timeline_unplaced"]])

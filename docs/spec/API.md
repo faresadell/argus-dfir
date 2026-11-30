@@ -82,6 +82,8 @@ and send the header itself.
 | POST | `/v1/cases/{case_id}/engine/investigations` | Bearer | Submit ONE investigation for 1..4 evidence items: the engine plans verify -> classify -> PDF triage / disk partition pipeline by type; returns the recorded request plus `plan` (planned and unplanned capabilities with reasons) | rate:sensitive, pre-check before body |
 | GET | `/v1/cases/{case_id}/engine/requests` | Bearer | Execution history of the case (newest first) | - |
 | GET | `/v1/engine/requests/{request_id}/report` | Bearer | Investigation report of a finished request (json, html or pdf), built only from recorded results | rate:sensitive |
+| POST | `/v1/engine/requests/{request_id}/findings/{item_id}/review` | Bearer | Analyst review of one finding of a finished request (appended to the audit chain; the finding is not altered) | rate:sensitive, pre-check before body |
+| GET | `/v1/engine/requests/{request_id}/finding-reviews` | Bearer | Review history of the findings of a request, per finding id | - |
 | GET | `/v1/engine/requests/{request_id}` | Bearer | Status of a request, its tasks and, when finished, the consolidated result | - |
 | POST | `/v1/engine/requests/{request_id}/cancel` | Bearer | Ask for cancellation; the runner stops running tasks and cancels the rest | rate:sensitive, pre-check before body |
 | GET | `/v1/engine/tasks/{task_id}` | Bearer | One task: state, result, error and its hash-chained event history | - |

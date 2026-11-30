@@ -74,6 +74,8 @@ OPS = {
     "submit_investigation": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.submit_investigation(p, t.case.id, [t.rec.id])),
     "get_engine_request": (Permission.ENGINE_READ, lambda t, p: t.svc.get_engine_request(p, t.ereq["id"])),
     "list_engine_requests": (Permission.ENGINE_READ, lambda t, p: t.svc.list_engine_requests(p, t.case.id)),
+    "review_engine_finding": (Permission.FINDING_REVIEW, lambda t, p: t.svc.review_engine_finding(p, t.ereq["id"], "0" * 24, "confirmed")),
+    "engine_finding_reviews": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_finding_reviews(p, t.ereq["id"])),
     "engine_report": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_report(p, t.ereq["id"])),
     "get_engine_task": (Permission.ENGINE_READ, lambda t, p: t.svc.get_engine_task(p, t.ereq["tasks"][0]["id"])),
     "engine_run_pending": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.engine_run_pending(p, 1)),
@@ -97,7 +99,7 @@ OPS = {
 UNKNOWN_ID_OPS = {"get_artifact", "artifact_provenance", "get_entity", "get_relationship"}
 SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_user_role", "set_user_disabled",
                 "revoke_user_sessions", "reset_user_password", "change_password", "logout",
-                "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report"}
+                "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
@@ -107,7 +109,7 @@ EXPECTED = {
                  "whoami", "request_graph", "graph_request_status", "list_graph_runs", "list_artifacts", "get_artifact",
                  "artifact_provenance", "graph_freshness", "get_memberships", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline",
                  "engine_list_agents", "engine_list_tools", "engine_tool_status", "submit_engine_request", "submit_investigation", "get_engine_request",
-                 "list_engine_requests", "engine_report", "get_engine_task", "cancel_engine_request", "engine_run_pending", "engine_serve"},
+                 "list_engine_requests", "engine_report", "review_engine_finding", "engine_finding_reviews", "get_engine_task", "cancel_engine_request", "engine_run_pending", "engine_serve"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
               "revoke_case_access", "case_members"},

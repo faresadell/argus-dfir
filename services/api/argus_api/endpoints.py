@@ -535,6 +535,15 @@ def h_engine_report(c: Ctx):
         "Content-Disposition": f'attachment; filename="argus-investigation-{c.params["request_id"]}.{ext}"', "X-Report-SHA256": sha})
 
 
+def h_engine_finding_review(c: Ctx):
+    b = c.body
+    return c.svc.review_engine_finding(c.principal, c.params["request_id"], c.params["item_id"], b.decision, b.comment)
+
+
+def h_engine_finding_reviews(c: Ctx):
+    return c.svc.engine_finding_reviews(c.principal, c.params["request_id"])
+
+
 def h_engine_requests(c: Ctx):
     return _list(S.EngineRequestListItemOut, c.svc.list_engine_requests(c.principal, c.params["case_id"], _int_q(c.query, "limit", 50)))
 
@@ -718,6 +727,10 @@ ENDPOINTS: list[Endpoint] = [
     E("POST", "/v1/engine/requests/{request_id}/cancel", "engine_cancel", "Ask for cancellation; the runner stops running tasks and cancels the rest", "engine",
       h_engine_cancel, body=S.EmptyIn, status=202, response=S.EngineRequestOut, rate="sensitive",
       precheck=(P.ENGINE_SUBMIT, "engine_request", "request_id")),
+    E("POST", "/v1/engine/requests/{request_id}/findings/{item_id}/review", "engine_finding_review", "Analyst review of one finding of a finished request (appended to the audit chain; the finding is not altered)", "engine",
+      h_engine_finding_review, body=S.EngineFindingReviewIn, rate="sensitive", precheck=(P.FINDING_REVIEW, "engine_request", "request_id")),
+    E("GET", "/v1/engine/requests/{request_id}/finding-reviews", "engine_finding_reviews", "Review history of the findings of a request, per finding id", "engine",
+      h_engine_finding_reviews),
     E("GET", "/v1/engine/tasks/{task_id}", "engine_task_get", "One task: state, result, error and its full hash-chained event history", "engine",
       h_engine_task_get, response=S.EngineTaskOut),
 ]

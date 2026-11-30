@@ -520,6 +520,14 @@ class EngineInvestigationIn(In):
 REQUEST_MODELS.append(EngineInvestigationIn)
 
 
+class EngineFindingReviewIn(In):
+    decision: str = Field(pattern="^(confirmed|false_positive|needs_more_analysis)$", description="confirmed | false_positive | needs_more_analysis")
+    comment: str = Field(default="", max_length=1000)
+
+
+REQUEST_MODELS.append(EngineFindingReviewIn)
+
+
 class EngineTaskSummaryOut(Out):
     id: str
     node: str

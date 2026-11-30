@@ -171,3 +171,26 @@ class Forensics(_Base):
         self.assertEqual(o["status"], "partial")                                      # not a browser store: stated, no findings
         self.assertFalse([f for f in o["items"] if f["kind"] == "finding"])
         self.assertTrue(any("not a recognised browser" in w for w in o["warnings"]))
+
+    def test_finding_review_history_and_false_positive_handling(self):
+        self.start()
+        out, done, _ = self.run_investigation(self.upload(LOG.encode(), "r.log"))
+        rid = out["id"]
+        rep = self.call("GET", f"/v1/engine/requests/{rid}/report", "alice").json()
+        burst = next(f for f in rep["findings"] if f["rule"] == "ssh_failed_burst")
+        self.assertEqual(burst["review_status"], "unreviewed")
+        url = f"/v1/engine/requests/{rid}/findings/{burst['item_id']}/review"
+        for bad in ({"decision": "maybe"}, {"decision": "confirmed", "comment": "x" * 1001}):
+            self.assertEqual(self.call("POST", url, "alice", json=bad).status_code, 422)
+        self.assertEqual(self.call("POST", f"/v1/engine/requests/{rid}/findings/{'0' * 24}/review", "alice", json={"decision": "confirmed"}).status_code, 404)
+        self.assertEqual(self.call("POST", url, "alice", json={"decision": "needs_more_analysis", "comment": "check source"}).status_code, 200)
+        self.assertEqual(self.call("POST", url, "alice", json={"decision": "false_positive", "comment": "vulnerability scanner"}).status_code, 200)
+        rep2 = self.call("GET", f"/v1/engine/requests/{rid}/report", "alice").json()
+        b2 = next(f for f in rep2["findings"] if f["item_id"] == burst["item_id"])
+        self.assertEqual(b2["review_status"], "false_positive")                       # the latest decision wins ...
+        self.assertEqual([h["decision"] for h in b2["review_history"]], ["needs_more_analysis", "false_positive"])      # ... and the earlier one stays visible
+        self.assertEqual(b2["title"], burst["title"])                                  # the finding itself is not altered
+        self.assertIn("1 marked false positive", rep2["conclusion"])
+        self.assertTrue(self.svc.repo.audit_chain())
+        hist = self.call("GET", f"/v1/engine/requests/{rid}/finding-reviews", "alice").json()
+        self.assertEqual(len(hist[burst["item_id"]]), 2)
