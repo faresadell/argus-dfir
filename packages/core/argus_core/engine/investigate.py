@@ -17,8 +17,10 @@ from .agents import AgentRegistry
 from .tools import ToolRegistry
 from .tools import AVAILABLE, DEGRADED
 
-MAX_EVIDENCE = 4                       # 13 tasks per item (all branches planned) keeps a request within MAX_TASKS_PER_REQUEST (64)
+MAX_EVIDENCE = 4                       # 15 tasks per item (all branches planned) keeps a request within MAX_TASKS_PER_REQUEST (64)
 FLS_SLOTS = 4                          # partitions listed per disk image; more partitions are reported, not silently dropped (see `output.count`)
+# type -> (capability, tool, node suffix): single-task specialists on in-process parsers; planned only when agent and tool are usable now
+SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), ("linux_auth_log", "linux.auth.analyze", "linux.auth_log", "authlog"))
 OPEN = ["analysis.run", "evidence.open_for_analysis"]
 
 
@@ -83,6 +85,13 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
                 unplanned.append({"capability": "timeline.build", "reason": tl_why})
         elif i == 0:
             unplanned.append({"capability": "pdf.triage", "reason": branch["pdf.triage"]})
+        for etype, cap, tool, suffix in SIMPLE_BRANCHES:
+            why = _usable(agents, tools, cap, tool)
+            if why is None:
+                tasks.append(_task(f"{p}.{suffix}", cap, ev, [tool], OPEN, depends_on=[f"{p}.classify"], condition=is_type(etype)))
+                planned.append(cap)
+            elif i == 0:
+                unplanned.append({"capability": cap, "reason": why})
         if disk_why is None:
             tasks.append(_task(f"{p}.mmls", "disk.partitions.list", ev, ["analysis.sleuthkit_mmls"], OPEN, depends_on=[f"{p}.classify"],
                                condition=is_type("disk_image")))

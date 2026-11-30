@@ -364,6 +364,29 @@ class EvidenceService:
                                             {"evidence_type": res["evidence_type"], "signature": res["signature"], "bytes_read": len(head)}))
         return {**res, "evidence_id": rec.id, "evidence_sha256": rec.sha256, "size_bytes": rec.size_bytes, "bytes_read": len(head)}
 
+    def _read_for_parse_as(self, actor: str, evidence_id: str, purpose: str, max_bytes: int) -> dict:
+        """Bounded read of the stored evidence for an in-process parser. Same gate as every analysis: requester re-checked now, fresh integrity
+        verification must match (audited), read-only O_NOFOLLOW open, at most `max_bytes` read. The original is never written or copied."""
+        if not isinstance(max_bytes, int) or not 1 <= max_bytes <= 64 * 1024 * 1024:
+            raise ValidationError("bad read limit")
+        rec = self.repo.get_evidence(evidence_id)
+        self._actor_may(actor[len("engine:"):] if actor.startswith("engine:") else actor, Permission.EVIDENCE_OPEN, rec.case_id)
+        path = self._open_for_analysis_as(actor, evidence_id, purpose)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                data = os.read(fd, max_bytes + 1)
+                while len(data) <= max_bytes:
+                    more = os.read(fd, max_bytes + 1 - len(data))
+                    if not more:
+                        break
+                    data += more
+            finally:
+                os.close(fd)
+        except OSError as e:
+            raise EvidenceIntegrityError(f"stored evidence cannot be read ({e.strerror})") from e
+        return {"data": data[:max_bytes], "truncated": len(data) > max_bytes, "evidence_id": rec.id, "evidence_sha256": rec.sha256, "size_bytes": rec.size_bytes}
+
     @requires(Permission.EVIDENCE_OPEN, "evidence", "evidence_id")
     def open_for_analysis(self, principal: Principal, evidence_id: str, purpose: str) -> Path:
         """Fail-closed gate: returns the read-only evidence path only after a fresh passing verification."""

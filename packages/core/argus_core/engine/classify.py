@@ -3,11 +3,14 @@ the result chooses which analyses are worth planning; it is not a finding, and t
 table is really there, qpdf whether the PDF parses). `unknown` is a valid, honest answer and plans no type-specific tool."""
 from __future__ import annotations
 
+import re
+
 HEAD_BYTES = 2048
 SECTOR = 512
 _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"), (3, 8, b"MSWIN4.1"), (82, 8, b"FAT32   "), (54, 8, b"FAT16   "),
                   (54, 8, b"FAT12   "))
-EVIDENCE_TYPES = ("pdf", "disk_image", "unknown")
+EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
+                  "unknown")
 
 
 def _mbr_entries(sector: bytes) -> list:
@@ -18,6 +21,38 @@ def _mbr_entries(sector: bytes) -> list:
         start, length = int.from_bytes(e[8:12], "little"), int.from_bytes(e[12:16], "little")
         out.append({"index": i, "flag": flag, "type": ptype, "start_lba": start, "sectors": length})
     return out
+
+
+_AUTH_LINE = re.compile(rb"^(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\S*|[A-Z][a-z]{2}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})\s+\S+\s+(?:sshd|sudo|su|login|useradd|passwd|systemd-logind|CRON)(?:\[\d+\])?:\s", re.M)
+
+
+def _sig(head: bytes, size: int):
+    """Container/format signatures other than PDF and disk: (type, signature, detail) or None. Extension is never consulted."""
+    if head[:4] in (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d") and len(head) >= 24:
+        return "pcap", "pcap_magic", "libpcap global header"
+    if head[:4] == b"\x0a\x0d\x0d\x0a" and head[8:12] in (b"\x4d\x3c\x2b\x1a", b"\x1a\x2b\x3c\x4d"):
+        return "pcap", "pcapng_section_header", "pcapng section header block"
+    if head[:8] == b"ElfFile\x00":
+        return "evtx", "evtx_file_header", "'ElfFile' header (Windows event log)"
+    if head[:4] == b"regf":
+        return "registry_hive", "regf_header", "'regf' header (Windows registry hive)"
+    if head[:16] == b"SQLite format 3\x00":
+        return "sqlite_db", "sqlite_header", "SQLite 3 database header"
+    if head[:4] in (b"PK\x03\x04", b"PK\x05\x06") or head[:2] == b"\x1f\x8b" or head[:6] == b"7z\xbc\xaf\x27\x1c" or head[257:262] == b"ustar":
+        return "archive", "archive_magic", "zip / gzip / 7z / tar container signature (not opened)"
+    if head[:4] == b"\x7fELF":
+        return "executable", "elf_header", "ELF header"
+    if head[:2] == b"MZ" and len(head) >= 64:
+        pe = int.from_bytes(head[60:64], "little")
+        if 64 <= pe <= len(head) - 4 and head[pe:pe + 4] == b"PE\x00\x00":
+            return "executable", "pe_header", f"MZ header with PE signature at offset {pe}"
+    if head[:3] == b"\xff\xd8\xff" or head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image", "image_magic", "JPEG or PNG signature"
+    if size >= 1082 and len(head) >= 1082 and head[1080:1082] == b"\x53\xef":
+        return "filesystem_image", "ext_superblock_magic", "ext2/3/4 superblock magic 0xEF53 at offset 1080"
+    if head and b"\x00" not in head[:512] and len(_AUTH_LINE.findall(head)) >= 2:
+        return "linux_auth_log", "auth_log_lines", "at least two syslog-style sshd/sudo/login lines in the first 2 KiB"
+    return None
 
 
 def classify_head(head: bytes, size: int) -> dict:
@@ -38,4 +73,7 @@ def classify_head(head: bytes, size: int) -> dict:
         if sane and all(e["flag"] in (0, 0x80) for e in ents if e["type"] != 0):
             return {"evidence_type": "disk_image", "signature": "mbr_partition_table",
                     "detail": f"0x55AA signature with {len(sane)} plausible partition entr{'y' if len(sane) == 1 else 'ies'}"}
+    sig = _sig(head, size)
+    if sig:
+        return {"evidence_type": sig[0], "signature": sig[1], "detail": sig[2]}
     return {"evidence_type": "unknown", "signature": "none", "detail": "no supported signature in the first bytes"}

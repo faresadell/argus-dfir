@@ -10,6 +10,7 @@ from typing import Any, Mapping, Optional
 
 from ..auth import Permission
 from ..errors import AuthorizationError, EvidenceIntegrityError, NotFoundError, QueueFullError, ToolUnavailableError, ValidationError
+from .classify import EVIDENCE_TYPES
 from .agents import Agent, AgentRegistry, AgentSpec, CapabilitySpec
 from .contracts import SHUTDOWN_REASON, ExecutionContext, Task, TaskCancelled, TaskRejected, TaskTimedOut, ToolFailed, ToolUnavailable, TransientError
 from .results import EvidenceRef, Result
@@ -42,7 +43,7 @@ VERIFY_OUT = _obj({"evidence_id": _ID, "result": {"type": "string"}, "expected_s
                    "state_after": {"type": "string"}, "detail": {"type": "string", "maxLength": 300}},
                   ["evidence_id", "result", "expected_sha256", "state_after"])
 CLASSIFY_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "size_bytes": {"type": "integer"}, "bytes_read": {"type": "integer"},
-                     "evidence_type": {"type": "string", "enum": ["pdf", "disk_image", "unknown"]}, "signature": {"type": "string", "maxLength": 60},
+                     "evidence_type": {"type": "string", "enum": list(EVIDENCE_TYPES)}, "signature": {"type": "string", "maxLength": 60},
                      "detail": {"type": "string", "maxLength": 300}},
                     ["evidence_id", "evidence_sha256", "size_bytes", "bytes_read", "evidence_type", "signature", "detail"])
 STAMPS_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "count": {"type": "integer"}, "truncated": {"type": "boolean"}, "graph_run_id": {"type": "string"},
@@ -386,7 +387,7 @@ class EvidenceAgent(Agent):
         (CapabilitySpec("evidence.describe", "Recorded metadata of an evidence item", DESCRIBE_IN, _obj({"evidence": {"type": "object", "additionalProperties": True}},
                                                                                                     ["evidence"]), timeout_s=30),
          CapabilitySpec("evidence.classify", "Name the evidence type (pdf / disk_image / unknown) from its signature", DESCRIBE_IN,
-                        _obj({"evidence_type": {"type": "string", "enum": ["pdf", "disk_image", "unknown"]}, "signature": {"type": "string"},
+                        _obj({"evidence_type": {"type": "string", "enum": list(EVIDENCE_TYPES)}, "signature": {"type": "string"},
                               "detail": {"type": "string"}}, ["evidence_type", "signature", "detail"]), timeout_s=30),
          CapabilitySpec("evidence.verify_integrity", "Re-hash stored evidence and compare with the recorded SHA-256", DESCRIBE_IN,
                         _obj({"result": {"type": "string"}, "state_after": {"type": "string"}}, ["result", "state_after"]), timeout_s=180)),
@@ -505,6 +506,8 @@ def default_engine(svc: Any) -> tuple:
     """(AgentRegistry, ToolRegistry) for a service: only what is really implemented; tools whose binary is missing show as unavailable."""
     tools = ToolRegistry()
     register_builtin_tools(tools, svc)
+    from .forensics import register_forensic_tools
+    register_forensic_tools(tools, svc)
     agents = AgentRegistry()
     agents.register(EvidenceAgent())
     agents.register(AnalysisAgent(svc, tools))
@@ -517,4 +520,9 @@ def default_engine(svc: Any) -> tuple:
     if tools.get("graph.timestamps") is not None:
         from .specialists import TimelineAgent
         agents.register(TimelineAgent(tools))
+    from .forensics import AuthLogAgent, PcapAgent
+    if tools.get("pcap.summary") is not None:
+        agents.register(PcapAgent(tools))
+    if tools.get("linux.auth_log") is not None:
+        agents.register(AuthLogAgent(tools))
     return agents, tools

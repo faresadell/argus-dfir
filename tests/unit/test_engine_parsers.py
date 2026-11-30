@@ -1,0 +1,111 @@
+"""UNIT, literal inputs: signature classification and the offline parsers. Inputs are synthetic and built here from known values."""
+import socket
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "packages" / "core")]
+from argus_core.engine.classify import classify_head  # noqa: E402
+from argus_core.engine.parsers import authlog as AL, pcap as PC  # noqa: E402
+
+
+def udp_dns(name):
+    q = b"".join(bytes([len(x)]) + x.encode() for x in name.split(".")) + b"\0" + struct.pack(">HH", 1, 1)
+    d = struct.pack(">HHHHHH", 1, 0x100, 1, 0, 0, 0) + q
+    u = struct.pack(">HHHH", 4000, 53, 8 + len(d), 0) + d
+    ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(u), 1, 0, 64, 17, 0, socket.inet_aton("10.0.0.2"), socket.inet_aton("10.0.0.1"))
+    return b"\0" * 12 + b"\x08\x00" + ip + u
+
+
+def pcap_of(pkts, magic=0xA1B2C3D4, frac=1e6):
+    o = struct.pack("<IHHiIII", magic, 2, 4, 0, 0, 65535, 1)
+    for ts, p in pkts:
+        o += struct.pack("<IIII", int(ts), int(round((ts % 1) * frac)), len(p), len(p)) + p
+    return o
+
+
+class Classify(unittest.TestCase):
+    def t(self, head, size=None):
+        return classify_head(head, size if size is not None else len(head))["evidence_type"]
+
+    def test_signatures(self):
+        pad = b"\0" * 100
+        self.assertEqual(self.t(b"\xd4\xc3\xb2\xa1" + pad), "pcap")
+        self.assertEqual(self.t(b"\x0a\x0d\x0d\x0a\x1c\0\0\0\x4d\x3c\x2b\x1a" + pad), "pcap")
+        self.assertEqual(self.t(b"ElfFile\0" + pad), "evtx")
+        self.assertEqual(self.t(b"regf" + pad), "registry_hive")
+        self.assertEqual(self.t(b"SQLite format 3\0" + pad), "sqlite_db")
+        self.assertEqual(self.t(b"PK\x03\x04" + pad), "archive")
+        self.assertEqual(self.t(b"\x7fELF" + pad), "executable")
+        pe = bytearray(b"MZ" + b"\0" * 126)
+        pe[60:64] = (64).to_bytes(4, "little")
+        pe[64:68] = b"PE\0\0"
+        self.assertEqual(self.t(bytes(pe)), "executable")
+        self.assertEqual(self.t(b"MZ" + b"\0" * 126), "unknown")                    # MZ alone is not a PE
+        self.assertEqual(self.t(b"\x89PNG\r\n\x1a\n" + pad), "image")
+
+    def test_auth_log_needs_content_not_a_name_and_binary_is_unknown(self):
+        log = b"2025-11-28T10:00:01+00:00 h sshd[1]: Failed password for x from 1.2.3.4 port 1 ssh2\nNov 28 10:00:02 h sudo: a : USER=root ; COMMAND=/bin/ls\n"
+        self.assertEqual(self.t(log), "linux_auth_log")
+        self.assertEqual(self.t(b"hello world\n" * 50), "unknown")
+        self.assertEqual(self.t(b"\x00" + log), "unknown")
+        self.assertEqual(self.t(log[:80]), "unknown")                                  # a single line is not enough
+
+    def test_pdf_and_empty_are_unchanged(self):
+        self.assertEqual(self.t(b"%PDF-1.4\n"), "pdf")
+        self.assertEqual(self.t(b""), "unknown")
+
+
+class Pcap(unittest.TestCase):
+    def test_dns_and_time_span(self):
+        r = PC.parse(pcap_of([(100.25, udp_dns("a.example.org")), (105, udp_dns("b.example.org"))]))
+        self.assertEqual((r["packets"], r["first_ts"], r["last_ts"], r["errors"]), (2, 100.25, 105.0, []))
+        self.assertEqual([d["qname"] for d in r["dns"]], ["a.example.org", "b.example.org"])
+
+    def test_nanosecond_magic(self):
+        r = PC.parse(pcap_of([(7.5, udp_dns("x.org"))], magic=0xA1B23C4D, frac=1e9))
+        self.assertEqual((r["ts_resolution"], r["first_ts"]), ("nanosecond", 7.5))
+
+    def test_truncated_record_is_reported_not_guessed(self):
+        d = pcap_of([(1, udp_dns("x.org")), (2, udp_dns("y.org"))])[:-10]
+        r = PC.parse(d)
+        self.assertEqual(r["packets"], 1)
+        self.assertTrue(r["errors"])
+
+    def test_non_pcap_and_garbage_are_rejected(self):
+        for bad in (b"", b"hello", b"\xd4\xc3\xb2\xa1"):
+            with self.assertRaises(ValueError):
+                PC.parse(bad)
+
+    def test_unsupported_linktype_packets_are_counted_undecoded(self):
+        o = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 147) + struct.pack("<IIII", 1, 0, 4, 4) + b"abcd"
+        r = PC.parse(o)
+        self.assertEqual((r["packets"], r["undecoded"], r["flows"]), (1, 1, []))
+
+    def test_pcapng_enhanced_packet(self):
+        def blk(t, body):
+            n = 12 + len(body)
+            return struct.pack("<II", t, n) + body + struct.pack("<I", n)
+        shb = blk(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1))
+        idb = blk(1, struct.pack("<HHI", 1, 0, 0) + struct.pack("<HHBxxx", 9, 1, 9) + struct.pack("<HH", 0, 0))   # if_tsresol = 10^-9
+        pk = udns = udp_dns("n.example.org")
+        ts = 1_700_000_000 * 10 ** 9
+        pad = pk + b"\0" * (-len(pk) % 4)
+        epb = blk(6, struct.pack("<IIIII", 0, ts >> 32, ts & 0xFFFFFFFF, len(pk), len(pk)) + pad)
+        r = PC.parse(shb + idb + epb)
+        self.assertEqual((r["format"], r["packets"], r["first_ts"], r["dns"][0]["qname"]), ("pcapng", 1, 1_700_000_000.0, "n.example.org"))
+
+
+class AuthLog(unittest.TestCase):
+    def test_events_and_time_kinds(self):
+        r = AL.parse("2025-01-01T00:00:01+02:00 h sshd[1]: Accepted publickey for u from 10.1.1.1 port 22 ssh2\n"
+                     "Jan  1 00:00:02 h sudo:  u : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/bin/id\n"
+                     "2025-01-01T00:00:03Z h useradd[2]: new user: name=zed, UID=1\ngarbage\n")
+        self.assertEqual([e["kind"] for e in r["events"]], ["ssh_accepted", "sudo", "user_created"])
+        self.assertEqual((r["rfc3339_lines"], r["legacy_lines"], r["unmatched_lines"]), (2, 1, 1))
+        self.assertEqual(r["events"][1]["ts_kind"], "legacy")
+
+    def test_unrecognised_program_lines_are_not_events(self):
+        r = AL.parse("2025-01-01T00:00:01Z h cron[1]: nothing to see\n")
+        self.assertEqual((r["events"], r["other_matched_lines"]), ([], 1))

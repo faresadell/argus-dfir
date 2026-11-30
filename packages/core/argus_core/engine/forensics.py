@@ -1,0 +1,188 @@
+"""Specialists over bounded in-process parsers (no external binary): PCAP/PCAPNG summary and Linux auth-log analysis.
+Tools read the stored evidence only through the service's analysis gate (requester re-check + fresh integrity verification + audit), bounded, read-only.
+Agents turn parser output into observations, timeline events and (auth log only, deterministic rules over matched lines) evidence-linked findings."""
+from __future__ import annotations
+
+from typing import Any, Mapping
+
+from ..errors import ValidationError
+from .agents import Agent, AgentSpec, CapabilitySpec
+from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
+from .contracts import ExecutionContext, Task, TaskRejected, ToolFailed
+from .parsers import authlog as AL
+from .parsers import pcap as PC
+from .results import EvidenceRef, Result
+from .tools import AVAILABLE, DEGRADED, ToolRegistry, ToolSpec
+
+MAX_PCAP_BYTES = 32 * 1024 * 1024
+MAX_LOG_BYTES = 8 * 1024 * 1024
+_IN = _obj({"evidence_id": _ID}, ["evidence_id"])
+_ANY = {"type": "object", "additionalProperties": True}
+PCAP_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "capture": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "capture"])
+AUTH_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "log": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "log"])
+SUM_OUT = _obj({"counts": _ANY}, ["counts"])
+
+
+def register_forensic_tools(tools: ToolRegistry, svc: Any) -> None:
+    def pcap_tool(call, p: Mapping[str, Any]) -> Mapping[str, Any]:
+        _in_case(svc, call, p["evidence_id"])
+        r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "pcap.summary", MAX_PCAP_BYTES)
+        try:
+            cap = PC.parse(r["data"])
+        except ValueError as e:
+            raise ToolFailed(str(e)[:200], code="unsupported_input")
+        cap["flows"], cap["dns"] = cap["flows"][:200], cap["dns"][:500]
+        return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": r["truncated"], "capture": cap}
+
+    def auth_tool(call, p: Mapping[str, Any]) -> Mapping[str, Any]:
+        _in_case(svc, call, p["evidence_id"])
+        r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "linux.auth.parse", MAX_LOG_BYTES)
+        try:
+            text = r["data"].decode("utf-8", "replace")
+        except Exception:                                                   # pragma: no cover - decode with replace cannot fail
+            raise ToolFailed("log is not decodable", code="unsupported_input")
+        log = AL.parse(text)
+        log["events"] = log["events"][:5000]
+        return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": r["truncated"], "log": log}
+
+    r = {"reads_content": True, "network": "none", "shell": False}
+    tools.register(ToolSpec("pcap.summary", "PCAP/PCAPNG summary", "1.0.0",
+                            "Offline libpcap/pcapng reader (<=32 MiB): capture metadata, TCP/UDP flows, DNS queries. No live capture, no payload reassembly.",
+                            _IN, PCAP_OUT, frozenset({"network.pcap.summarize"}), _guard(pcap_tool), permissions=frozenset({"evidence.open_for_analysis"}),
+                            evidence_params=("evidence_id",), timeout_s=120, restrictions={**r, "max_bytes": MAX_PCAP_BYTES}))
+    tools.register(ToolSpec("linux.auth_log", "Linux auth log parser", "1.0.0",
+                            "Parses sshd/sudo/useradd lines of a text auth log (<=8 MiB). Lines it cannot match are counted, not interpreted.",
+                            _IN, AUTH_OUT, frozenset({"linux.auth.analyze"}), _guard(auth_tool), permissions=frozenset({"evidence.open_for_analysis"}),
+                            evidence_params=("evidence_id",), timeout_s=120, restrictions={**r, "max_bytes": MAX_LOG_BYTES}))
+
+
+class _ToolAgent(Agent):
+    tool = ""
+
+    def __init__(self, tools: ToolRegistry) -> None:
+        self._tools = tools
+
+    def accepts(self, task: Task) -> None:
+        st = self._tools.status(self.tool)
+        if st["status"] not in (AVAILABLE, DEGRADED):
+            raise TaskRejected(f"{self.tool} is {st['status']}: {st['detail']}", code="tool_unavailable")
+
+
+class PcapAgent(_ToolAgent):
+    tool = "pcap.summary"
+    spec = AgentSpec("network.pcap.agent", "PCAP Agent", "1.0.0",
+                     "Summarises a PCAP/PCAPNG capture offline: metadata, protocol counts, flows, DNS queries, capture time span. Does not decode TLS/HTTP payloads.",
+                     (CapabilitySpec("network.pcap.summarize", "Capture metadata, flows and DNS queries from a PCAP", _IN, SUM_OUT, timeout_s=180),),
+                     frozenset({"tool.invoke:pcap.summary", "evidence.open_for_analysis"}))
+
+    def run(self, ctx: ExecutionContext) -> Result:
+        ev = ctx.inputs["evidence_id"]
+        out = ctx.tools.invoke("pcap.summary", {"evidence_id": ev}).output
+        c = out["capture"]
+        ref = EvidenceRef(ev, out["evidence_sha256"])
+        partial = out["input_truncated"] or c["truncated"] or bool(c["errors"])
+        counts = {"packets": c["packets"], "flows": len(c["flows"]), "dns_queries": len(c["dns"]), "undecoded": c["undecoded"]}
+        r = Result("partial" if partial else "ok", f"{c['format']} capture: {c['packets']} packet(s), {len(c['flows'])} flow(s), {len(c['dns'])} DNS query(ies)",
+                   output={"counts": counts}, evidence_refs=[ref])
+        r.observation(f"{c['format']} capture, linktype {c['linktype']}, {c['packets']} packet(s)", basis=[ref],
+                      data={"protocols": c["protocols"], "ts_resolution": c["ts_resolution"], "undecoded": c["undecoded"], "first_ts": c["first_ts"], "last_ts": c["last_ts"]})
+        seen: set = set()
+        for q in c["dns"]:
+            if q["qname"] in seen or len(seen) >= 100:
+                continue
+            seen.add(q["qname"])
+            r.observation(f"DNS query for {q['qname']} (type {q['qtype']}) from {q['src']}", basis=[ref], data={"qname": q["qname"], "src": q["src"], "server": q["server"], "ts": q["ts"]})
+        for f in sorted(c["flows"], key=lambda x: -x["bytes"])[:25]:
+            r.observation(f"{f['proto']} flow {f['src']}:{f['sport']} -> {f['dst']}:{f['dport']}, {f['packets']} packet(s), {f['bytes']} byte(s)", basis=[ref],
+                          data={k: f[k] for k in ("proto", "src", "sport", "dst", "dport", "packets", "bytes", "first_ts", "last_ts")})
+        for key, kind, what in (("first_ts", "pcap.first_packet", "first"), ("last_ts", "pcap.last_packet", "last")):
+            if c[key] is not None:
+                try:
+                    r.timeline_event(kind, f"{what} packet timestamp in the capture", c[key], ts_kind="epoch_seconds", basis=[ref], source_field=f"capture:{what}_packet")
+                except ValidationError:
+                    r.observation(f"the {what} packet timestamp is outside the supported range; no timeline event was created", basis=[ref])
+        for e in c["errors"]:
+            r.warnings.append(f"capture parse: {e}")
+        if out["input_truncated"] or c["truncated"]:
+            r.warnings.append("the capture was larger than the analysis limit: results cover only the part read")
+        if c["flows_truncated"]:
+            r.warnings.append("flow table limit reached: flows listed are not complete")
+        r.warnings.append("NOT examined: TLS/HTTP content, payload reassembly, non-IP traffic and tunnelled traffic; flows are headers-level only")
+        return r
+
+
+class AuthLogAgent(_ToolAgent):
+    tool = "linux.auth_log"
+    spec = AgentSpec("linux.authlog.agent", "Linux Auth Log Agent", "1.0.0",
+                     "Analyses a Linux auth/syslog text log: SSH failures and logins, sudo use, account creation; deterministic rules over matched lines only.",
+                     (CapabilitySpec("linux.auth.analyze", "SSH/sudo/account activity and rule-based findings from an auth log", _IN, SUM_OUT, timeout_s=180),),
+                     frozenset({"tool.invoke:linux.auth_log", "evidence.open_for_analysis"}))
+    BRUTE_MIN = 5
+
+    def run(self, ctx: ExecutionContext) -> Result:
+        ev = ctx.inputs["evidence_id"]
+        out = ctx.tools.invoke("linux.auth_log", {"evidence_id": ev}).output
+        lg = out["log"]
+        ref = EvidenceRef(ev, out["evidence_sha256"])
+        evs = lg["events"]
+        by_kind: dict = {}
+        for e in evs:
+            by_kind[e["kind"]] = by_kind.get(e["kind"], 0) + 1
+        partial = out["input_truncated"] or lg["truncated"]
+        r = Result("partial" if partial else "ok", f"{lg['lines']} line(s), {len(evs)} recognised auth event(s)", output={"counts": {"lines": lg["lines"], "events": len(evs), **by_kind}},
+                   evidence_refs=[ref])
+        r.observation(f"auth log: {lg['lines']} line(s), {len(evs)} recognised event(s)", basis=[ref], data={"by_kind": by_kind, "unmatched_lines": lg["unmatched_lines"],
+                                                                                                           "rfc3339_lines": lg["rfc3339_lines"], "legacy_lines": lg["legacy_lines"]})
+        # deterministic rules over the matched lines only
+        fails: dict = {}
+        for e in evs:
+            if e["kind"] == "ssh_failed":
+                fails.setdefault(e["ip"], []).append(e)
+        for ip, lst in sorted(fails.items()):
+            if len(lst) >= self.BRUTE_MIN:
+                users = sorted({x["user"] for x in lst})
+                r.finding(f"{len(lst)} failed SSH logins from {ip} (accounts: {', '.join(users[:5])}{'...' if len(users) > 5 else ''})",
+                          basis=[EvidenceRef(ev, out["evidence_sha256"], f"lines {lst[0]['line']}-{lst[-1]['line']}")], severity="medium", confidence=0.9,
+                          detail=f"Counted from {len(lst)} 'Failed ...' sshd lines of this log; the rule threshold is {self.BRUTE_MIN}. This states what the log shows, not intent.",
+                          data={"rule": "ssh_failed_burst", "ip": ip, "count": len(lst), "accounts": users[:20], "first_line": lst[0]["line"], "last_line": lst[-1]["line"],
+                                "first_ts": lst[0]["ts"], "last_ts": lst[-1]["ts"]})
+        for e in evs:
+            if e["kind"] == "ssh_accepted":
+                prior = [x for x in fails.get(e["ip"], []) if x["line"] < e["line"]]
+                if len(prior) >= self.BRUTE_MIN:
+                    r.finding(f"Successful SSH login for '{e['user']}' from {e['ip']} after {len(prior)} failed attempts from the same address",
+                              basis=[EvidenceRef(ev, out["evidence_sha256"], f"lines {prior[0]['line']}-{e['line']}")], severity="high", confidence=0.85,
+                              detail="Order and addresses are taken from the log lines; the log does not show whether the same person made the attempts.",
+                              data={"rule": "ssh_success_after_failures", "ip": e["ip"], "user": e["user"], "failures_before": len(prior), "login_line": e["line"], "login_ts": e["ts"],
+                                    "method": e["method"]})
+        for e in evs:
+            if e["kind"] == "user_created":
+                r.finding(f"Local account '{e['user']}' was created (useradd)", basis=[EvidenceRef(ev, out["evidence_sha256"], f"line {e['line']}")], severity="low",
+                          confidence=0.95, detail="Whether the creation was authorised is not determinable from the log.", data={"rule": "user_created", "user": e["user"], "line": e["line"], "ts": e["ts"]})
+        # timeline: only events whose timestamp carries a zone; the rest are counted, never guessed
+        no_year = 0
+        n = 0
+        for e in evs:
+            if e["kind"] not in ("ssh_accepted", "sudo", "user_created"):
+                continue
+            if e["ts_kind"] != "rfc3339":
+                no_year += 1
+                continue
+            if n >= 200:
+                break
+            what = {"ssh_accepted": f"SSH login accepted for {e['user']} from {e.get('ip')}", "sudo": f"sudo by {e['user']} as {e.get('target_user')}",
+                    "user_created": f"account {e['user']} created"}[e["kind"]]
+            try:
+                r.timeline_event(f"auth.{e['kind']}", what, e["ts"], ts_kind="iso", basis=[EvidenceRef(ev, out["evidence_sha256"], f"line {e['line']}")], source_field=f"log:line:{e['line']}",
+                                 data={"ip": e.get("ip"), "user": e["user"], "line": e["line"]})
+                n += 1
+            except ValidationError:
+                no_year += 1
+        if no_year:
+            r.observation(f"{no_year} auth event(s) have a timestamp without year or timezone; no timeline event was created for them", basis=[ref], data={"count": no_year})
+        if any(e["kind"] == "sudo" for e in evs):
+            r.warnings.append("sudo command lines may contain sensitive data; they are not copied into findings")
+        if partial:
+            r.warnings.append("the log was larger than the analysis limit: results cover only the part read")
+        r.warnings.append(f"NOT examined: lines that did not match known sshd/sudo/useradd patterns ({lg['unmatched_lines']} unparsed line(s)); other auth mechanisms")
+        return r
