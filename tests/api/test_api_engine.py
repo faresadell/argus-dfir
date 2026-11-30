@@ -125,7 +125,7 @@ class EngineApi(ApiTestCase):
         spec = self.call("GET", "/v1/openapi.json").json()
         ops = {o["operationId"] for p in spec["paths"].values() for o in p.values()}
         self.assertTrue({"engine_agents", "engine_tools", "engine_tool_status", "engine_submit", "engine_requests", "engine_request_get",
-                         "engine_cancel", "engine_task_get"} <= ops)
+                         "engine_cancel", "engine_task_get", "engine_investigate"} <= ops)
 
 
 if __name__ == "__main__":

@@ -520,6 +520,10 @@ def h_engine_submit(c: Ctx):
     return S.EngineRequestOut.model_validate(c.svc.submit_engine_request(c.principal, c.params["case_id"], req)).model_dump(mode="json")
 
 
+def h_engine_investigate(c: Ctx):
+    return S.EngineInvestigationOut.model_validate(c.svc.submit_investigation(c.principal, c.params["case_id"], list(c.body.evidence_ids))).model_dump(mode="json")
+
+
 def h_engine_requests(c: Ctx):
     return _list(S.EngineRequestListItemOut, c.svc.list_engine_requests(c.principal, c.params["case_id"], _int_q(c.query, "limit", 50)))
 
@@ -688,6 +692,11 @@ ENDPOINTS: list[Endpoint] = [
     E("POST", "/v1/cases/{case_id}/engine/requests", "engine_submit",
       "Submit an investigation request (a task graph). The API validates and records it; execution happens in the engine runner, never in this process", "engine",
       h_engine_submit, body=S.EngineRequestIn, status=202, response=S.EngineRequestOut, rate="sensitive",
+      precheck=(P.ENGINE_SUBMIT, "case", "case_id")),
+    E("POST", "/v1/cases/{case_id}/engine/investigations", "engine_investigate",
+      "Submit ONE investigation for evidence of the case: the engine builds an evidence-aware task graph (verify, classify, then PDF triage or the disk "
+      "partition pipeline as the type warrants) and records it like any request; execution happens in the engine runner", "engine",
+      h_engine_investigate, body=S.EngineInvestigationIn, status=202, response=S.EngineInvestigationOut, rate="sensitive",
       precheck=(P.ENGINE_SUBMIT, "case", "case_id")),
     E("GET", "/v1/cases/{case_id}/engine/requests", "engine_requests", "Execution history of the case (newest first)", "engine",
       h_engine_requests, response=S.EngineRequestListItemOut, is_list=True, query=(("limit", "1-200, default 50"),)),

@@ -200,6 +200,35 @@ class CliEngine(ApiTestCase):
         rc, out, err = self.cli("engine-status", "--request", rid, token="bad")
         self.assertEqual(rc, 4)
 
+    # -- engine-investigate ------------------------------------------------------------------------------------------------------------
+    def test_investigate_confirms_only_what_the_server_recorded_and_status_shows_skips_honestly(self):
+        rc, out, err = self.cli("engine-investigate", "--case", self.case, "--evidence", self.ev)
+        self.assertEqual(rc, 0, err)
+        d = json.loads(out)
+        rec = self.svc.repo.get_engine_request(d["request_id"])
+        self.assertEqual((rec["status"], d["server_status"], d["http_status"]), ("queued", "queued", 202))
+        caps = [t["capability"] for t in d["tasks"]]
+        self.assertTrue({"evidence.verify_integrity", "evidence.classify"} <= set(caps))
+        self.assertIn("unplanned", d["plan"])
+        self.assertEqual(self.run_engine(d["request_id"])["status"], "completed")
+        rc, out, err = self.cli("engine-status", "--request", d["request_id"])
+        self.assertEqual(rc, 0, err)
+        st = {t["node"]: t for t in json.loads(out)["tasks"]}
+        self.assertEqual(st["e0.classify"]["state"], "completed")
+        if "e0.pdf" in st:                                                              # planned only where qpdf is available to this service
+            self.assertIn(st["e0.pdf"]["state"], ("completed", "failed", "skipped"))
+        self.assertNotIn("error", {k for t in st.values() if t["state"] == "skipped" for k in t})
+
+    def test_investigate_rejects_bad_input_without_asking_the_server_and_maps_server_errors(self):
+        before = self.count()
+        self.assertEqual(self.cli("engine-investigate", "--case", self.case, "--evidence", self.ev, "--evidence", self.ev)[0], 2)
+        self.assertEqual(self.cli("engine-investigate", "--case", self.case, "--evidence", " ")[0], 2)
+        self.assertEqual(self.cli("engine-investigate", "--case", self.case, "--evidence", "no-such-evidence")[0], 2)
+        self.assertEqual(self.cli("engine-investigate", "--case", self.case, "--evidence", self.ev, who="bob")[0], 5)
+        self.assertEqual(self.cli("engine-investigate", "--case", self.case, "--evidence", self.ev, token="bad")[0], 4)
+        self.assertEqual(self.cli("engine-investigate", "--case", self.case, "--evidence", self.ev, url="http://127.0.0.1:9")[0], 8)
+        self.assertEqual(self.count(), before)
+
     def test_help(self):
         for cmd in ("engine-submit", "engine-status"):
             out = io.StringIO()
@@ -268,7 +297,7 @@ class InstalledClient(ApiTestCase):
     def test_the_package_is_standalone_and_declares_no_dependencies(self):
         info = next(Path(self.target).glob("argus_client-*.dist-info"))
         self.assertNotIn("Requires-Dist", (info / "METADATA").read_text())
-        self.assertEqual(sorted(p.name for p in (Path(self.target) / "bin").iterdir()), ["argus-engine", "argus-engine-status", "argus-engine-submit"])
+        self.assertEqual(sorted(p.name for p in (Path(self.target) / "bin").iterdir()), ["argus-engine", "argus-engine-investigate", "argus-engine-status", "argus-engine-submit"])
         r = subprocess.run([sys.executable, "-c", "import sys, argus_client.cli as c; print(c.__file__); print('argus_core' in sys.modules)"],
                            capture_output=True, text=True, env={"PATH": os.environ["PATH"], "PYTHONPATH": self.target})
         self.assertEqual(r.returncode, 0, r.stderr)

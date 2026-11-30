@@ -162,7 +162,7 @@ def _subcommand(argv) -> Optional[str]:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if _subcommand(argv) in ("engine-submit", "engine-status"):
+    if _subcommand(argv) in ("engine-submit", "engine-status", "engine-investigate"):
         try:
             from argus_client import cli as client_cli         # standalone package: argus_core itself contains no HTTP stack
         except ImportError:

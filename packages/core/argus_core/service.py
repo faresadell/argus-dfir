@@ -338,6 +338,32 @@ class EvidenceService:
         state = self.repo.get_evidence(evidence_id).state
         return IntegrityResult(evidence_id, result, rec.sha256, computed, context, at, state, detail)
 
+    def _classify_as(self, actor: str, evidence_id: str) -> dict:
+        """Reads at most `HEAD_BYTES` of a stored item to name its type from its signature (read-only, no copy, no tool). The requester is re-checked
+        NOW (`evidence.open_for_analysis` + case membership); a quarantined item is refused; the classification is audited."""
+        from .engine.classify import HEAD_BYTES, classify_head
+        rec = self.repo.get_evidence(evidence_id)
+        if actor.startswith("engine:"):
+            actor_user = actor[len("engine:"):]
+        else:
+            actor_user = actor
+        self._actor_may(actor_user, Permission.EVIDENCE_OPEN, rec.case_id)
+        if rec.state != "available":
+            raise EvidenceIntegrityError(f"evidence is {rec.state}; it is not read")
+        path = self.store.path_for(rec.storage_relpath)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                head = os.read(fd, HEAD_BYTES)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            raise EvidenceIntegrityError(f"stored evidence cannot be read ({e.strerror})") from e
+        res = classify_head(head, rec.size_bytes)
+        self._anchor(self.repo.append_audit(self.clock(), actor, "evidence_classified", "evidence", evidence_id,
+                                            {"evidence_type": res["evidence_type"], "signature": res["signature"], "bytes_read": len(head)}))
+        return {**res, "evidence_id": rec.id, "evidence_sha256": rec.sha256, "size_bytes": rec.size_bytes, "bytes_read": len(head)}
+
     @requires(Permission.EVIDENCE_OPEN, "evidence", "evidence_id")
     def open_for_analysis(self, principal: Principal, evidence_id: str, purpose: str) -> Path:
         """Fail-closed gate: returns the read-only evidence path only after a fresh passing verification."""
@@ -841,6 +867,19 @@ class EvidenceService:
         if spec is None:
             raise NotFoundError("tool not found")
         return {"id": tool_id, "version": spec.version, **tools.status(tool_id)}
+
+    @requires(Permission.ENGINE_SUBMIT, "case", "case_id")
+    def submit_investigation(self, principal: Principal, case_id: str, evidence_ids: list) -> dict:
+        """One call, one request: plans an evidence-aware task graph for the given evidence of THIS case (see engine/investigate.py) and submits it through
+        the normal path (same validation, scope, grants and authorization as any request). Returns the recorded request plus the `plan`
+        (what was planned and what could not be, with reasons)."""
+        from .engine.investigate import plan_investigation
+        agents, tools = self.engine_registries()
+        request, plan = plan_investigation(evidence_ids, agents=agents, tools=tools)
+        rec = self.submit_engine_request(principal, case_id, request)
+        self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_investigation_planned", "engine_request", rec["id"],
+                                            {"evidence": len(evidence_ids), "tasks": plan["task_count"], "unplanned": [u["capability"] for u in plan["unplanned"]]}))
+        return {**rec, "plan": plan}
 
     @requires(Permission.ENGINE_SUBMIT, "case", "case_id")
     def submit_engine_request(self, principal: Principal, case_id: str, request: dict) -> dict:

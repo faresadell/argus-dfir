@@ -41,6 +41,10 @@ DESCRIBE_OUT = _obj({"evidence_id": _ID, "filename": {"type": "string", "maxLeng
 VERIFY_OUT = _obj({"evidence_id": _ID, "result": {"type": "string"}, "expected_sha256": _SHA, "computed_sha256": {"type": ["string", "null"]},
                    "state_after": {"type": "string"}, "detail": {"type": "string", "maxLength": 300}},
                   ["evidence_id", "result", "expected_sha256", "state_after"])
+CLASSIFY_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "size_bytes": {"type": "integer"}, "bytes_read": {"type": "integer"},
+                     "evidence_type": {"type": "string", "enum": ["pdf", "disk_image", "unknown"]}, "signature": {"type": "string", "maxLength": 60},
+                     "detail": {"type": "string", "maxLength": 300}},
+                    ["evidence_id", "evidence_sha256", "size_bytes", "bytes_read", "evidence_type", "signature", "detail"])
 ANALYSIS_IN = _obj({"evidence_id": _ID}, ["evidence_id"])
 ANALYSIS_PART_IN = _obj({"evidence_id": _ID, "partition_artifact_id": {"type": "string", "minLength": 1, "maxLength": 128}},
                         ["evidence_id", "partition_artifact_id"])
@@ -107,6 +111,16 @@ def register_builtin_tools(tools: ToolRegistry, svc: Any) -> None:
     tools.register(ToolSpec("evidence.describe", "Describe evidence", "1.0.0", "Recorded metadata of one evidence item of the case (no content access).",
                             DESCRIBE_IN, DESCRIBE_OUT, frozenset({"evidence.describe"}), _guard(describe), permissions=frozenset({"case.read"}),
                             evidence_params=("evidence_id",), timeout_s=10, restrictions={"reads_content": False, "network": "none", "shell": False}))
+    def classify(call: ToolCall, p: Mapping[str, Any]) -> Mapping[str, Any]:
+        _in_case(svc, call, p["evidence_id"])
+        return svc._classify_as(_actor(call), p["evidence_id"])
+
+    tools.register(ToolSpec("evidence.classify", "Classify evidence type", "1.0.0",
+                            "Names an evidence item's type (pdf, disk_image, unknown) from the signature in its first 2 KiB. Read-only, bounded, audited; "
+                            "a signature is not an analysis: the type-specific tools remain the authority.",
+                            DESCRIBE_IN, CLASSIFY_OUT, frozenset({"evidence.classify"}), _guard(classify),
+                            permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=30,
+                            restrictions={"reads_content": True, "max_bytes": 2048, "network": "none", "shell": False}))
     tools.register(ToolSpec("evidence.verify", "Verify evidence integrity", "1.0.0",
                             "Re-hashes the stored evidence and compares with the SHA-256 recorded at ingest; records the check and quarantines on mismatch.",
                             DESCRIBE_IN, VERIFY_OUT, frozenset({"evidence.verify_integrity"}), _guard(verify),
@@ -326,9 +340,13 @@ class EvidenceAgent(Agent):
         "evidence.agent", "Evidence Agent", "1.0.0", "Reports recorded evidence metadata and re-verifies stored evidence against its ingest hash.",
         (CapabilitySpec("evidence.describe", "Recorded metadata of an evidence item", DESCRIBE_IN, _obj({"evidence": {"type": "object", "additionalProperties": True}},
                                                                                                     ["evidence"]), timeout_s=30),
+         CapabilitySpec("evidence.classify", "Name the evidence type (pdf / disk_image / unknown) from its signature", DESCRIBE_IN,
+                        _obj({"evidence_type": {"type": "string", "enum": ["pdf", "disk_image", "unknown"]}, "signature": {"type": "string"},
+                              "detail": {"type": "string"}}, ["evidence_type", "signature", "detail"]), timeout_s=30),
          CapabilitySpec("evidence.verify_integrity", "Re-hash stored evidence and compare with the recorded SHA-256", DESCRIBE_IN,
                         _obj({"result": {"type": "string"}, "state_after": {"type": "string"}}, ["result", "state_after"]), timeout_s=180)),
-        frozenset({"tool.invoke:evidence.describe", "tool.invoke:evidence.verify", "case.read", "evidence.verify"}))
+        frozenset({"tool.invoke:evidence.describe", "tool.invoke:evidence.verify", "tool.invoke:evidence.classify", "case.read", "evidence.verify",
+                   "evidence.open_for_analysis"}))
 
     def run(self, ctx: ExecutionContext) -> Result:
         ev = ctx.inputs["evidence_id"]
@@ -337,6 +355,16 @@ class EvidenceAgent(Agent):
             ref = EvidenceRef(ev, out["sha256"])
             r = Result("ok", f"Recorded metadata for {out['filename']}", output={"evidence": dict(out)}, evidence_refs=[ref])
             r.observation("recorded evidence metadata", basis=[ref], data={"size_bytes": out["size_bytes"], "state": out["state"]})
+            return r
+        if ctx.task.capability == "evidence.classify":
+            out = ctx.tools.invoke("evidence.classify", {"evidence_id": ev}).output
+            ref = EvidenceRef(ev, out["evidence_sha256"])
+            r = Result("ok", f"Signature classification: {out['evidence_type']}", output={"evidence_type": out["evidence_type"], "signature": out["signature"],
+                                                                                         "detail": out["detail"]}, evidence_refs=[ref])
+            r.observation(f"evidence signature: {out['evidence_type']} ({out['signature']})", basis=[ref],
+                          data={"detail": out["detail"], "bytes_read": out["bytes_read"], "size_bytes": out["size_bytes"]})
+            if out["evidence_type"] == "unknown":
+                r.warnings.append("no supported signature: only metadata and integrity checks apply; no type-specific tool is planned for this item")
             return r
         out = ctx.tools.invoke("evidence.verify", {"evidence_id": ev}).output
         ref = EvidenceRef(ev, out["expected_sha256"])

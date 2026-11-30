@@ -337,17 +337,17 @@ class EngineRunner:
             # ---- validate -----------------------------------------------------------------------------------------------
             inputs = dict(spec["inputs"])
             try:
-                for p, ref in spec["input_refs"].items():
-                    inputs[p] = resolve_ref(results, ref["node"], ref["path"])
                 cond = spec["condition"]
-                if cond is not None:
+                if cond is not None:                    # the condition decides FIRST: a skipped task must not resolve (or fail on) its own references
                     try:
                         v = resolve_ref(results, cond["node"], cond["path"])
                         met = (v == cond["equals"]) if "equals" in cond else True
                     except ValidationError:
-                        met = False if "exists" in cond else False
+                        met = False
                     if not met:
                         return self._fail(tid, S.QUEUED, "condition_not_met", "task condition evaluated false", state=S.CANCELLED)
+                for p, ref in spec["input_refs"].items():
+                    inputs[p] = resolve_ref(results, ref["node"], ref["path"])
                 cands = self.agents.discover(t["capability"])
                 errs = [self.agents.validate_task_input(a, t["capability"], inputs) for a in cands]
                 if not cands:

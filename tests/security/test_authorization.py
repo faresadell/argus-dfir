@@ -71,6 +71,7 @@ OPS = {
     "engine_tool_status": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_tool_status(p, "evidence.verify")),
     "submit_engine_request": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.submit_engine_request(
         p, t.case.id, {"tasks": [{"node": "d", "capability": "evidence.describe", "inputs": {"evidence_id": t.rec.id}}], "evidence_ids": [t.rec.id]})),
+    "submit_investigation": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.submit_investigation(p, t.case.id, [t.rec.id])),
     "get_engine_request": (Permission.ENGINE_READ, lambda t, p: t.svc.get_engine_request(p, t.ereq["id"])),
     "list_engine_requests": (Permission.ENGINE_READ, lambda t, p: t.svc.list_engine_requests(p, t.case.id)),
     "get_engine_task": (Permission.ENGINE_READ, lambda t, p: t.svc.get_engine_task(p, t.ereq["tasks"][0]["id"])),
@@ -104,7 +105,7 @@ EXPECTED = {
                  "generate_report", "get_report", "list_reports", "render_report_pdf", "change_password", "logout",
                  "whoami", "request_graph", "graph_request_status", "list_graph_runs", "list_artifacts", "get_artifact",
                  "artifact_provenance", "graph_freshness", "get_memberships", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline",
-                 "engine_list_agents", "engine_list_tools", "engine_tool_status", "submit_engine_request", "get_engine_request",
+                 "engine_list_agents", "engine_list_tools", "engine_tool_status", "submit_engine_request", "submit_investigation", "get_engine_request",
                  "list_engine_requests", "get_engine_task", "cancel_engine_request", "engine_run_pending", "engine_serve"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",

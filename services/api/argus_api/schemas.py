@@ -513,6 +513,13 @@ class EngineRequestIn(In):
 REQUEST_MODELS.append(EngineRequestIn)
 
 
+class EngineInvestigationIn(In):
+    evidence_ids: list[str] = Field(min_length=1, max_length=5, description="Evidence of THIS case to investigate (1..5); the engine plans the analyses from each item's type")
+
+
+REQUEST_MODELS.append(EngineInvestigationIn)
+
+
 class EngineTaskSummaryOut(Out):
     id: str
     node: str
@@ -542,6 +549,12 @@ class EngineRequestOut(Out):
     params: Optional[dict[str, Any]] = None
     result: Optional[dict[str, Any]] = None
     tasks: list[EngineTaskSummaryOut] = []
+
+
+class EngineInvestigationOut(EngineRequestOut):
+    """The recorded request plus `plan`: per item the capabilities planned, and `unplanned` (capability + reason) for everything that could not be planned
+    (missing agent, unavailable tool). Branches that do not fit an item's type are planned conditionally and SKIPPED by the engine, visible in the tasks."""
+    plan: dict[str, Any]
 
 
 class EngineRequestListItemOut(Out):

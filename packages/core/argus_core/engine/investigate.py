@@ -1,0 +1,98 @@
+"""Single-request investigation planner: evidence items in, ONE validated engine request (a task DAG) out.
+
+Pure (no I/O). The type of each item is not known until it has been classified, so the plan contains every applicable branch behind CONDITIONS on the
+classification task's real output; a branch that does not apply is SKIPPED by the engine (`condition_not_met`, never run, never counted as success) and
+its dependents with it. What is planned is capability-driven: a capability no registered agent declares, or whose agent/tool is unavailable right now, is
+left out and reported in `unplanned` with the reason (the plan never pretends a step will run). Nothing here names an agent class or hard-codes a result.
+
+Per evidence item E:  verify -> classify -> { pdf.triage }                                  (type pdf)
+                                          -> { mmls -> graph -> discover -> fls x SLOTS }    (type disk_image)
+    describe (independent). `classify` runs only if the integrity check matched; fls slot k runs only if the discovery output really holds partition k."""
+from __future__ import annotations
+
+from typing import Any, Mapping, Optional
+
+from ..errors import ValidationError
+from .agents import AgentRegistry
+from .tools import ToolRegistry
+from .tools import AVAILABLE, DEGRADED
+
+MAX_EVIDENCE = 5                       # 11 tasks per item keeps a request within MAX_TASKS_PER_REQUEST (64)
+FLS_SLOTS = 4                          # partitions listed per disk image; more partitions are reported, not silently dropped (see `output.count`)
+OPEN = ["analysis.run", "evidence.open_for_analysis"]
+
+
+def _task(node, cap, ev, tools, perms, **kw):
+    t = {"node": node, "capability": cap, "inputs": {"evidence_id": ev}, "tools": list(tools), "permissions": list(perms)}
+    t.update(kw)
+    return t
+
+
+def _usable(agents: AgentRegistry, tools: ToolRegistry, cap: str, tool: str) -> Optional[str]:
+    """None when the capability can be planned now; otherwise the reason it cannot."""
+    if not agents.discover(cap):
+        return f"no registered agent declares {cap}"
+    if agents.select(cap) is None:
+        return f"no available agent for {cap}"
+    if tools.get(tool) is None:
+        return f"tool {tool} is not registered"
+    st = tools.status(tool)
+    if st["status"] not in (AVAILABLE, DEGRADED):
+        return f"tool {tool} is {st['status']}: {st['detail']}"
+    return None
+
+
+def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: ToolRegistry) -> tuple:
+    """(engine request dict, plan description). Raises ValidationError for a bad evidence list or when not even integrity/classification can be planned."""
+    if not isinstance(evidence_ids, list) or not 1 <= len(evidence_ids) <= MAX_EVIDENCE or len(set(evidence_ids)) != len(evidence_ids):
+        raise ValidationError(f"evidence_ids must be 1..{MAX_EVIDENCE} distinct evidence ids")
+    for e in evidence_ids:
+        if not isinstance(e, str) or not 1 <= len(e) <= 128:
+            raise ValidationError("evidence ids must be non-empty strings")
+    base = {c: _usable(agents, tools, c, t) for c, t in (("evidence.verify_integrity", "evidence.verify"), ("evidence.describe", "evidence.describe"),
+                                                         ("evidence.classify", "evidence.classify"))}
+    for need in ("evidence.verify_integrity", "evidence.classify"):
+        if base[need]:
+            raise ValidationError(f"an investigation cannot be planned: {base[need]}")
+    branch = {"pdf.triage": _usable(agents, tools, "pdf.triage", "analysis.qpdf")}
+    chain = (("disk.partitions.list", "analysis.sleuthkit_mmls"), ("graph.compute", "graph.compute"), ("disk.partitions.discover", "graph.partitions"),
+             ("disk.partition.entries.list", "analysis.sleuthkit_fls_partition"))
+    disk_why = next((f"{c}: {w}" for c, t in chain for w in [_usable(agents, tools, c, t)] if w), None)
+    tasks: list = []
+    unplanned: list = []
+    items: list = []
+    for i, ev in enumerate(evidence_ids):
+        p = f"e{i}"
+        planned = ["evidence.verify_integrity", "evidence.classify"]
+        tasks.append(_task(f"{p}.verify", "evidence.verify_integrity", ev, ["evidence.verify"], ["evidence.verify"]))
+        if base["evidence.describe"] is None:
+            tasks.append(_task(f"{p}.describe", "evidence.describe", ev, ["evidence.describe"], ["case.read"]))
+            planned.append("evidence.describe")
+        tasks.append(_task(f"{p}.classify", "evidence.classify", ev, ["evidence.classify"], ["evidence.open_for_analysis"], depends_on=[f"{p}.verify"],
+                           condition={"node": f"{p}.verify", "path": "/output/result", "equals": "match"}))
+        is_type = lambda t: {"node": f"{p}.classify", "path": "/output/evidence_type", "equals": t}   # noqa: E731
+        if branch["pdf.triage"] is None:
+            tasks.append(_task(f"{p}.pdf", "pdf.triage", ev, ["analysis.qpdf"], OPEN, depends_on=[f"{p}.classify"], condition=is_type("pdf")))
+            planned.append("pdf.triage")
+        elif i == 0:
+            unplanned.append({"capability": "pdf.triage", "reason": branch["pdf.triage"]})
+        if disk_why is None:
+            tasks.append(_task(f"{p}.mmls", "disk.partitions.list", ev, ["analysis.sleuthkit_mmls"], OPEN, depends_on=[f"{p}.classify"],
+                               condition=is_type("disk_image")))
+            tasks.append(_task(f"{p}.graph", "graph.compute", ev, ["graph.compute"], ["graph.request"], depends_on=[f"{p}.mmls"]))
+            tasks.append(_task(f"{p}.partitions", "disk.partitions.discover", ev, ["graph.partitions"], ["graph.read"], depends_on=[f"{p}.graph"],
+                               input_refs={"graph_run_id": {"node": f"{p}.graph", "path": "/output/run_id"}}))
+            for k in range(FLS_SLOTS):
+                ref = {"node": f"{p}.partitions", "path": f"/output/partitions/{k}/artifact_id"}
+                tasks.append(_task(f"{p}.fls{k}", "disk.partition.entries.list", ev, ["analysis.sleuthkit_fls_partition"], OPEN,
+                                   depends_on=[f"{p}.partitions"], input_refs={"partition_artifact_id": ref},
+                                   condition={"node": f"{p}.partitions", "path": f"/output/partitions/{k}/artifact_id", "exists": True}))
+            planned += [c for c, _ in chain]
+        elif i == 0:
+            unplanned.append({"capability": "disk.partition pipeline", "reason": disk_why})
+        items.append({"evidence_id": ev, "node_prefix": p, "planned_capabilities": planned})
+    if base["evidence.describe"]:
+        unplanned.append({"capability": "evidence.describe", "reason": base["evidence.describe"]})
+    request = {"tasks": tasks, "evidence_ids": list(evidence_ids)}
+    return request, {"evidence": items, "unplanned": unplanned, "task_count": len(tasks), "fls_slots": FLS_SLOTS,
+                     "note": "branches are conditional on the evidence type found by evidence.classify; inapplicable branches are skipped by the engine, not run"}

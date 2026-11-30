@@ -15,6 +15,7 @@ dependencies = []          # standard library only: no network library is pulled
 argus-engine = "argus_client.cli:main"
 argus-engine-submit = "argus_client.cli:main_submit"
 argus-engine-status = "argus_client.cli:main_status"
+argus-engine-investigate = "argus_client.cli:main_investigate"
 
 [tool.setuptools]
 packages = ["argus_client"]

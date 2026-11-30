@@ -180,26 +180,44 @@ def build_request(a: Any) -> dict:
 
 
 def submit(a: Any) -> dict:
-    body = build_request(a)                                    # local validation first: nothing is sent for unreadable/invalid input
+    investigate = a.cmd == "engine-investigate"
+    if investigate:
+        ids = list(a.evidence or [])
+        if not 1 <= len(ids) <= 5 or len(set(ids)) != len(ids) or any(not i.strip() or len(i) > 128 for i in ids):
+            raise CliError(2, "invalid_input", "give 1..5 distinct --evidence ids")
+        body, path = {"evidence_ids": ids}, "investigations"
+    else:
+        body, path = build_request(a), "requests"                # local validation first: nothing is sent for unreadable/invalid input
     api = Api(api_base(a.api_url), _token(), a.timeout)
-    st, res = api.call("POST", f"/v1/cases/{urllib.parse.quote(a.case, safe='')}/engine/requests", body)
+    st, res = api.call("POST", f"/v1/cases/{urllib.parse.quote(a.case, safe='')}/engine/{path}", body)
     if st != 202 or not isinstance(res, dict) or not res.get("id"):
         if st in (200, 201, 202):
             raise CliError(1, "bad_response", f"unexpected answer (HTTP {st}); the request is NOT confirmed as queued")
         raise _server_error(st, res, "submit")
-    return {"request_id": res["id"], "case_id": res.get("case_id"), "server_status": res.get("status"), "http_status": st,
+    plan = ({"plan": {"unplanned": res.get("plan", {}).get("unplanned", []), "task_count": res.get("plan", {}).get("task_count"),
+                      "note": res.get("plan", {}).get("note")}} if investigate else {})
+    return {"request_id": res["id"], "case_id": res.get("case_id"), "server_status": res.get("status"), "http_status": st, **plan,
             "tasks": [{"node": t.get("node"), "capability": t.get("capability"), "state": t.get("state")} for t in res.get("tasks", [])],
             "note": "recorded by the server; it is executed by the engine runner (argus-core engine-serve / engine-run). "
                     f"Check progress: argus-core engine-status --request {res['id']}"}
+
+
+SKIP_CODES = ("condition_not_met", "dependency_skipped")
+
+
+def _state(t: dict) -> dict:
+    """A task the engine skipped (its branch does not apply to this evidence) is reported as `skipped` with the reason, never as an error or a success."""
+    if t.get("state") == "cancelled" and t.get("error_code") in SKIP_CODES:
+        return {"state": "skipped", "skip_reason": f"{t.get('error_code')}: {t.get('error_message')}"}
+    return {"state": t.get("state"), **({"error": f"{t.get('error_code')}: {t.get('error_message')}"} if t.get("error_code") else {})}
 
 
 def _summarise(req: dict, tasks: Optional[dict] = None) -> dict:
     res = req.get("result") or {}
     out = {"request_id": req["id"], "case_id": req.get("case_id"), "status": req.get("status"), "cancel_requested": req.get("cancel_requested"),
            "requested_at": req.get("requested_at"), "finished_at": req.get("finished_at"),
-           "tasks": [{"node": t.get("node"), "capability": t.get("capability"), "state": t.get("state"), "agent": t.get("agent_id"),
+           "tasks": [{"node": t.get("node"), "capability": t.get("capability"), **_state(t), "agent": t.get("agent_id"),
                       "attempt": f"{t.get('attempt')}/{t.get('max_attempts')}", "depends_on": t.get("depends_on"),
-                      **({"error": f"{t.get('error_code')}: {t.get('error_message')}"} if t.get("error_code") else {}),
                       **({"events": tasks[t["id"]]} if tasks and t.get("id") in tasks else {})} for t in req.get("tasks", [])],
            "warnings": res.get("warnings", []), "errors": res.get("errors", [])}
     if res:
@@ -240,7 +258,7 @@ def status(a: Any) -> dict:
 
 def run(a: Any) -> int:
     try:
-        out = submit(a) if a.cmd == "engine-submit" else status(a)
+        out = submit(a) if a.cmd in ("engine-submit", "engine-investigate") else status(a)
     except CliError as e:
         print(json.dumps({"error": e.error, "detail": e.detail, **e.extra}), file=sys.stderr)
         return e.code
