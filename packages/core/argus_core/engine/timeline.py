@@ -182,12 +182,13 @@ def event_from_graph_time(kind: str, description: str, time: dict, *, basis: Ite
         if not m:
             raise ValidationError("the graph timestamp has no valid UTC value")
         try:
-            datetime(*[int(x) for x in m.groups()[:6]])
+            y, mo, d, h, mi, sec = (int(x) for x in m.groups()[:6])
+            datetime(y, mo, d, h, mi, sec)
         except ValueError as e:
             raise ValidationError(f"the graph timestamp is not a valid date: {e}")
         frac = m.group(7)
         prec = "second" if not frac or int(frac) == 0 else ("millisecond" if int(frac.ljust(6, "0")) % 1000 == 0 else "microsecond")
-        norm = utc if prec != "second" else re.sub(r"\.\d+Z$", "Z", utc)
+        norm = utc if prec != "second" else re.sub(r"\.\d+Z$", "Z", utc or "")
         tzb = "utc" if gb == "epoch_utc" or off == 0 else "offset"
         notes = ["precision is derived from the graph's normalised value; the source's own precision is not recorded there"]
     if not isinstance(kind, str) or not re.match(r"^[a-z][a-z0-9_.]{1,63}$", kind):
