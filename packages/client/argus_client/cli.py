@@ -30,7 +30,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     es_.add_argument("--authorize-intrusive", action="store_true")
     es_.add_argument("--authorization-reason", default="")
     iv_ = sub.add_parser("engine-investigate", parents=[net], help="submit ONE investigation for evidence of a case; the engine plans the analyses by evidence type",
-                         description="Submit one investigation for 1..5 evidence items of a case. The engine builds an evidence-aware task graph (integrity "
+                         description="Submit one investigation for 1..4 evidence items of a case. The engine builds an evidence-aware task graph (integrity "
                                      "check, classification, then PDF triage or the disk partition pipeline as each item's type warrants) and records it. The "
                                      "request is reported as queued only when the server confirms it; `plan.unplanned` lists anything that could not be "
                                      "planned and why. Follow it with `engine-status`.")

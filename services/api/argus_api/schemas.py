@@ -514,7 +514,7 @@ REQUEST_MODELS.append(EngineRequestIn)
 
 
 class EngineInvestigationIn(In):
-    evidence_ids: list[str] = Field(min_length=1, max_length=5, description="Evidence of THIS case to investigate (1..5); the engine plans the analyses from each item's type")
+    evidence_ids: list[str] = Field(min_length=1, max_length=4, description="Evidence of THIS case to investigate (1..4); the engine plans the analyses from each item's type")
 
 
 REQUEST_MODELS.append(EngineInvestigationIn)

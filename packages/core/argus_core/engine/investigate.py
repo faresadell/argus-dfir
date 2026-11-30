@@ -5,7 +5,7 @@ classification task's real output; a branch that does not apply is SKIPPED by th
 its dependents with it. What is planned is capability-driven: a capability no registered agent declares, or whose agent/tool is unavailable right now, is
 left out and reported in `unplanned` with the reason (the plan never pretends a step will run). Nothing here names an agent class or hard-codes a result.
 
-Per evidence item E:  verify -> classify -> { pdf.triage }                                  (type pdf)
+Per evidence item E:  verify -> classify -> { pdf.triage -> graph -> timeline }                (type pdf)
                                           -> { mmls -> graph -> discover -> fls x SLOTS }    (type disk_image)
     describe (independent). `classify` runs only if the integrity check matched; fls slot k runs only if the discovery output really holds partition k."""
 from __future__ import annotations
@@ -17,7 +17,7 @@ from .agents import AgentRegistry
 from .tools import ToolRegistry
 from .tools import AVAILABLE, DEGRADED
 
-MAX_EVIDENCE = 5                       # 11 tasks per item keeps a request within MAX_TASKS_PER_REQUEST (64)
+MAX_EVIDENCE = 4                       # 13 tasks per item (all branches planned) keeps a request within MAX_TASKS_PER_REQUEST (64)
 FLS_SLOTS = 4                          # partitions listed per disk image; more partitions are reported, not silently dropped (see `output.count`)
 OPEN = ["analysis.run", "evidence.open_for_analysis"]
 
@@ -55,6 +55,7 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
         if base[need]:
             raise ValidationError(f"an investigation cannot be planned: {base[need]}")
     branch = {"pdf.triage": _usable(agents, tools, "pdf.triage", "analysis.qpdf")}
+    tl_why = next((f"{c}: {w}" for c, t in (("graph.compute", "graph.compute"), ("timeline.build", "graph.timestamps")) for w in [_usable(agents, tools, c, t)] if w), None)
     chain = (("disk.partitions.list", "analysis.sleuthkit_mmls"), ("graph.compute", "graph.compute"), ("disk.partitions.discover", "graph.partitions"),
              ("disk.partition.entries.list", "analysis.sleuthkit_fls_partition"))
     disk_why = next((f"{c}: {w}" for c, t in chain for w in [_usable(agents, tools, c, t)] if w), None)
@@ -74,6 +75,12 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
         if branch["pdf.triage"] is None:
             tasks.append(_task(f"{p}.pdf", "pdf.triage", ev, ["analysis.qpdf"], OPEN, depends_on=[f"{p}.classify"], condition=is_type("pdf")))
             planned.append("pdf.triage")
+            if tl_why is None:
+                tasks.append(_task(f"{p}.pdfgraph", "graph.compute", ev, ["graph.compute"], ["graph.request"], depends_on=[f"{p}.pdf"]))
+                tasks.append(_task(f"{p}.timeline", "timeline.build", ev, ["graph.timestamps"], ["graph.read"], depends_on=[f"{p}.pdfgraph"]))
+                planned += ["graph.compute", "timeline.build"]
+            elif i == 0:
+                unplanned.append({"capability": "timeline.build", "reason": tl_why})
         elif i == 0:
             unplanned.append({"capability": "pdf.triage", "reason": branch["pdf.triage"]})
         if disk_why is None:

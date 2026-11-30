@@ -68,6 +68,29 @@ class Investigate(tp.PartitionEngine):
             self.assertTrue(f["basis"], f)
         self.assertTrue(set(res).issuperset({"findings", "hypotheses", "observations", "warnings", "errors"}))
 
+    @unittest.skipUnless(tw.QPDF, "qpdf not installed: NOT run")
+    def test_pdf_timeline_is_built_from_real_graph_artifacts_and_deduplicated(self):
+        """REAL: real qpdf -> real graph worker -> graph.timestamps -> timeline.build; the same instant read by pdf.agent and the graph is ONE event"""
+        self.start()
+        out, done, ts = self.run_investigation(self.ev)
+        self.assertEqual(done["status"], "completed", done["result"].get("errors"))
+        tl = ts["e0.timeline"]
+        self.assertEqual(tl["state"], "completed")
+        o = tl["result"]["result"]["output"]
+        self.assertEqual((o["skipped"], o["truncated"]), (0, False))
+        self.assertGreaterEqual(o["events"], 2)                                      # CreationDate and ModDate
+        sha = self.svc.repo.get_evidence(self.ev).sha256
+        evs = tl["result"]["result"]["timeline"]
+        for e in evs:
+            self.assertEqual([b["sha256"] for b in e["basis"]], [sha])
+            self.assertTrue(e["source_timestamp"])
+            self.assertTrue(e["data"]["artifact_id"] and e["data"]["run_id"] and e["data"]["tool"] == "qpdf")
+            self.assertEqual(e["timezone_basis"], "offset" if e["offset_minutes"] else "utc")
+        res = self.call("GET", f"/v1/engine/requests/{out['id']}", "alice").json()["result"]
+        ids = [e["event_id"] for e in res["timeline"]]
+        self.assertEqual(len(ids), len(set(ids)), "same instant/field/evidence must be one event")
+        self.assertEqual(res["findings"] and all(f["basis"] for f in res["findings"]), True)
+
     def admin_principal(self):
         return self.svc.authenticator.login("root.admin", PW).principal
 

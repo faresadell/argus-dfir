@@ -168,3 +168,43 @@ class Aggregate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FromGraphTime(unittest.TestCase):
+    """FIXTURE: time blocks in the shape the graph worker stores (graph/timeutil.py)"""
+    from argus_core.engine.results import EvidenceRef as _R
+    B = [_R("E1", "a" * 64)]
+
+    def ev(self, t, kind="content_timestamp"):
+        from argus_core.engine.timeline import event_from_graph_time
+        return event_from_graph_time(kind, "x", t, basis=self.B)
+
+    def test_explicit_offset_is_placed(self):
+        e = self.ev({"original": "D:20200101120000+02'00'", "utc": "2020-01-01T10:00:00Z", "basis": "explicit_offset", "offset_minutes": 120, "field": "Info:CreationDate"})
+        self.assertEqual((e.normalized_utc, e.timezone_basis, e.offset_minutes, e.placed), ("2020-01-01T10:00:00Z", "offset", 120, True))
+
+    def test_no_timezone_is_unplaced_never_assumed(self):
+        e = self.ev({"original": "2020-01-01 10:00:00", "utc": None, "basis": "no_timezone"})
+        self.assertEqual((e.normalized_utc, e.timezone_basis, e.placed), (None, "unknown", False))
+
+    def test_unparseable_and_empty_yield_no_event(self):
+        from argus_core.engine.timeline import TimestampError
+        for t in ({"original": "garbage", "utc": None, "basis": "unparseable"}, {"original": "", "utc": None, "basis": "epoch_utc"}, {}):
+            with self.assertRaises(TimestampError):
+                self.ev(t)
+
+    def test_no_zone_with_a_utc_value_is_rejected_and_bad_utc_too(self):
+        from argus_core.errors import ValidationError
+        for t in ({"original": "x", "utc": "2020-01-01T10:00:00Z", "basis": "no_timezone"}, {"original": "x", "utc": "2020-13-01T10:00:00Z", "basis": "epoch_utc"}):
+            with self.assertRaises(ValidationError):
+                self.ev(t)
+
+    def test_same_instant_and_field_is_one_event_whatever_the_kind(self):
+        t = {"original": "D:20200101100000Z", "utc": "2020-01-01T10:00:00Z", "basis": "explicit_offset", "offset_minutes": 0, "field": "Info:ModDate"}
+        self.assertEqual(self.ev(t, "pdf.modified").event_id(), self.ev(t, "content_timestamp").event_id())
+
+    def test_evidence_basis_is_mandatory(self):
+        from argus_core.engine.timeline import event_from_graph_time
+        from argus_core.errors import ValidationError
+        with self.assertRaises(ValidationError):
+            event_from_graph_time("content_timestamp", "x", {"original": "x", "utc": "2020-01-01T10:00:00Z", "basis": "epoch_utc"}, basis=[])

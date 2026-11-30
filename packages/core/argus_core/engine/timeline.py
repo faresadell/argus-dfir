@@ -129,7 +129,9 @@ class TimelineEvent:
         return self.normalized_utc is not None
 
     def event_id(self) -> str:
-        key = {"kind": self.kind, "t": self.normalized_utc or self.source_timestamp, "tz": self.timezone_basis, "field": self.source_field,
+        # the KIND and wording are labels, not the fact: the same instant read from the same field of the same evidence is one event, whichever
+        # agent (or the graph) reports it
+        key = {"t": self.normalized_utc or self.source_timestamp, "tz": self.timezone_basis, "field": self.source_field,
                "evidence": sorted((b.evidence_id, b.sha256 or "", b.locator or "") for b in self.basis)}
         return hashlib.sha256(json.dumps(key, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:24]
 
@@ -152,3 +154,43 @@ def make_event(kind: str, description: str, raw: Any, *, ts_kind: str, basis: It
     p = parse_timestamp(raw, kind=ts_kind, assume_utc=assume_utc)
     return TimelineEvent(kind, description, p["source_timestamp"], p["normalized_utc"], p["precision"], p["timezone_basis"], p["offset_minutes"],
                          p["uncertain"], basis, source_field, p["notes"], data or {})
+
+
+GRAPH_BASIS = {"explicit_offset": "offset", "companion_offset": "offset", "epoch_utc": "utc", "no_timezone": "unknown"}
+_NORM = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$")
+
+
+def event_from_graph_time(kind: str, description: str, time: dict, *, basis: Iterable, data: Optional[dict] = None) -> TimelineEvent:
+    """An event from the evidence graph's ALREADY NORMALISED time block `{original, utc|None, basis, field?, offset_minutes?}` (graph/timeutil.py).
+    The graph's rules are kept as they are: `no_timezone` stays unplaced, `unparseable` yields no event (TimestampError), nothing is re-guessed."""
+    basis = list(basis)
+    if not basis:
+        raise ValidationError("a timeline event must cite the evidence it was read from")
+    if not isinstance(time, dict) or not isinstance(time.get("original"), str) or not time["original"].strip():
+        raise TimestampError("the artifact has no timestamp text")
+    gb, utc, off = time.get("basis"), time.get("utc"), time.get("offset_minutes")
+    if gb == "unparseable" or gb not in GRAPH_BASIS:
+        raise TimestampError(f"the timestamp is {gb or 'not usable'}")
+    if gb == "no_timezone":
+        if utc is not None:
+            raise ValidationError("a timestamp without a stated zone must not carry a UTC value")
+        tzb, prec = "unknown", "second"
+        norm = None
+        notes = ["no UTC offset in the evidence: the instant cannot be placed on the UTC timeline without an assumption"]
+    else:
+        m = _NORM.match(utc or "")
+        if not m:
+            raise ValidationError("the graph timestamp has no valid UTC value")
+        try:
+            datetime(*[int(x) for x in m.groups()[:6]])
+        except ValueError as e:
+            raise ValidationError(f"the graph timestamp is not a valid date: {e}")
+        frac = m.group(7)
+        prec = "second" if not frac or int(frac) == 0 else ("millisecond" if int(frac.ljust(6, "0")) % 1000 == 0 else "microsecond")
+        norm = utc if prec != "second" else re.sub(r"\.\d+Z$", "Z", utc)
+        tzb = "utc" if gb == "epoch_utc" or off == 0 else "offset"
+        notes = ["precision is derived from the graph's normalised value; the source's own precision is not recorded there"]
+    if not isinstance(kind, str) or not re.match(r"^[a-z][a-z0-9_.]{1,63}$", kind):
+        raise ValidationError("bad timeline event kind")
+    return TimelineEvent(kind, description[:500], time["original"], norm, prec, tzb, off if gb != "no_timezone" else None, False, basis,
+                         time.get("field") or "", notes, data or {})

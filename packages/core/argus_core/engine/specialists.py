@@ -129,3 +129,62 @@ class GraphAgent(Agent):
                                                               "input_digest": out["input_digest"]})
         r.warnings.append("the graph is computed for the whole case from recorded analysis runs; it is not a statement about this evidence item alone")
         return r
+
+
+_TOUT = {"type": "object", "properties": {"events": {"type": "integer"}, "unplaced": {"type": "integer"}, "skipped": {"type": "integer"},
+                                          "artifacts_seen": {"type": "integer"}, "truncated": {"type": "boolean"}},
+         "required": ["events", "unplaced", "skipped", "artifacts_seen", "truncated"], "additionalProperties": False}
+
+
+class TimelineAgent(Agent):
+    """Turns the timestamp artifacts that the evidence graph ALREADY holds (normalised by the graph worker from real tool observations) into timeline
+    events. It reads no evidence content and runs no tool of its own; it never guesses a zone or invents a time: an artifact whose time cannot be used
+    becomes an observation, and a zone-less time becomes an UNPLACED event. It creates no findings."""
+    spec = AgentSpec("timeline.agent", "Timeline Agent", "1.0.0",
+                     "Builds evidence-linked timeline events from the graph's timestamp artifacts of one evidence item.",
+                     (CapabilitySpec("timeline.build", "Build timeline events from the evidence graph's timestamp artifacts", _GIN, _TOUT, timeout_s=60),),
+                     frozenset({"tool.invoke:graph.timestamps", "graph.read"}))
+
+    def __init__(self, tools: ToolRegistry) -> None:
+        self._tools = tools
+
+    def accepts(self, task: Task) -> None:
+        st = self._tools.status("graph.timestamps")
+        if st["status"] not in (AVAILABLE, DEGRADED):
+            raise TaskRejected(f"graph.timestamps is {st['status']}: {st['detail']}", code="tool_unavailable")
+
+    def run(self, ctx: ExecutionContext) -> Result:
+        from .timeline import TimestampError, event_from_graph_time
+        ev = ctx.inputs["evidence_id"]
+        out = ctx.tools.invoke("graph.timestamps", {"evidence_id": ev}).output
+        ref = EvidenceRef(ev, out["evidence_sha256"])
+        r = Result("ok", "", evidence_refs=[ref])
+        made = skipped = 0
+        for a in out["timestamps"]:
+            attrs = a["attrs"]
+            what = attrs.get("meaning") or attrs.get("field") or a["type"]
+            prov = {"artifact_id": a["artifact_id"], "run_id": a["run_id"], "tool": a["tool"], "tool_version": a["tool_version"],
+                    "record_ref": a["record_ref"], "freshness": a["freshness"]}
+            try:
+                e = event_from_graph_time(a["type"], f"{what} (recorded by {a['tool']})", a["time"], basis=[ref], data=prov)
+            except (TimestampError, ValidationError) as ex:
+                skipped += 1
+                r.observation(f"Artifact {a['artifact_id'][:8]} has a timestamp that was not usable; no timeline event was created", basis=[ref],
+                              detail=str(ex)[:200], data=prov)
+                continue
+            if not e.source_field:
+                e.source_field = a["record_ref"]
+            if a["freshness"] == "stale":
+                e.uncertain = True
+                e.notes.append("the artifact is stale: the graph was computed from earlier runs than the current ones")
+            r.timeline.append(e)
+            made += 1
+        unplaced = sum(1 for e in r.timeline if not e.placed)
+        r.output = {"events": made, "unplaced": unplaced, "skipped": skipped, "artifacts_seen": out["count"], "truncated": out["truncated"]}
+        r.summary = f"{made} timeline event(s) from {out['count']} timestamp artifact(s); {unplaced} unplaced, {skipped} skipped"
+        if out["truncated"]:
+            r.warnings.append("more timestamp artifacts exist than the tool returns: the timeline is incomplete")
+        if not out["count"]:
+            r.status = "partial"
+            r.warnings.append("no timestamp artifacts exist for this evidence: run graph.compute after the analysis tools first")
+        return r

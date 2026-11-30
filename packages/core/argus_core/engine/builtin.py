@@ -45,6 +45,14 @@ CLASSIFY_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "size_bytes": 
                      "evidence_type": {"type": "string", "enum": ["pdf", "disk_image", "unknown"]}, "signature": {"type": "string", "maxLength": 60},
                      "detail": {"type": "string", "maxLength": 300}},
                     ["evidence_id", "evidence_sha256", "size_bytes", "bytes_read", "evidence_type", "signature", "detail"])
+STAMPS_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "count": {"type": "integer"}, "truncated": {"type": "boolean"}, "graph_run_id": {"type": "string"},
+                   "timestamps": {"type": "array", "maxItems": 200, "items": _obj({
+                       "artifact_id": _ID, "type": {"type": "string"}, "run_id": {"type": "string"}, "freshness": {"type": "string"},
+                       "tool": {"type": "string"}, "tool_version": {"type": "string"}, "record_ref": {"type": "string"},
+                       "time": {"type": "object", "additionalProperties": True}, "attrs": {"type": "object", "additionalProperties": True}},
+                       ["artifact_id", "type", "run_id", "freshness", "tool", "tool_version", "record_ref", "time", "attrs"])}},
+                  ["evidence_id", "evidence_sha256", "count", "truncated", "graph_run_id", "timestamps"])
+MAX_TIMESTAMPS = 200
 ANALYSIS_IN = _obj({"evidence_id": _ID}, ["evidence_id"])
 ANALYSIS_PART_IN = _obj({"evidence_id": _ID, "partition_artifact_id": {"type": "string", "minLength": 1, "maxLength": 128}},
                         ["evidence_id", "partition_artifact_id"])
@@ -164,6 +172,43 @@ def register_builtin_tools(tools: ToolRegistry, svc: Any) -> None:
     tools.register(ToolSpec("graph.partitions", "List partition artifacts", "1.0.0",
                             "Lists the current, valid disk_partition artifacts of one evidence item from the evidence graph (read-only; no evidence content access).",
                             DISCOVER_IN, PARTITIONS_OUT, frozenset({"disk.partitions.discover"}), _guard(partitions),
+                            permissions=frozenset({"graph.read"}), evidence_params=("evidence_id",), timeout_s=30,
+                            restrictions={"reads_content": False, "network": "none", "shell": False}))
+
+    def timestamps(call: ToolCall, p: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Artifacts that carry a time block (as normalised by the graph worker from real tool observations), current or stale only. Read-only: nothing is
+        computed, parsed or invented here, and no evidence content is read."""
+        from ..graph.freshness import Freshness
+        rec = _in_case(svc, call, p["evidence_id"])
+        try:
+            svc._actor_may(call.requested_by, Permission.GRAPH_READ, call.scope.case_id)
+        except AuthorizationError as e:
+            raise ToolFailed(str(e)[:200], code="requester_not_authorized")
+        gid = p.get("graph_run_id", "")
+        if gid:
+            try:
+                gr = svc.repo.get_graph_run(gid)
+            except NotFoundError:
+                raise ToolFailed("graph run not found", code="invalid_input")
+            if gr.case_id != rec.case_id or gr.status != "succeeded":
+                raise ToolFailed("graph run is not a successful run of this case", code="invalid_input")
+        fresh = Freshness(svc.repo, rec.case_id)
+        rows = []
+        for a in svc.repo.artifacts_for_case(rec.case_id, evidence_id=rec.id):
+            if not a.time:
+                continue
+            st = fresh.artifact(a)["status"]
+            if st not in ("current", "stale"):
+                continue
+            rows.append({"artifact_id": a.id, "type": a.type, "run_id": a.run_id or "", "freshness": st, "tool": a.tool, "tool_version": a.tool_version,
+                         "record_ref": a.record_ref or "", "time": dict(a.time), "attrs": dict(a.attrs)})
+        rows.sort(key=lambda r: (r["time"].get("utc") or "~", r["type"], r["artifact_id"]))
+        return {"evidence_id": rec.id, "evidence_sha256": rec.sha256, "count": len(rows), "truncated": len(rows) > MAX_TIMESTAMPS, "graph_run_id": gid,
+                "timestamps": rows[:MAX_TIMESTAMPS]}
+
+    tools.register(ToolSpec("graph.timestamps", "List timestamp artifacts", "1.0.0",
+                            "Lists the current timestamp-bearing artifacts of one evidence item from the evidence graph (read-only; no evidence content access).",
+                            DISCOVER_IN, STAMPS_OUT, frozenset({"timeline.build"}), _guard(timestamps),
                             permissions=frozenset({"graph.read"}), evidence_params=("evidence_id",), timeout_s=30,
                             restrictions={"reads_content": False, "network": "none", "shell": False}))
 
@@ -469,4 +514,7 @@ def default_engine(svc: Any) -> tuple:
     if tools.get("analysis.qpdf") is not None:
         from .specialists import PdfTriageAgent
         agents.register(PdfTriageAgent(tools))
+    if tools.get("graph.timestamps") is not None:
+        from .specialists import TimelineAgent
+        agents.register(TimelineAgent(tools))
     return agents, tools
