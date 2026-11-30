@@ -135,3 +135,39 @@ class Forensics(_Base):
         self.start()
         r = self.investigate(self.upload(LOG.encode(), "y.log"))
         self.assertEqual(self.call("GET", f"/v1/engine/requests/{r.json()['id']}/report", "alice").status_code, 422)
+
+    def test_browser_history_database_and_a_non_browser_sqlite(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "History"
+            c = sqlite3.connect(db)
+            c.executescript("create table urls(id integer primary key,url text,title text);create table visits(id integer primary key,url int,visit_time int);"
+                            "create table downloads(id integer primary key,target_path text,tab_url text,start_time int,total_bytes int,danger_type int);"
+                            "insert into urls values(1,'https://example.org/p?secret=ABC','P');")
+            w = lambda s: int((s + 11644473600) * 1e6)    # noqa: E731
+            c.execute("insert into visits values(1,1,?)", (w(T0),))
+            c.execute("insert into downloads values(1,'C:\\\\Users\\\\u\\\\Downloads\\\\tool.exe','https://dl.example.org/t',?,10,0)", (w(T0 + 30),))
+            c.commit()
+            c.close()
+            hist = db.read_bytes()
+            other = Path(d) / "other.db"
+            o = sqlite3.connect(other)
+            o.execute("create table notes(a)")
+            o.commit()
+            o.close()
+            plain = other.read_bytes()
+        self.start()
+        ev_h, ev_o = self.upload(hist, "History"), self.upload(plain, "x.sqlite")
+        out, done, ts = self.run_investigation(ev_h, ev_o)
+        self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "sqlite_db")
+        h = ts["e0.browser"]["result"]["result"]
+        self.assertEqual(h["status"], "ok")
+        self.assertEqual([f["data"]["rule"] for f in h["items"] if f["kind"] == "finding"], ["risky_download_extension"])
+        self.assertEqual(sorted(e["normalized_utc"] for e in h["timeline"] if e["kind"] == "browser.download"), ["2025-11-28T10:00:30Z"])
+        self.assertNotIn("ABC", repr(h))                                              # the query string never reaches a result
+        o = ts["e1.browser"]["result"]["result"]
+        self.assertEqual(o["status"], "partial")                                      # not a browser store: stated, no findings
+        self.assertFalse([f for f in o["items"] if f["kind"] == "finding"])
+        self.assertTrue(any("not a recognised browser" in w for w in o["warnings"]))

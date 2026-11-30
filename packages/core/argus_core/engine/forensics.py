@@ -10,16 +10,19 @@ from .agents import Agent, AgentSpec, CapabilitySpec
 from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
 from .contracts import ExecutionContext, Task, TaskRejected, ToolFailed
 from .parsers import authlog as AL
+from .parsers import browser as BR
 from .parsers import pcap as PC
 from .results import EvidenceRef, Result
 from .tools import AVAILABLE, DEGRADED, ToolRegistry, ToolSpec
 
 MAX_PCAP_BYTES = 32 * 1024 * 1024
 MAX_LOG_BYTES = 8 * 1024 * 1024
+MAX_DB_BYTES = 64 * 1024 * 1024
 _IN = _obj({"evidence_id": _ID}, ["evidence_id"])
 _ANY = {"type": "object", "additionalProperties": True}
 PCAP_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "capture": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "capture"])
 AUTH_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "log": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "log"])
+BROWSER_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "history": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "history"])
 SUM_OUT = _obj({"counts": _ANY}, ["counts"])
 
 
@@ -45,6 +48,17 @@ def register_forensic_tools(tools: ToolRegistry, svc: Any) -> None:
         log["events"] = log["events"][:5000]
         return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": r["truncated"], "log": log}
 
+    def browser_tool(call, p: Mapping[str, Any]) -> Mapping[str, Any]:
+        _in_case(svc, call, p["evidence_id"])
+        r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "browser.history", MAX_DB_BYTES)
+        if r["truncated"]:
+            raise ToolFailed("database larger than the 64 MiB analysis limit: not analysed", code="input_too_large")
+        try:
+            h = BR.parse(r["data"])
+        except ValueError as e:
+            raise ToolFailed(str(e)[:200], code="unsupported_input")
+        return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": False, "history": h}
+
     r = {"reads_content": True, "network": "none", "shell": False}
     tools.register(ToolSpec("pcap.summary", "PCAP/PCAPNG summary", "1.0.0",
                             "Offline libpcap/pcapng reader (<=32 MiB): capture metadata, TCP/UDP flows, DNS queries. No live capture, no payload reassembly.",
@@ -54,6 +68,12 @@ def register_forensic_tools(tools: ToolRegistry, svc: Any) -> None:
                             "Parses sshd/sudo/useradd lines of a text auth log (<=8 MiB). Lines it cannot match are counted, not interpreted.",
                             _IN, AUTH_OUT, frozenset({"linux.auth.analyze"}), _guard(auth_tool), permissions=frozenset({"evidence.open_for_analysis"}),
                             evidence_params=("evidence_id",), timeout_s=120, restrictions={**r, "max_bytes": MAX_LOG_BYTES}))
+
+
+    tools.register(ToolSpec("browser.history", "Browser history reader", "1.0.0",
+                            "Reads Chromium/Firefox history and download tables of a SQLite database held in memory (<=64 MiB). Cookie, login and autofill tables are never read; "
+                            "URL query strings and fragments are dropped.", _IN, BROWSER_OUT, frozenset({"browser.history.analyze"}), _guard(browser_tool),
+                            permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**r, "max_bytes": MAX_DB_BYTES}))
 
 
 class _ToolAgent(Agent):
@@ -185,4 +205,60 @@ class AuthLogAgent(_ToolAgent):
         if partial:
             r.warnings.append("the log was larger than the analysis limit: results cover only the part read")
         r.warnings.append(f"NOT examined: lines that did not match known sshd/sudo/useradd patterns ({lg['unmatched_lines']} unparsed line(s)); other auth mechanisms")
+        return r
+
+
+RISKY_EXT = (".exe", ".dll", ".scr", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jar", ".lnk", ".iso", ".hta")
+
+
+class BrowserAgent(_ToolAgent):
+    tool = "browser.history"
+    spec = AgentSpec("browser.history.agent", "Browser History Agent", "1.0.0",
+                     "Analyses Chromium/Firefox history databases: visits, top hosts, downloads. Credentials, cookies and URL query strings are never reported.",
+                     (CapabilitySpec("browser.history.analyze", "Visit and download history of a browser profile database", _IN, SUM_OUT, timeout_s=180),),
+                     frozenset({"tool.invoke:browser.history", "evidence.open_for_analysis"}))
+
+    def run(self, ctx: ExecutionContext) -> Result:
+        ev = ctx.inputs["evidence_id"]
+        out = ctx.tools.invoke("browser.history", {"evidence_id": ev}).output
+        h = out["history"]
+        ref = EvidenceRef(ev, out["evidence_sha256"])
+        if h["flavor"] == "unknown":
+            r = Result("partial", "SQLite database is not a recognised browser history store", output={"counts": {"visits": 0, "downloads": 0}}, evidence_refs=[ref])
+            r.observation("SQLite database without Chromium (urls/visits) or Firefox (moz_places/moz_historyvisits) history tables", basis=[ref], data={"tables": h["tables"]})
+            r.warnings.append("NOT analysed: this SQLite database is not a recognised browser history store")
+            return r
+        r = Result("partial" if h["visits_truncated"] else "ok", f"{h['flavor']} history: {h['counts'].get('visits', 0)} visit(s), {len(h['downloads'])} download(s) read",
+                   output={"counts": {"visits": len(h["visits"]), "downloads": len(h["downloads"]), **{f"total_{k}": v for k, v in h["counts"].items()}}}, evidence_refs=[ref])
+        hosts: dict = {}
+        for v in h["visits"]:
+            hosts[v["host"]] = hosts.get(v["host"], 0) + 1
+        r.observation(f"{h['flavor']} history database: {h['counts'].get('urls', 0)} URL(s), {h['counts'].get('visits', 0)} visit(s)", basis=[ref],
+                      data={"flavor": h["flavor"], "counts": h["counts"], "invalid_timestamps": h["invalid_timestamps"]})
+        for host, n in sorted(hosts.items(), key=lambda x: (-x[1], x[0]))[:20]:
+            if host:
+                r.observation(f"{n} recent visit(s) to {host}", basis=[ref], data={"host": host, "visits": n})
+        times = sorted(v["when_utc"] for v in h["visits"] if v["when_utc"])
+        for label, when in (("first", times[0] if times else None), ("last", times[-1] if times else None)):
+            if when:
+                r.timeline_event(f"browser.{label}_visit_read", f"{label} of the {len(times)} visit(s) read from the {h['flavor']} history", when, ts_kind="iso", basis=[ref],
+                                 source_field=f"{h['flavor']}:visit_time")
+        for d in h["downloads"]:
+            name = d["target_path"].replace("\\", "/").rsplit("/", 1)[-1]
+            if d["when_utc"]:
+                r.timeline_event("browser.download", f"download recorded: {name}", d["when_utc"], ts_kind="iso", basis=[ref], source_field="chromium:downloads.start_time",
+                                 data={"file": name, "source_host": d["source"]["host"]})
+            if name.lower().endswith(RISKY_EXT):
+                r.finding(f"Download of an executable or script-type file recorded: {name}", basis=[ref], severity="low", confidence=0.9,
+                          detail="Based on the file extension in the browser's download record only; the file itself was not examined.",
+                          data={"rule": "risky_download_extension", "file": name, "source_host": d["source"]["host"], "when_utc": d["when_utc"]})
+            if isinstance(d.get("danger_type"), int) and d["danger_type"] not in (0,):
+                r.finding(f"The browser flagged a download as dangerous (danger_type {d['danger_type']}): {name}", basis=[ref], severity="medium", confidence=0.8,
+                          detail="danger_type is the browser's own classification at download time; its meaning follows Chromium's enumeration.",
+                          data={"rule": "browser_flagged_download", "file": name, "danger_type": d["danger_type"], "source_host": d["source"]["host"]})
+        if h["invalid_timestamps"]:
+            r.warnings.append(f"{h['invalid_timestamps']} timestamp(s) were outside 1990-2100 or not integers and were not converted")
+        if h["visits_truncated"]:
+            r.warnings.append(f"only the {len(h['visits'])} most recent visits were read; older history is not covered")
+        r.warnings.append("NOT examined: cookies, saved logins, autofill, sessions, cache and extensions; URL query strings are dropped by design")
         return r

@@ -520,7 +520,9 @@ def default_engine(svc: Any) -> tuple:
     if tools.get("graph.timestamps") is not None:
         from .specialists import TimelineAgent
         agents.register(TimelineAgent(tools))
-    from .forensics import AuthLogAgent, PcapAgent
+    from .forensics import AuthLogAgent, BrowserAgent, PcapAgent
+    if tools.get("browser.history") is not None:
+        agents.register(BrowserAgent(tools))
     if tools.get("pcap.summary") is not None:
         agents.register(PcapAgent(tools))
     if tools.get("linux.auth_log") is not None:

@@ -109,3 +109,56 @@ class AuthLog(unittest.TestCase):
     def test_unrecognised_program_lines_are_not_events(self):
         r = AL.parse("2025-01-01T00:00:01Z h cron[1]: nothing to see\n")
         self.assertEqual((r["events"], r["other_matched_lines"]), ([], 1))
+
+
+def _chromium_db(path=":memory:"):
+    import sqlite3
+    c = sqlite3.connect(path)
+    c.executescript("create table urls(id integer primary key,url text,title text,visit_count int,last_visit_time int);"
+                    "create table visits(id integer primary key,url int,visit_time int);"
+                    "create table downloads(id integer primary key,target_path text,tab_url text,start_time int,total_bytes int,danger_type int);"
+                    "create table cookies(host_key text, name text, value text); insert into cookies values('x.com','sid','SECRETCOOKIE');")
+    def w(sec):
+        return int((sec + 11644473600) * 1e6)
+    c.execute("insert into urls values(1,'https://example.org/a/b?token=SECRETTOKEN#frag','Example',1,0)")
+    c.execute("insert into visits values(1,1,?)", (w(1764324000),))
+    c.execute("insert into visits values(2,1,0)")                                           # invalid time (0)
+    c.execute("insert into downloads values(1,'/home/u/Downloads/setup.exe','https://dl.example.org/x?k=SECRETKEY',?,100,5)", (w(1764324100),))
+    c.commit()
+    return c
+
+
+class Browser(unittest.TestCase):
+    def test_chromium_history_times_and_redaction(self):
+        from argus_core.engine.parsers import browser as BR
+        c = _chromium_db()
+        r = BR.parse(c.serialize())
+        self.assertEqual(r["flavor"], "chromium")
+        self.assertEqual([v["when_utc"] for v in r["visits"]], ["2025-11-28T10:00:00Z", None])        # WebKit epoch converted; 0 is reported invalid, not converted
+        self.assertEqual(r["invalid_timestamps"], 2 - 1)
+        self.assertEqual(r["visits"][0]["url"], "https://example.org/a/b")
+        self.assertTrue(r["visits"][0]["had_query"] and r["visits"][0]["had_fragment"])
+        self.assertEqual(r["downloads"][0]["when_utc"], "2025-11-28T10:01:40Z")
+        blob = repr(r)
+        for secret in ("SECRETTOKEN", "SECRETCOOKIE", "SECRETKEY"):
+            self.assertNotIn(secret, blob)
+
+    def test_firefox_prtime(self):
+        import sqlite3
+        from argus_core.engine.parsers import browser as BR
+        c = sqlite3.connect(":memory:")
+        c.executescript("create table moz_places(id integer primary key,url text,title text);create table moz_historyvisits(id integer primary key,place_id int,visit_date int);"
+                        "insert into moz_places values(1,'https://f.example/x?y=1','F');insert into moz_historyvisits values(1,1,1764324000000000);")
+        r = BR.parse(c.serialize())
+        self.assertEqual((r["flavor"], r["visits"][0]["when_utc"], r["visits"][0]["url"]), ("firefox", "2025-11-28T10:00:00Z", "https://f.example/x"))
+
+    def test_other_sqlite_is_unknown_and_non_sqlite_rejected(self):
+        import sqlite3
+        from argus_core.engine.parsers import browser as BR
+        c = sqlite3.connect(":memory:")
+        c.execute("create table t(a)")
+        self.assertEqual(BR.parse(c.serialize())["flavor"], "unknown")
+        with self.assertRaises(ValueError):
+            BR.parse(b"not sqlite at all")
+        with self.assertRaises(ValueError):
+            BR.parse(b"SQLite format 3\x00" + b"\xff" * 200)
