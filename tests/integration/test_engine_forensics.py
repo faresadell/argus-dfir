@@ -59,3 +59,36 @@ class Forensics(_Base):
         self.assertEqual([e["normalized_utc"] for e in p["timeline"]], ["2025-11-28T10:00:00.500000Z", "2025-11-28T10:00:09Z"])
         self.assertTrue(any(o["data"].get("qname") == "evil.example.com" for o in p["items"]))
         self.assertTrue(all(self.svc.repo.verify_engine_task_chain(t["id"]) for t in ts.values()))
+
+    def result_of(self, out):
+        return self.call("GET", f"/v1/engine/requests/{out['id']}", "alice").json()["result"]
+
+    def test_cross_evidence_correlation_is_explainable_and_grounded(self):
+        self.start()
+        ev_log, ev_pcap = self.upload(LOG.encode(), "a.log"), self.upload(PCAP, "a.pcap")
+        out, done, _ = self.run_investigation(ev_log, ev_pcap)
+        res = self.result_of(out)
+        by = {c["rule"]: c for c in res["correlations"]}
+        self.assertEqual(set(by), {"shared_address_log_capture", "account_created_after_login"})
+        sh = by["shared_address_log_capture"]
+        self.assertEqual(sorted(sh["evidence_ids"]), sorted([ev_log, ev_pcap]))
+        self.assertIn("overlap", sh["explanation"])
+        self.assertIn("not proof", sh["not_established"])
+        pe = by["account_created_after_login"]
+        self.assertIn("52s", pe["title"])                                       # 10:00:08 login -> 10:01:00 useradd, ground truth
+        ids = {i["item_id"] for k in ("findings", "observations") for i in res[k]} | {e["event_id"] for e in res["timeline"]}
+        for c in res["correlations"]:
+            self.assertTrue(set(c["members"]) <= ids, "every member of a correlation must exist in the result")
+        corr_findings = [f for f in res["findings"] if f["data"].get("correlation_id")]
+        self.assertEqual(len(corr_findings), 2)
+        for f in corr_findings:
+            self.assertTrue(f["basis"] and f["source"]["agent"] == "engine.correlation")
+        # deterministic: the same request consolidates to the same correlations
+        self.assertEqual(self.result_of(out)["correlations"], res["correlations"])
+
+    def test_no_correlation_when_the_addresses_differ(self):
+        self.start()
+        other = make_pcap([(T0 + 3, _eth_ip(6, "192.0.2.77", "10.0.0.5", struct.pack(">HHIIBBHHH", 50000, 22, 0, 0, 0x50, 2, 1000, 0, 0)))])
+        out, done, _ = self.run_investigation(self.upload(LOG.encode(), "b.log"), self.upload(other, "b.pcap"))
+        res = self.result_of(out)
+        self.assertEqual({c["rule"] for c in res["correlations"]}, {"account_created_after_login"})      # the persistence rule needs only the log

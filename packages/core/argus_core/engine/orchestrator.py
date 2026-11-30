@@ -176,7 +176,7 @@ def consolidate(request_status: str, tasks: list) -> dict:
         be placed on the UTC timeline without an assumption go to `timeline_unplaced`, never into the ordered list;
       * a task the engine SKIPPED (its branch does not apply, or its dependency was skipped) is listed in `skipped`, not in `errors`."""
     out: dict = {"status": request_status, "tasks": {}, "findings": [], "hypotheses": [], "observations": [], "indicators": [],
-                 "timeline": [], "timeline_unplaced": [], "skipped": [], "evidence_refs": [], "warnings": [], "errors": [], "counts": {}}
+                 "timeline": [], "timeline_unplaced": [], "correlations": [], "skipped": [], "evidence_refs": [], "warnings": [], "errors": [], "counts": {}}
     seen_refs = set()
     index: dict = {}
     counts: dict = {}
@@ -220,4 +220,5 @@ def consolidate(request_status: str, tasks: list) -> dict:
     out["timeline"] = placed
     out["timeline_unplaced"] = sorted((e for e in events.values() if e["normalized_utc"] is None), key=lambda e: (e["source_timestamp"], e["event_id"]))
     out["counts"] = counts
-    return out
+    from .correlate import apply_correlations
+    return apply_correlations(out)
