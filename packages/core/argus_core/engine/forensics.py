@@ -11,6 +11,7 @@ from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
 from .contracts import ExecutionContext, Task, TaskRejected, ToolFailed
 from .parsers import authlog as AL
 from .parsers import browser as BR
+from .parsers import extfs as XF
 from .parsers import pcap as PC
 from .results import EvidenceRef, Result
 from .tools import AVAILABLE, DEGRADED, ToolRegistry, ToolSpec
@@ -23,6 +24,8 @@ _ANY = {"type": "object", "additionalProperties": True}
 PCAP_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "capture": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "capture"])
 AUTH_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "log": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "log"])
 BROWSER_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "history": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "history"])
+EXT_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "superblock": _ANY, "size_bytes": {"type": "integer"}},
+               ["evidence_id", "evidence_sha256", "input_truncated", "superblock", "size_bytes"])
 SUM_OUT = _obj({"counts": _ANY}, ["counts"])
 
 
@@ -59,6 +62,15 @@ def register_forensic_tools(tools: ToolRegistry, svc: Any) -> None:
             raise ToolFailed(str(e)[:200], code="unsupported_input")
         return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": False, "history": h}
 
+    def ext_tool(call, p: Mapping[str, Any]) -> Mapping[str, Any]:
+        _in_case(svc, call, p["evidence_id"])
+        r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "filesystem.ext_superblock", 4096)
+        try:
+            sbk = XF.parse(r["data"])
+        except ValueError as e:
+            raise ToolFailed(str(e)[:200], code="unsupported_input")
+        return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": False, "superblock": sbk, "size_bytes": r["size_bytes"]}
+
     r = {"reads_content": True, "network": "none", "shell": False}
     tools.register(ToolSpec("pcap.summary", "PCAP/PCAPNG summary", "1.0.0",
                             "Offline libpcap/pcapng reader (<=32 MiB): capture metadata, TCP/UDP flows, DNS queries. No live capture, no payload reassembly.",
@@ -74,6 +86,12 @@ def register_forensic_tools(tools: ToolRegistry, svc: Any) -> None:
                             "Reads Chromium/Firefox history and download tables of a SQLite database held in memory (<=64 MiB). Cookie, login and autofill tables are never read; "
                             "URL query strings and fragments are dropped.", _IN, BROWSER_OUT, frozenset({"browser.history.analyze"}), _guard(browser_tool),
                             permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**r, "max_bytes": MAX_DB_BYTES}))
+
+
+    tools.register(ToolSpec("filesystem.ext_superblock", "ext2/3/4 superblock reader", "1.0.0",
+                            "Reads the first 4 KiB of an ext2/3/4 filesystem image and decodes its superblock (geometry, UUID, label, features, state, mkfs/mount/write times). "
+                            "No file, directory or deleted-data access.", _IN, EXT_OUT, frozenset({"filesystem.ext.inspect"}), _guard(ext_tool),
+                            permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=30, restrictions={**r, "max_bytes": 4096}))
 
 
 class _ToolAgent(Agent):
@@ -261,4 +279,34 @@ class BrowserAgent(_ToolAgent):
         if h["visits_truncated"]:
             r.warnings.append(f"only the {len(h['visits'])} most recent visits were read; older history is not covered")
         r.warnings.append("NOT examined: cookies, saved logins, autofill, sessions, cache and extensions; URL query strings are dropped by design")
+        return r
+
+
+class ExtFsAgent(_ToolAgent):
+    tool = "filesystem.ext_superblock"
+    spec = AgentSpec("filesystem.ext.agent", "ext Filesystem Agent", "1.0.0",
+                     "Identifies and describes an ext2/3/4 filesystem image from its superblock: geometry, UUID, label, features, state and recorded mkfs/mount/write times.",
+                     (CapabilitySpec("filesystem.ext.inspect", "Superblock metadata of an ext2/3/4 filesystem image", _IN, SUM_OUT, timeout_s=60),),
+                     frozenset({"tool.invoke:filesystem.ext_superblock", "evidence.open_for_analysis"}))
+
+    def run(self, ctx: ExecutionContext) -> Result:
+        ev = ctx.inputs["evidence_id"]
+        out = ctx.tools.invoke("filesystem.ext_superblock", {"evidence_id": ev}).output
+        sb = out["superblock"]
+        ref = EvidenceRef(ev, out["evidence_sha256"], "superblock @1024")
+        r = Result("ok", f"{sb['fs_type_guess']} filesystem, {sb['block_count_bytes']} bytes, label '{sb['label']}'", output={"counts": {"features": len(sb["features"]), "inodes": sb["inodes"]}},
+                   evidence_refs=[EvidenceRef(ev, out["evidence_sha256"])])
+        r.observation(f"{sb['fs_type_guess']} superblock: block size {sb['block_size']}, {sb['blocks']} block(s), {sb['inodes']} inode(s), UUID {sb['uuid']}, label '{sb['label']}'",
+                      basis=[ref], data={k: sb[k] for k in ("fs_type_guess", "block_size", "blocks", "inodes", "uuid", "label", "features", "state", "mount_count")})
+        if out["size_bytes"] < sb["block_count_bytes"]:
+            r.warnings.append(f"the evidence is {out['size_bytes']} bytes but the superblock describes {sb['block_count_bytes']}: the image appears truncated")
+            r.status = "partial"
+        if not sb["state"]["clean"] or sb["needs_recovery"] or sb["state"]["errors_detected"]:
+            r.finding("The filesystem was not cleanly unmounted or recorded errors", basis=[ref], severity="info", confidence=0.95,
+                      detail="State flags in the superblock: clean=%s, errors_detected=%s, needs_recovery=%s. This says nothing about why." % (sb["state"]["clean"], sb["state"]["errors_detected"], sb["needs_recovery"]),
+                      data={"rule": "ext_unclean_state", **sb["state"], "needs_recovery": sb["needs_recovery"]})
+        for key, kind in (("mkfs", "fs.created"), ("last_mount", "fs.last_mount"), ("last_write", "fs.last_write")):
+            if sb["times"][key]:
+                r.timeline_event(kind, f"ext superblock {key.replace('_', ' ')} time", sb["times"][key], ts_kind="iso", basis=[ref], source_field=f"ext_superblock:{key}")
+        r.warnings.append("NOT examined: files, directories, deleted entries, journal contents (no Sleuth Kit here); superblock times are filesystem-recorded and may be altered or unset")
         return r

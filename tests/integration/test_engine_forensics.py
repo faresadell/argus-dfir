@@ -1,8 +1,11 @@
 """Ground-truth investigation of SYNTHETIC evidence (a PCAP and a Linux auth log built here from known values) through the real API, real runner and the
 in-process parsers. REAL parsers/engine; the evidence itself is synthetic, not real-world."""
+import shutil
 import socket
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -194,3 +197,22 @@ class Forensics(_Base):
         self.assertTrue(self.svc.repo.audit_chain())
         hist = self.call("GET", f"/v1/engine/requests/{rid}/finding-reviews", "alice").json()
         self.assertEqual(len(hist[burst["item_id"]]), 2)
+
+    @unittest.skipUnless(shutil.which("mke2fs"), "mke2fs not installed: NOT run")
+    def test_real_ext4_image_is_identified_and_described(self):
+        """REAL mke2fs image (synthetic evidence): classified by its superblock magic, described by filesystem.ext.agent."""
+        with tempfile.TemporaryDirectory() as d:
+            img = Path(d) / "fs.bin"
+            subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-L", "CASEFS", str(img), "16M"], check=True)
+            data = img.read_bytes()[:2 * 1024 * 1024]                       # the first 2 MiB hold the superblock; the claimed size will exceed it
+        self.start()
+        ev = self.upload(data, "disk.dd")
+        out, done, ts = self.run_investigation(ev)
+        self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "filesystem_image")
+        r = ts["e0.extfs"]["result"]["result"]
+        self.assertEqual(r["status"], "partial")                             # 2 MiB evidence vs 16 MiB described: said, not hidden
+        self.assertTrue(any("appears truncated" in w for w in r["warnings"]))
+        ob = next(i for i in r["items"] if i["kind"] == "observation")
+        self.assertEqual((ob["data"]["label"], ob["data"]["fs_type_guess"]), ("CASEFS", "ext4"))
+        self.assertIn("fs.created", {e["kind"] for e in r["timeline"]})
+        self.assertEqual(ts["e0.pdf"]["state"], "cancelled")                 # branches for other evidence types do not apply

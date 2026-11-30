@@ -162,3 +162,43 @@ class Browser(unittest.TestCase):
             BR.parse(b"not sqlite at all")
         with self.assertRaises(ValueError):
             BR.parse(b"SQLite format 3\x00" + b"\xff" * 200)
+
+
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+
+
+@unittest.skipUnless(shutil.which("mke2fs") and shutil.which("dumpe2fs"), "mke2fs/dumpe2fs not installed: NOT run")
+class ExtFs(unittest.TestCase):
+    """REAL: a real ext4 image made by mke2fs; the parser's values are compared with what the real dumpe2fs prints for the SAME image."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.img = Path(self.d) / "fs.img"
+        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-L", "EVIDENCE1", "-U", "11111111-2222-3333-4444-555555555555", str(self.img), "16M"], check=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_superblock_matches_dumpe2fs(self):
+        from datetime import datetime, timezone
+        from argus_core.engine.parsers import extfs as XF
+        sb = XF.parse(self.img.read_bytes()[:4096])
+        dump = subprocess.run(["dumpe2fs", "-h", str(self.img)], capture_output=True, text=True, env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}).stdout
+        g = lambda k: next(l.split(":", 1)[1].strip() for l in dump.splitlines() if l.startswith(k + ":"))   # noqa: E731
+        self.assertEqual((sb["label"], sb["uuid"]), (g("Filesystem volume name"), g("Filesystem UUID")))
+        self.assertEqual((sb["block_size"], sb["blocks"], sb["inodes"]), (int(g("Block size")), int(g("Block count")), int(g("Inode count"))))
+        self.assertEqual(sb["fs_type_guess"], "ext4")
+        known = set(XF.COMPAT.values()) | set(XF.INCOMPAT.values()) | set(XF.RO_COMPAT.values())
+        self.assertEqual(set(sb["features"]), set(g("Filesystem features").split()) & known)        # the real tool's feature list is the ground truth
+        self.assertIn("has_journal", sb["features"])
+        mk = datetime.strptime(g("Filesystem created"), "%a %b %d %H:%M:%S %Y")           # dumpe2fs prints local time; the process TZ decides the comparison
+        local = datetime.fromtimestamp(datetime.fromisoformat(sb["times"]["mkfs"].replace("Z", "+00:00")).timestamp())
+        self.assertEqual(local.replace(microsecond=0), mk)
+
+    def test_non_ext_data_is_rejected(self):
+        from argus_core.engine.parsers import extfs as XF
+        with self.assertRaises(ValueError):
+            XF.parse(b"\0" * 4096)
+        with self.assertRaises(ValueError):
+            XF.parse(b"\0" * 100)

@@ -520,7 +520,9 @@ def default_engine(svc: Any) -> tuple:
     if tools.get("graph.timestamps") is not None:
         from .specialists import TimelineAgent
         agents.register(TimelineAgent(tools))
-    from .forensics import AuthLogAgent, BrowserAgent, PcapAgent
+    from .forensics import AuthLogAgent, BrowserAgent, ExtFsAgent, PcapAgent
+    if tools.get("filesystem.ext_superblock") is not None:
+        agents.register(ExtFsAgent(tools))
     if tools.get("browser.history") is not None:
         agents.register(BrowserAgent(tools))
     if tools.get("pcap.summary") is not None:
