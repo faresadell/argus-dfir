@@ -209,6 +209,7 @@ class EngineRunner:
         self.repo.recover_engine_tasks(rid, self.owner, at=self.clock())
         running: dict = {}
         cancelling = False
+        stuck = False
         last_renew = time.monotonic()
         try:
             while True:
@@ -256,13 +257,17 @@ class EngineRunner:
                     left = [t for t in self.repo.list_engine_tasks(rid) if t["state"] not in ("completed", "failed", "cancelled", "timed_out")]
                     if not left:
                         break
-                    if not progressed:                                  # nothing running, nothing startable: refuse to spin
+                    if not progressed and not stuck:                    # the snapshot above may predate the last task's completion: look once more with a fresh one
+                        stuck = True
+                    elif not progressed:                                # nothing running, nothing startable on two consecutive fresh snapshots: refuse to spin
                         if self._abandoned_count() >= MAX_ABANDONED:
                             for t in left:
                                 self._settle(t, S.FAILED, "executor_saturated", "too many executions are still running past their timeout")
                         else:
                             for t in left:
                                 self._settle(t, S.FAILED, "unschedulable", "no runnable task and no running task")
+                if running or progressed:
+                    stuck = False
                 time.sleep(self.poll_s)
         except LeaseLostError:
             for r in running.values():
