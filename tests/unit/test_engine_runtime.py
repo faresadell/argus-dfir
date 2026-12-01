@@ -233,6 +233,27 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(by["b"]["result"]["result"]["output"], {"value": "hello"})
         self.assertGreaterEqual(by["b"]["started_at"], by["a"]["finished_at"])
 
+    def test_stale_snapshot_after_the_last_running_task_finishes_does_not_fail_dependents(self):
+        """Regression for a scheduler race: the loop's task snapshot can predate the completion of the only running task. The dependent must be
+        started on the next fresh snapshot, never settled as 'unschedulable'. The stale view is injected deterministically (once)."""
+        repo, case, agents, tools, runner, _ = build()
+        rid = submit(repo, case, agents, tools, {"tasks": [
+            {"node": "a", "capability": "test.echo", "inputs": {"value": "x"}},
+            {"node": "b", "capability": "test.echo", "depends_on": ["a"], "input_refs": {"value": {"node": "a", "path": "/output/value"}}}]})
+        real = repo.list_engine_tasks
+        served = {"stale": 0}
+
+        def stale_once(r):
+            rows = real(r)
+            if r == rid and not served["stale"] and any(t["node"] == "a" and t["state"] == "completed" for t in rows):
+                served["stale"] += 1
+                return [dict(t, state="running") if t["node"] == "a" else t for t in rows]
+            return rows
+        repo.list_engine_tasks = stale_once
+        self.assertEqual(runner.run_request(rid)["status"], "completed")
+        self.assertEqual(served["stale"], 1)
+        self.assertEqual(states(repo, rid), {"a": "completed", "b": "completed"})
+
     def test_bad_reference_fails_the_task_not_the_engine(self):
         repo, case, agents, tools, runner, _ = build()
         rid = submit(repo, case, agents, tools, {"tasks": [
