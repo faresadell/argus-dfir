@@ -129,11 +129,11 @@ def render_html(r: dict) -> str:
 
 def render_pdf(r: dict) -> bytes:
     try:
-        from reportlab.lib import colors
-        from reportlab.lib.pagesizes import A4
-        from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.lib.units import mm
-        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+        from reportlab.lib import colors  # type: ignore[import-untyped]
+        from reportlab.lib.pagesizes import A4  # type: ignore[import-untyped]
+        from reportlab.lib.styles import getSampleStyleSheet  # type: ignore[import-untyped]
+        from reportlab.lib.units import mm  # type: ignore[import-untyped]
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle  # type: ignore[import-untyped]
     except ImportError as e:
         raise ToolUnavailableError("PDF rendering needs reportlab (requirements/reporting.txt)") from e
     st = getSampleStyleSheet()

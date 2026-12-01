@@ -49,7 +49,7 @@ def parse(data: bytes) -> dict:
             tables = sorted(r[0] for r in con.execute("select name from sqlite_master where type='table'"))
         except sqlite3.DatabaseError as e:
             raise ValueError(f"unreadable SQLite database: {e}")
-        out = {"flavor": "unknown", "tables": tables[:60], "visits": [], "downloads": [], "counts": {}, "invalid_timestamps": 0, "visits_truncated": False}
+        out: dict = {"flavor": "unknown", "tables": tables[:60], "visits": [], "downloads": [], "counts": {}, "invalid_timestamps": 0, "visits_truncated": False}
         T = set(tables)
         try:
             if {"urls", "visits"} <= T:

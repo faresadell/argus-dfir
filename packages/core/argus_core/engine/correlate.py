@@ -58,14 +58,14 @@ def _shared_address(cons: dict) -> list:
         hits = [o for o in flows if ip in (o["data"]["src"], o["data"]["dst"]) and {b["evidence_id"] for b in o.get("basis", [])}.isdisjoint(fev)]
         if not hits:
             continue
-        ts = [_t(f["data"].get(k)) for f in fs for k in ("first_ts", "last_ts", "login_ts")]
-        ts = [x for x in ts if x is not None]
+        ts: list = [x for x in (_t(f["data"].get(k)) for f in fs for k in ("first_ts", "last_ts", "login_ts")) if x is not None]
+        lo: Optional[float] = None
+        hi: Optional[float] = None
         f_lo, f_hi = min(h["data"]["first_ts"] for h in hits), max(h["data"]["last_ts"] for h in hits)
         if not ts:
-            lo = hi = None
             rel, conf = "the log times could not be placed on the UTC timeline, so no temporal relation is claimed", 0.5
         else:
-            lo, hi = min(ts), max(ts)
+            lo, hi = float(min(ts)), float(max(ts))
             if f_lo - SLACK_S <= hi and lo - SLACK_S <= f_hi:
                 rel, conf = f"the log activity ({_iso(lo)}..{_iso(hi)}) and the capture flows ({_iso(f_lo)}..{_iso(f_hi)}) overlap (tolerance {SLACK_S}s)", 0.8
             else:
@@ -85,12 +85,14 @@ def _persistence(cons: dict) -> list:
     ev = [e for e in cons["timeline"] if e["kind"] in ("auth.ssh_accepted", "auth.user_created")]
     for c in (e for e in ev if e["kind"] == "auth.user_created"):
         ct = _t(c["normalized_utc"])
+        if ct is None:
+            continue
         prior = [a for a in ev if a["kind"] == "auth.ssh_accepted" and a["basis"][0]["evidence_id"] == c["basis"][0]["evidence_id"]
-                 and (_t(a["normalized_utc"]) or 0) <= (ct or 0) and ct - _t(a["normalized_utc"]) <= PERSISTENCE_WINDOW_S]
-        if not prior or ct is None:
+                 and 0 <= ct - (_t(a["normalized_utc"]) or ct + 1e12) <= PERSISTENCE_WINDOW_S]
+        if not prior:
             continue
         a = max(prior, key=lambda x: x["normalized_utc"])
-        gap = int(ct - _t(a["normalized_utc"]))
+        gap = int(ct - (_t(a["normalized_utc"]) or ct))
         fi = [f for f in cons["findings"] if f.get("data", {}).get("rule") == "user_created" and f["data"]["user"] == c["data"].get("user")]
         sf = [f for f in cons["findings"] if f.get("data", {}).get("rule") == "ssh_success_after_failures" and f["data"].get("ip") == a["data"].get("ip")]
         items = fi + sf
@@ -114,7 +116,7 @@ def correlate(cons: dict) -> list:
     found = []
     for rule in RULES:
         found += rule(cons)
-    uniq = {}
+    uniq: dict = {}
     for c in found:
         uniq.setdefault(_cid(c["rule"], c["members"]), c)
     return [{**c, "correlation_id": k} for k, c in sorted(uniq.items())]

@@ -216,3 +216,31 @@ class Forensics(_Base):
         self.assertEqual((ob["data"]["label"], ob["data"]["fs_type_guess"]), ("CASEFS", "ext4"))
         self.assertIn("fs.created", {e["kind"] for e in r["timeline"]})
         self.assertEqual(ts["e0.pdf"]["state"], "cancelled")                 # branches for other evidence types do not apply
+
+    @unittest.skipUnless(shutil.which("qpdf"), "qpdf not installed: NOT run")
+    def test_end_to_end_three_evidence_types_with_honest_partial_analysis(self):
+        """SYNTHETIC case, ground truth known: a real PDF (real qpdf + graph worker), an auth log and a PCAP in ONE request through API -> runner ->
+        specialists -> timeline -> correlation -> report. Disk analysis is unavailable here (no Sleuth Kit) and the report must say so."""
+        self.start()
+        plan = self.investigate(self.ev, self.upload(LOG.encode(), "e.log"), self.upload(PCAP, "e.pcap"))
+        self.assertEqual(plan.status_code, 202, plan.text)
+        unplanned = {u["capability"] for u in plan.json()["plan"]["unplanned"]}
+        if not shutil.which("mmls"):                                                 # Sleuth Kit absent here: the plan says so instead of pretending
+            self.assertIn("disk.partition pipeline", unplanned)
+        rid = plan.json()["id"]
+        done = self.runner().run_request(rid)
+        self.assertEqual(done["status"], "completed", done.get("result", {}).get("errors"))
+        rep = self.call("GET", f"/v1/engine/requests/{rid}/report", "alice").json()
+        types = {e["classification"] for e in rep["evidence"]}
+        self.assertEqual(types, {"pdf", "linux_auth_log", "pcap"})
+        for e in rep["evidence"]:                                                    # every evidence item has a completed integrity check and classification
+            self.assertTrue({"verify", "classify"} <= {a["node"].split(".")[1] for a in e["analysis"] if a["state"] == "completed"})
+        self.assertEqual({c["rule"] for c in rep["correlations"]}, {"shared_address_log_capture", "account_created_after_login"})
+        kinds = {t["kind"] for t in rep["timeline"]}
+        self.assertTrue({"pcap.first_packet", "auth.ssh_accepted", "auth.user_created"} <= kinds)
+        self.assertEqual([t["when_utc"] for t in rep["timeline"]], sorted(t["when_utc"] for t in rep["timeline"]))       # one consistent UTC ordering
+        self.assertTrue({"analysis.qpdf", "pcap.summary", "linux.auth_log", "graph.compute"} <= {t["tool"] for t in rep["tools_used"]})      # tools that really ran, with versions
+        self.assertTrue(all(t["version"] for t in rep["tools_used"]))
+        self.assertTrue(rep["coverage"]["skipped"], "inapplicable branches must be listed as skipped, not hidden")
+        self.assertTrue(all(f["basis"] for f in rep["findings"]))
+        self.assertEqual(rep["analyst_notes"], [])

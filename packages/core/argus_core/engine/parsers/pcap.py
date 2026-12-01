@@ -27,7 +27,8 @@ def _dns_qname(payload: bytes) -> Optional[tuple]:
     flags, qd = struct.unpack(">H", payload[2:4])[0], struct.unpack(">H", payload[4:6])[0]
     if flags & 0x8000 or qd < 1:                                   # responses and empty questions are not queries
         return None
-    i, labels = 12, []
+    i = 12
+    labels: list = []
     while i < len(payload):
         n = payload[i]
         if n == 0:
@@ -67,7 +68,7 @@ def _decode(pkt: bytes, linktype: int) -> Optional[dict]:
         l4 = off + 40
     else:
         return None
-    out = {"net": "ipv4" if et == 0x0800 else "ipv6", "proto": proto, "src": src, "dst": dst}
+    out: dict = {"net": "ipv4" if et == 0x0800 else "ipv6", "proto": proto, "src": src, "dst": dst}
     if proto in (6, 17) and len(pkt) >= l4 + 8:
         out["sport"], out["dport"] = struct.unpack(">HH", pkt[l4:l4 + 4])
         if proto == 17:
@@ -155,7 +156,7 @@ def parse(data: bytes, *, max_packets: int = MAX_PACKETS) -> dict:
         packets += 1
         first = ts if first is None else min(first, ts)
         last = ts if last is None else max(last, ts)
-        d = _decode(pkt, link)
+        d: Optional[dict] = _decode(pkt, link)
         if d is None or "sport" not in d:
             if d is None:
                 undecoded += 1
