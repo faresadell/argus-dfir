@@ -10,7 +10,7 @@ from typing import Any, Mapping, Optional
 
 from ..auth import Permission
 from ..errors import AuthorizationError, EvidenceIntegrityError, NotFoundError, QueueFullError, ToolUnavailableError, ValidationError
-from .classify import EVIDENCE_TYPES
+from .classify import EVIDENCE_TYPES, WINDOWS_TYPES
 from .agents import Agent, AgentRegistry, AgentSpec, CapabilitySpec
 from .contracts import SHUTDOWN_REASON, ExecutionContext, Task, TaskCancelled, TaskRejected, TaskTimedOut, ToolFailed, ToolUnavailable, TransientError
 from .results import EvidenceRef, Result
@@ -388,7 +388,7 @@ class EvidenceAgent(Agent):
                                                                                                     ["evidence"]), timeout_s=30),
          CapabilitySpec("evidence.classify", "Name the evidence type (pdf / disk_image / unknown) from its signature", DESCRIBE_IN,
                         _obj({"evidence_type": {"type": "string", "enum": list(EVIDENCE_TYPES)}, "signature": {"type": "string"},
-                              "detail": {"type": "string"}}, ["evidence_type", "signature", "detail"]), timeout_s=30),
+                              "detail": {"type": "string"}, "family": {"type": "string"}}, ["evidence_type", "signature", "detail"]), timeout_s=30),
          CapabilitySpec("evidence.verify_integrity", "Re-hash stored evidence and compare with the recorded SHA-256", DESCRIBE_IN,
                         _obj({"result": {"type": "string"}, "state_after": {"type": "string"}}, ["result", "state_after"]), timeout_s=180)),
         frozenset({"tool.invoke:evidence.describe", "tool.invoke:evidence.verify", "tool.invoke:evidence.classify", "case.read", "evidence.verify",
@@ -406,7 +406,8 @@ class EvidenceAgent(Agent):
             out = ctx.tools.invoke("evidence.classify", {"evidence_id": ev}).output
             ref = EvidenceRef(ev, out["evidence_sha256"])
             r = Result("ok", f"Signature classification: {out['evidence_type']}", output={"evidence_type": out["evidence_type"], "signature": out["signature"],
-                                                                                         "detail": out["detail"]}, evidence_refs=[ref])
+                                                                                         "detail": out["detail"], "family": "windows_artifact" if out["evidence_type"] in WINDOWS_TYPES else out["evidence_type"]},
+                       evidence_refs=[ref])
             r.observation(f"evidence signature: {out['evidence_type']} ({out['signature']})", basis=[ref],
                           data={"detail": out["detail"], "bytes_read": out["bytes_read"], "size_bytes": out["size_bytes"]})
             if out["evidence_type"] == "unknown":
@@ -510,6 +511,8 @@ def default_engine(svc: Any) -> tuple:
     register_forensic_tools(tools, svc)
     from .malware import register_malware_tools
     register_malware_tools(tools, svc)
+    from .winagents import register_windows_tools
+    register_windows_tools(tools, svc)
     agents = AgentRegistry()
     agents.register(EvidenceAgent())
     agents.register(AnalysisAgent(svc, tools))
@@ -533,4 +536,6 @@ def default_engine(svc: Any) -> tuple:
         agents.register(AuthLogAgent(tools))
     from .malware import MalwareStaticAgent
     agents.register(MalwareStaticAgent(tools))
+    from .winagents import WindowsArtifactsAgent
+    agents.register(WindowsArtifactsAgent(tools))
     return agents, tools

@@ -10,7 +10,9 @@ SECTOR = 512
 _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"), (3, 8, b"MSWIN4.1"), (82, 8, b"FAT32   "), (54, 8, b"FAT16   "),
                   (54, 8, b"FAT12   "))
 EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
-                  "unknown")
+                  "windows_lnk", "windows_prefetch", "unknown")
+
+WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch")
 
 
 def _mbr_entries(sector: bytes) -> list:
@@ -32,6 +34,10 @@ def _sig(head: bytes, size: int):
         return "pcap", "pcap_magic", "libpcap global header"
     if head[:4] == b"\x0a\x0d\x0d\x0a" and head[8:12] in (b"\x4d\x3c\x2b\x1a", b"\x1a\x2b\x3c\x4d"):
         return "pcap", "pcapng_section_header", "pcapng section header block"
+    if head[:4] == b"\x4c\x00\x00\x00" and head[4:20] == bytes.fromhex("0114020000000000c000000000000046"):
+        return "windows_lnk", "lnk_header", "Shell Link header (CLSID 00021401-0000-0000-C000-000000000046)"
+    if head[4:8] == b"SCCA" and int.from_bytes(head[:4], "little") in (17, 23, 26, 30) or head[:3] == b"MAM" and len(head) > 8 and head[3] == 4:
+        return "windows_prefetch", "prefetch_header", "Windows Prefetch 'SCCA' header or MAM-compressed prefetch"
     if head[:8] == b"ElfFile\x00":
         return "evtx", "evtx_file_header", "'ElfFile' header (Windows event log)"
     if head[:4] == b"regf":

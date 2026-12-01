@@ -1,0 +1,255 @@
+"""SYNTHETIC, reproducible Windows artifact builders, written from the public format specifications (MS-SHLLINK, the regf and SCCA layouts) and kept independent of the parsers:
+test ground truth is chosen here as constants, never read back from a parser. These prove the parsers honour the documented layouts; they are NOT captures from a real Windows machine."""
+from __future__ import annotations
+
+import struct
+import uuid
+
+EPOCH = 116444736000000000
+
+
+def ft(y, mo, d, h=0, mi=0, s=0, us=0):
+    import datetime as dt
+    t = dt.datetime(y, mo, d, h, mi, s, us, tzinfo=dt.timezone.utc)
+    return EPOCH + int((t - dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()) * 10_000_000 + us * 10
+
+
+def _pad(b, n=8):
+    return b + b"\x00" * (-len(b) % n)
+
+
+# ---- registry (regf) ---------------------------------------------------------------------------------------------------------------
+class _Hbin:
+    def __init__(self):
+        self.buf = bytearray()
+
+    def alloc(self, payload: bytes) -> int:
+        body = _pad(payload + b"", 8)
+        total = len(body) + 4
+        total += -total % 8
+        off = 0x20 + len(self.buf)
+        self.buf += struct.pack("<i", -total) + body + b"\x00" * (total - 4 - len(body))
+        return off
+
+
+def reg_sz(s):
+    return 1, (s + "\x00").encode("utf-16-le")
+
+
+def reg_dword(n):
+    return 4, struct.pack("<I", n)
+
+
+def reg_bin(b):
+    return 3, b
+
+
+def build_hive(tree: dict, name="SYNTH") -> bytes:
+    """tree = {"name", "ts": FILETIME, "values": [(name, (type, bytes))], "children": [tree...]}"""
+    h = _Hbin()
+
+    def write(node, parent):
+        kids = [write(c, None) for c in node.get("children", [])]
+        vals = []
+        for vname, (typ, blob) in node.get("values", []):
+            nm = vname.encode("ascii")
+            if len(blob) <= 4:
+                dsize, doff = 0x80000000 | len(blob), int.from_bytes(blob.ljust(4, b"\x00"), "little")
+            else:
+                dsize, doff = len(blob), h.alloc(blob)
+            vals.append(h.alloc(b"vk" + struct.pack("<HIIIHH", len(nm), dsize, doff, typ, 1, 0) + nm))
+        vlist = h.alloc(b"".join(struct.pack("<I", v) for v in vals)) if vals else 0xFFFFFFFF
+        slist = h.alloc(b"lh" + struct.pack("<H", len(kids)) + b"".join(struct.pack("<II", k, 0) for k in kids)) if kids else 0xFFFFFFFF
+        nm = node["name"].encode("ascii")
+        nk = bytearray(0x4C) + nm
+        nk[0:2] = b"nk"
+        struct.pack_into("<HQ", nk, 2, 0x20, node.get("ts", 0))                       # flags: ASCII name
+        struct.pack_into("<IIIIIII", nk, 0x10, 0xFFFFFFFF, len(kids), 0, slist, 0xFFFFFFFF, len(vals), vlist)
+        struct.pack_into("<H", nk, 0x48, len(nm))
+        return h.alloc(bytes(nk))
+
+    root = write(tree, None)
+    body = bytes(h.buf)
+    size = max(4096, -(-(len(body) + 0x20 + 8) // 4096) * 4096)
+    free = size - 0x20 - len(body)
+    hbin = b"hbin" + struct.pack("<II", 0, size) + b"\x00" * 20 + body + struct.pack("<i", free) + b"\x00" * (free - 4)
+    base = bytearray(4096)
+    base[0:4] = b"regf"
+    struct.pack_into("<IIQIIII", base, 4, 1, 1, ft(2024, 3, 9, 10, 0, 0), 1, 5, 0, 1)
+    struct.pack_into("<II", base, 0x24, root, size)
+    base[0x30:0x30 + 2 * len(name)] = name.encode("utf-16-le")
+    x = 0
+    for i in range(127):
+        x ^= struct.unpack_from("<I", base, i * 4)[0]
+    struct.pack_into("<I", base, 0x1FC, 0xFFFFFFFE if x == 0xFFFFFFFF else (1 if x == 0 else x))
+    return bytes(base) + hbin
+
+
+# ---- LNK ---------------------------------------------------------------------------------------------------------------------------
+def build_lnk(*, local_path, created, accessed, written, size, args=None, workdir=None, machine="WORKSTATION-7", vol_serial=0xA1B2C3D4, label="OS", unicode_strings=True):
+    flags = 0x2 | 0x8 | 0x10 | (0x20 if args else 0) | (0x80 if unicode_strings else 0) | 0x1
+    hdr = struct.pack("<I16sIIQQQIIIHHII", 0x4C, bytes.fromhex("0114020000000000c000000000000046"), flags, 0x20, created, accessed, written, size, 0, 1, 0, 0, 0, 0)
+    idlist = struct.pack("<H", 2) + b"\x00\x00"
+    lbl = label.encode("ascii") + b"\x00"
+    vol = struct.pack("<IIII", 16 + len(lbl), 3, vol_serial, 16) + lbl
+    base = local_path.encode("cp1252") + b"\x00"
+    li_hdr = 28
+    li = struct.pack("<IIIIIII", li_hdr + len(vol) + len(base) + 1, li_hdr, 1, li_hdr, li_hdr + len(vol), 0, li_hdr + len(vol) + len(base)) + vol + base + b"\x00"
+
+    def sd(s):
+        return struct.pack("<H", len(s)) + (s.encode("utf-16-le") if unicode_strings else s.encode("cp1252"))
+    # HasName (0x04) is not set; the first string is RELATIVE_PATH, then WORKING_DIR, then ARGUMENTS
+    strings = sd(".\\" + local_path.rsplit("\\", 1)[-1]) + sd(workdir or "C:\\") + (sd(args) if args else b"")
+    tracker = struct.pack("<IIII", 0x60, 0xA0000003, 0x58, 0) + machine.encode("ascii").ljust(16, b"\x00") + uuid.UUID("11111111-2222-3333-4444-555555555555").bytes_le \
+        + uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").bytes_le + b"\x00" * 32
+    tracker = tracker[:0x60]
+    return hdr + idlist + li + strings + tracker + struct.pack("<I", 0)
+
+
+# ---- Prefetch ----------------------------------------------------------------------------------------------------------------------
+def build_prefetch(version, *, exe, path_hash, run_count, last_runs, files, volume_device, volume_serial, volume_created):
+    hdr_len = {17: 0x98, 23: 0xF0, 26: 0xF8}[version]
+    vstride = 40 if version == 17 else 104
+    names = b"".join((f + "\x00").encode("utf-16-le") for f in files)
+    n_off = hdr_len
+    v_off = n_off + len(names)
+    v_off += -v_off % 8
+    dev = (volume_device + "\x00").encode("utf-16-le")
+    vol = struct.pack("<IIQI", vstride, len(volume_device) + 1, volume_created, volume_serial).ljust(vstride, b"\x00")      # device-path offset is relative to the volumes block
+    body = bytearray(hdr_len)
+    struct.pack_into("<I4sI", body, 0, version, b"SCCA", 0x0F)
+    body[0x10:0x10 + 60] = (exe + "\x00").encode("utf-16-le").ljust(60, b"\x00")[:60]
+    struct.pack_into("<II", body, 0x4C, int(path_hash, 16), 0)
+    struct.pack_into("<IIIIIIII", body, 0x54, hdr_len, 0, hdr_len, 0, n_off, len(names), v_off, 1)
+    struct.pack_into("<I", body, 0x74, len(vol) + len(dev))
+    if version == 17:
+        struct.pack_into("<Q", body, 0x78, last_runs[0])
+        struct.pack_into("<I", body, 0x90, run_count)
+    elif version == 23:
+        struct.pack_into("<Q", body, 0x80, last_runs[0])
+        struct.pack_into("<I", body, 0x98, run_count)
+    else:
+        for i, t in enumerate(last_runs[:8]):
+            struct.pack_into("<Q", body, 0x80 + 8 * i, t)
+        struct.pack_into("<I", body, 0xD0, run_count)
+    out = bytes(body) + names
+    out += b"\x00" * (v_off - len(out)) + vol + dev
+    out = bytearray(out)
+    struct.pack_into("<I", out, 0x0C, len(out))
+    return bytes(out)
+
+
+# ---- EVTX ----------------------------------------------------------------------------------------------------------------------------
+import zlib  # noqa: E402
+
+_T_STR, _T_U8, _T_U16, _T_U32, _T_U64, _T_FT = 1, 4, 6, 8, 10, 17
+
+
+class _Chunk:
+    def __init__(self):
+        self.b = bytearray(0x200)
+        self.names = {}
+        self.templates = {}
+
+
+def _name_field(ch, buf_pos, nm):
+    """Name field to be written at absolute chunk position buf_pos: inline struct when first seen, else a back-reference."""
+    if nm in ch.names:
+        return struct.pack("<I", ch.names[nm])
+    ch.names[nm] = buf_pos + 4
+    enc = nm.encode("utf-16-le")
+    return struct.pack("<I", buf_pos + 4) + struct.pack("<IHH", 0, 0, len(nm)) + enc + b"\x00\x00"
+
+
+def _val_tok(spec):
+    if spec[0] == "lit":
+        s = spec[1]
+        return b"\x05\x01" + struct.pack("<H", len(s)) + s.encode("utf-16-le")
+    return struct.pack("<BHB", 0x0D, spec[1], spec[2])          # ("sub", index, type)
+
+
+def _element(ch, base, nm, attrs, content):
+    """Serialise one element whose first byte is at absolute chunk position `base`. content items: ("el", nm, attrs, content) | ("sub", idx, type) | ("t", text)."""
+    has_attr = bool(attrs)
+    out = bytearray()
+    out += struct.pack("<BHI", 0x41 if has_attr else 0x01, 0xFFFF, 0)
+    out += _name_field(ch, base + len(out), nm)
+    if has_attr:
+        ab = bytearray()
+        for an, spec in attrs:
+            ab += b"\x06"
+            ab += _name_field(ch, base + len(out) + 4 + len(ab), an)
+            ab += _val_tok(spec)
+        out += struct.pack("<I", len(ab)) + ab
+    if not content:
+        out += b"\x03"
+    else:
+        out += b"\x02"
+        for item in content:
+            if item[0] == "el":
+                out += _element(ch, base + len(out), item[1], item[2], item[3])
+            elif item[0] == "sub":
+                out += struct.pack("<BHB", 0x0D, item[1], item[2])
+            else:
+                out += b"\x05\x01" + struct.pack("<H", len(item[1])) + item[1].encode("utf-16-le")
+        out += b"\x04"
+    struct.pack_into("<I", out, 3, len(out) - 7)
+    return bytes(out)
+
+
+def _template_body(ch, base, data_names):
+    sub = lambda i, t: ("sub", i, t)  # noqa: E731
+    system = ("el", "System", [], [
+        ("el", "Provider", [("Name", ("sub", 0, _T_STR))], []), ("el", "EventID", [], [sub(1, _T_U16)]), ("el", "Level", [], [sub(2, _T_U8)]),
+        ("el", "TimeCreated", [("SystemTime", ("sub", 3, _T_FT))], []), ("el", "EventRecordID", [], [sub(4, _T_U64)]),
+        ("el", "Execution", [("ProcessID", ("sub", 5, _T_U32)), ("ThreadID", ("sub", 6, _T_U32))], []), ("el", "Channel", [], [sub(7, _T_STR)]),
+        ("el", "Computer", [], [sub(8, _T_STR)]), ("el", "Security", [("UserID", ("sub", 9, _T_STR))], [])])
+    data = ("el", "EventData", [], [("el", "Data", [("Name", ("lit", n))], [sub(10 + i, _T_STR)]) for i, n in enumerate(data_names)])
+    body = b"\x0f\x01\x01\x00" + _element(ch, base + 4, "Event", [("xmlns", ("lit", "http://schemas.microsoft.com/win/2004/08/events/event"))], [system, data])
+    return body + b"\x00"
+
+
+def build_evtx(events, *, corrupt_chunk_crc=False):
+    """events: list of dicts(provider,event_id,level,ts,record_id,pid,tid,channel,computer,sid,data=[(name,value)...]). One chunk (enough for tests)."""
+    ch = _Chunk()
+    rp = 0x200
+    first_id = events[0]["record_id"]
+    total = 0
+    last_start = rp
+    for e in events:
+        rec = bytearray(b"\x2a\x2a\x00\x00" + struct.pack("<IQQ", 0, e["record_id"], e["ts"]))
+        names = tuple(n for n, _ in e["data"])
+        s16 = lambda s: (s + "\x00").encode("utf-16-le")  # noqa: E731
+        vals = [(_T_STR, s16(e["provider"])), (_T_U16, struct.pack("<H", e["event_id"])), (_T_U8, bytes([e["level"]])), (_T_FT, struct.pack("<Q", e["ts"])),
+                (_T_U64, struct.pack("<Q", e["record_id"])), (_T_U32, struct.pack("<I", e.get("pid", 4))), (_T_U32, struct.pack("<I", e.get("tid", 8))),
+                (_T_STR, s16(e["channel"])), (_T_STR, s16(e["computer"])), (_T_STR, s16(e.get("sid", "S-1-5-18")))]
+        vals += [(_T_STR, s16(str(v))) for _, v in e["data"]]
+        rec += b"\x0f\x01\x01\x00"
+        tid = len(names) + 1
+        if names in ch.templates:
+            rec += struct.pack("<BBII", 0x0C, 1, tid, ch.templates[names])
+        else:
+            def_pos = rp + len(rec) + 10
+            ch.templates[names] = def_pos
+            body = _template_body(ch, def_pos + 24, names)
+            rec += struct.pack("<BBII", 0x0C, 1, tid, def_pos) + struct.pack("<I", 0) + b"\x00" * 16 + struct.pack("<I", len(body)) + body
+        rec += struct.pack("<I", len(vals)) + b"".join(struct.pack("<HBB", len(v), t, 0) for t, v in vals) + b"".join(v for _, v in vals)
+        total = len(rec) + 4
+        struct.pack_into("<I", rec, 4, total)
+        rec += struct.pack("<I", total)
+        ch.b += b"\x00" * (rp - len(ch.b))
+        ch.b += rec
+        last_start = rp
+        rp += total
+    free = rp
+    last_id = events[-1]["record_id"]
+    ch.b[0:8] = b"ElfChnk\x00"
+    struct.pack_into("<QQQQIII", ch.b, 8, first_id, last_id, first_id, last_id, 128, last_start, free)
+    struct.pack_into("<I", ch.b, 0x34, (zlib.crc32(bytes(ch.b[0x200:free])) & 0xFFFFFFFF) ^ (1 if corrupt_chunk_crc else 0))
+    ch.b = bytearray(ch.b) + b"\x00" * (0x10000 - len(ch.b))
+    struct.pack_into("<I", ch.b, 0x7C, zlib.crc32(bytes(ch.b[:0x78]) + bytes(ch.b[0x80:0x200])) & 0xFFFFFFFF)
+    hdr = bytearray(4096)
+    hdr[0:8] = b"ElfFile\x00"
+    struct.pack_into("<QQQIHHHH", hdr, 8, 0, 0, last_id + 1, 128, 1, 3, 4096, 1)
+    struct.pack_into("<I", hdr, 0x7C, zlib.crc32(bytes(hdr[:120])) & 0xFFFFFFFF)
+    return bytes(hdr) + bytes(ch.b)

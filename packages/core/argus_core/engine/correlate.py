@@ -51,7 +51,7 @@ def _shared_address(cons: dict) -> list:
     by_ip: dict = {}
     for f in cons["findings"]:
         d = f.get("data", {})
-        if d.get("rule") in ("ssh_failed_burst", "ssh_success_after_failures") and d.get("ip"):
+        if d.get("rule") in ("ssh_failed_burst", "ssh_success_after_failures", "win_failed_logon_burst", "win_logon_after_failures") and d.get("ip"):
             by_ip.setdefault(d["ip"], []).append(f)
     for ip, fs in sorted(by_ip.items()):
         fev = {b["evidence_id"] for f in fs for b in f.get("basis", [])}
@@ -73,7 +73,7 @@ def _shared_address(cons: dict) -> list:
         pk = sum(h["data"]["packets"] for h in hits)
         titles = "; ".join(f"'{f['title']}'" for f in fs)
         out.append({"rule": "shared_address_log_capture", "members": [f["item_id"] for f in fs] + [h["item_id"] for h in hits], "items": fs + hits, "confidence": conf,
-                    "title": f"Address {ip} appears in both the auth log and the network capture",
+                    "title": f"Address {ip} appears in both the log and the network capture",
                     "explanation": f"Log finding(s) {titles} name {ip}; {len(hits)} capture flow observation(s) with {pk} packet(s) involve the same address; {rel}.",
                     "not_established": "Same address is not proof of the same actor, and a capture/log time overlap is not proof of a causal link.",
                     "severity": "high" if conf >= 0.8 else "medium", "window": [lo, hi] if lo is not None else None})
@@ -108,7 +108,54 @@ def _persistence(cons: dict) -> list:
     return out
 
 
-RULES = (_shared_address, _persistence)
+def _win_service_after_logon(cons: dict) -> list:
+    """Windows analogue of the persistence rule: a service install within PERSISTENCE_WINDOW_S after a logon, in the same log."""
+    out = []
+    logons = [e for e in cons["timeline"] if e["kind"] == "win.logon_success"]
+    for c in (e for e in cons["timeline"] if e["kind"] == "win.service_installed"):
+        ct = _t(c["normalized_utc"])
+        if ct is None:
+            continue
+        prior = [a for a in logons if a["basis"][0]["evidence_id"] == c["basis"][0]["evidence_id"] and a["data"].get("computer") == c["data"].get("computer")
+                 and 0 <= ct - (_t(a["normalized_utc"]) or ct + 1e12) <= PERSISTENCE_WINDOW_S]
+        if not prior:
+            continue
+        a = max(prior, key=lambda x: x["normalized_utc"])
+        gap = int(ct - (_t(a["normalized_utc"]) or ct))
+        fi = [f for f in cons["findings"] if f.get("data", {}).get("rule") == "win_service_installed" and f["data"].get("service") == c["data"].get("service")]
+        sf = [f for f in cons["findings"] if f.get("data", {}).get("rule") == "win_logon_after_failures" and f["data"].get("ip") == a["data"].get("ip")]
+        if not fi:
+            continue
+        out.append({"rule": "service_installed_after_logon", "members": [a["event_id"], c["event_id"]] + [i["item_id"] for i in fi + sf], "items": fi + sf, "events": [a, c],
+                    "confidence": 0.7 if sf else 0.5,
+                    "title": f"Service '{c['data'].get('service')}' installed {gap}s after a logon for '{a['data'].get('user')}'" + (f" from {a['data'].get('ip')}" if a["data"].get("ip") else ""),
+                    "explanation": f"Timeline: logon for '{a['data'].get('user')}' at {a['normalized_utc']}, then service install '{c['data'].get('service')}' at {c['normalized_utc']} ({gap}s later, rule window "
+                                   f"{PERSISTENCE_WINDOW_S}s)" + (f"; the same address had {sf[0]['data']['failures_before']} failed logons before succeeding." if sf else "."),
+                    "not_established": "The event log does not show that the logon session installed the service; both are only close in time.",
+                    "severity": "high" if sf else "medium", "window": [_t(a["normalized_utc"]), ct]})
+    return out
+
+
+def _amcache_hash_match(cons: dict) -> list:
+    """An executable's SHA-1 (computed from its evidence bytes) equals the SHA-1 an Amcache entry recorded in another evidence item."""
+    out = []
+    exes = [o for o in cons["observations"] if isinstance(o.get("data", {}).get("hashes"), dict) and o["data"]["hashes"].get("sha1")]
+    ams = [o for o in cons["observations"] if o.get("data", {}).get("artifact") == "amcache" and o["data"].get("sha1")]
+    for x in exes:
+        xev = {b["evidence_id"] for b in x.get("basis", [])}
+        for a in ams:
+            if a["data"]["sha1"].lower() != x["data"]["hashes"]["sha1"].lower() or {b["evidence_id"] for b in a.get("basis", [])} & xev:
+                continue
+            fs = [f for f in cons["findings"] if f.get("data", {}).get("rule") == "amcache_user_writable" and f["data"].get("sha1") == a["data"]["sha1"]]
+            out.append({"rule": "amcache_hash_matches_executable", "members": [x["item_id"], a["item_id"]] + [f["item_id"] for f in fs], "items": [x, a] + fs, "confidence": 0.9,
+                        "title": f"Executable with SHA-1 {a['data']['sha1'][:12]}… is recorded in the Amcache hive as {a['data'].get('path') or a['data'].get('name')}",
+                        "explanation": f"The SHA-1 computed from the analysed executable equals the FileId SHA-1 of an Amcache entry (path {a['data'].get('path')}, key last written {a['data'].get('key_last_written')}).",
+                        "not_established": "Amcache shows the file was inventoried by the compatibility infrastructure on that system; it does not prove the file was executed, nor when.",
+                        "severity": "medium" if fs else "low", "window": None})
+    return out
+
+
+RULES = (_shared_address, _persistence, _win_service_after_logon, _amcache_hash_match)
 
 
 def correlate(cons: dict) -> list:

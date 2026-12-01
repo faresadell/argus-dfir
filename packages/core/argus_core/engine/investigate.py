@@ -17,7 +17,7 @@ from .agents import AgentRegistry
 from .tools import ToolRegistry
 from .tools import AVAILABLE, DEGRADED
 
-MAX_EVIDENCE = 3                       # 17 tasks per item (all branches planned) keeps a request within MAX_TASKS_PER_REQUEST (64)
+MAX_EVIDENCE = 3                       # 20 tasks per item (all branches planned) keeps a request within MAX_TASKS_PER_REQUEST (64)
 FLS_SLOTS = 4                          # partitions listed per disk image; more partitions are reported, not silently dropped (see `output.count`)
 # type -> (capability, tool, node suffix): single-task specialists on in-process parsers; planned only when agent and tool are usable now
 SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), ("linux_auth_log", "linux.auth.analyze", "linux.auth_log", "authlog"),
@@ -98,6 +98,14 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
                 planned.append(cap)
             elif i == 0:
                 unplanned.append({"capability": cap, "reason": why})
+        win_why = _usable(agents, tools, "windows.artifacts.analyze", "windows.evtx")           # ONE task per item for EVTX/registry/LNK/prefetch: keeps the request within its task limit
+        if win_why is None:
+            tasks.append(_task(f"{p}.windows", "windows.artifacts.analyze", ev, ["windows.evtx", "windows.registry", "windows.lnk", "windows.prefetch"], OPEN, depends_on=[f"{p}.classify"],
+                               input_refs={"evidence_type": {"node": f"{p}.classify", "path": "/output/evidence_type"}},
+                               condition={"node": f"{p}.classify", "path": "/output/family", "equals": "windows_artifact"}))
+            planned.append("windows.artifacts.analyze")
+        elif i == 0:
+            unplanned.append({"capability": "windows.artifacts.analyze", "reason": win_why})
         if disk_why is None:
             tasks.append(_task(f"{p}.mmls", "disk.partitions.list", ev, ["analysis.sleuthkit_mmls"], OPEN, depends_on=[f"{p}.classify"],
                                condition=is_type("disk_image")))
