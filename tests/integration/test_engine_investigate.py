@@ -51,10 +51,13 @@ class Investigate(tp.PartitionEngine):
         pdf = ts["e0.pdf"]
         self.assertEqual(pdf["state"], "completed")
         self.assertTrue(pdf["result"]["result"]["output"]["run_id"])                      # a real analysis run exists
-        self.assertEqual(len(self.jobs_for(self.ev)), 1)
-        for n in ("mmls", "graph", "partitions", "fls0", "fls3"):                         # never planned (no TSK here) -> not in the graph at all
-            self.assertNotIn(f"e0.{n}", ts)
-        self.assertTrue(any(u["capability"] == "disk.partition pipeline" for u in out["plan"]["unplanned"]))
+        self.assertEqual([j.job.tool for j in self.jobs_for(self.ev)], ["qpdf"])           # only the PDF tool ever ran on this evidence
+        for n in ("mmls", "graph", "partitions", "fls0", "fls3"):
+            if tp.HAVE_TSK:                                                                 # planned, but inapplicable to a PDF: skipped, never executed
+                self.assertEqual(ts[f"e0.{n}"]["state"], "cancelled", n)
+            else:                                                                           # never planned (no TSK) -> not in the graph at all
+                self.assertNotIn(f"e0.{n}", ts)
+        self.assertEqual(any(u["capability"] == "disk.partition pipeline" for u in out["plan"]["unplanned"]), not tp.HAVE_TSK)
         self.assertTrue(all(self.svc.repo.verify_engine_task_chain(t["id"]) for t in ts.values()))
 
     @unittest.skipUnless(tw.QPDF, "qpdf not installed: NOT run")
@@ -116,8 +119,11 @@ class Investigate(tp.PartitionEngine):
         c = ts["e0.classify"]["result"]["result"]["output"]
         self.assertEqual((c["evidence_type"], c["signature"]), ("disk_image", "mbr_partition_table"))
         self.assertEqual((ts["e0.pdf"]["state"], ts["e0.pdf"]["error_code"]), ("cancelled", "condition_not_met"))
-        self.assertEqual(self.jobs_for(ev), [])
+        self.assertNotIn("qpdf", [j.job.tool for j in self.jobs_for(ev)])                      # a disk image never reaches the PDF tool
+        if tp.HAVE_TSK:
+            self.assertEqual(ts["e0.mmls"]["state"], "completed")                              # REAL mmls ran on it
         if not tp.HAVE_TSK:
+            self.assertEqual(self.jobs_for(ev), [])
             self.assertNotIn("e0.mmls", ts)
             self.assertTrue(any("sleuthkit" in u["reason"] for u in out["plan"]["unplanned"]), out["plan"])
 
@@ -125,7 +131,7 @@ class Investigate(tp.PartitionEngine):
     def test_full_disk_pipeline_with_real_tsk(self):
         """REAL"""
         self.start()
-        ev = self.upload_disk()
+        ev = self.upload_disk(unique=True)
         out, done, ts = self.run_investigation(ev)
         self.assertEqual(done["status"], "completed", done)
         self.assertEqual(ts["e0.partitions"]["result"]["result"]["output"]["count"], 2)

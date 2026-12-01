@@ -9,6 +9,7 @@ Execution class per test (stated in each docstring):
 No mock replaces the worker, the queue, the graph engine or the engine runner."""
 import json
 import shutil
+import os
 import sys
 import unittest
 import uuid
@@ -57,9 +58,12 @@ class PartitionEngine(tw.WorkerBackedEngine):
         self.imgs = fx.build(d)
 
     # -- fixtures ------------------------------------------------------------------------------------------------------------------------
-    def upload_disk(self, name="two_ext4", case=None, who="alice"):
+    def upload_disk(self, name="two_ext4", case=None, who="alice", unique=False):
+        """unique=True appends 32 random bytes AFTER the last partition (mmls/fls ignore them): the evidence graph merges by content hash, so a REAL-tool test
+        must not share its hash with tests that recorded other mmls runs for the same bytes."""
         case = case or self.case
-        up = self.call("POST", f"/v1/cases/{case}/evidence", who, data=self.imgs[name].read_bytes(), headers=H, params={"filename": f"{name}.img"})
+        data = self.imgs[name].read_bytes() + (os.urandom(32) if unique else b"")
+        up = self.call("POST", f"/v1/cases/{case}/evidence", who, data=data, headers=H, params={"filename": f"{name}.img"})
         self.assertEqual(up.status_code, 201, up.text)
         return up.json()["id"]
 
@@ -213,7 +217,7 @@ class PartitionEngine(tw.WorkerBackedEngine):
     def test_real_tsk_chain_mmls_graph_discover_fls(self):
         """REAL-TSK: engine mmls task -> graph -> discover -> engine fls task per partition, all through the worker queue."""
         self.start()
-        ev = self.upload_disk()
+        ev = self.upload_disk(unique=True)
         rid = self.submit_for(ev, [{"node": "mm", "capability": "disk.partitions.list", "inputs": {"evidence_id": ev},
                                     "tools": ["analysis.sleuthkit_mmls"], "permissions": ["analysis.run", "evidence.open_for_analysis"]}])
         self.assertEqual(self.runner().run_request(rid)["status"], "completed")
@@ -225,7 +229,7 @@ class PartitionEngine(tw.WorkerBackedEngine):
         ts = self.tasks_of(rid)
         names = {i["data"]["key"] for t in ("fls", "fls2") for i in ts[t]["result"]["result"]["items"] if "data" in i}
         self.assertTrue(names, "fls reported no entries")
-        self.assertEqual(len(self.jobs(FLS)), 2)
+        self.assertEqual(len([j for j in self.svc.repo.jobs_for_evidence(ev) if j.job.tool == FLS]), 2)      # per evidence: the database is shared between tests
 
     # -- helper --------------------------------------------------------------------------------------------------------------------------
     def submit_for(self, ev, tasks):

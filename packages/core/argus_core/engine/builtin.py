@@ -439,8 +439,8 @@ class AnalysisAgent(Agent):
             adapter = svc.registry.get(name)
             part = bool(adapter.partition_input)
             caps.append(CapabilitySpec(cap, f"Run the {name} adapter and report what it extracted", ANALYSIS_PART_IN if part else ANALYSIS_IN,
-                                       _obj({"run_id": {"type": "string"}, "tool": {"type": "string"}, "observation_count": {"type": "integer"}},
-                                            ["run_id", "tool", "observation_count"]),
+                                       _obj({"run_id": {"type": "string"}, "tool": {"type": "string"}, "observation_count": {"type": "integer"},
+                                             **({"partition_artifact_id": {"type": "string"}} if part else {})}, ["run_id", "tool", "observation_count"]),
                                        timeout_s=min(adapter.limits.timeout_s * max(1, svc.job_max_attempts) + WORKER_WAIT_S + 60, 900.0)))
             perms.add(f"tool.invoke:analysis.{name}")
             self._tool_for[cap] = f"analysis.{name}"
