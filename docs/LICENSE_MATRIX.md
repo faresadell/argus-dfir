@@ -42,13 +42,17 @@ Nothing marked OPEN may be bundled in a distributed build.
 |---|---|---|---|---|
 | Volatility 3 | Memory analysis | Volatility Software License (non-OSI) | OPEN | Read the current official terms and redistribution rules before choosing integration and packaging |
 | Plaso, dfVFS | Timeline, parsers, evidence access | Apache 2.0 | OPEN | Confirm each dependency of the Plaso stack |
-| Sleuth Kit, libewf | Disk, filesystems, E01 | Mixed (IPL/CPL/GPL parts, LGPL) | OPEN | Per-component review |
+| Sleuth Kit 4.14.0 | Disk, filesystems (`mmls`, `fls`) | IPL/CPL for the fstools/vstools used; GPL parts not built or copied | VERIFIED (4.14.0 build, no libewf/afflib/zlib) | Built from the sha256-pinned release tarball; separate process |
+| libewf | E01 | LGPL | OPEN | Not built |
 | libyal libraries | EVTX, registry, prefetch, ESE, PFF | LGPL | OPEN | Linking and distribution obligations |
 | EZ Tools | MFT, USN, LNK, jumplists, SRUM | MIT per tool | OPEN | Verify each tool; .NET runtime on Linux needs a compatibility test |
 | TShark/Wireshark | PCAP | GPL-2.0 | OPEN | Distribution obligations apply even as a separate process |
 | Zeek | PCAP | BSD | OPEN | |
 | Suricata | PCAP/IDS | GPL-2.0 | OPEN | Optional |
-| YARA, pefile, LIEF, capa, FLOSS, oletools | Static analysis | BSD, MIT, Apache variants | OPEN | |
+| YARA 4.5.8 | Static analysis (`yara.scan`) | BSD-3-Clause (COPYING read in the pinned source tree) | VERIFIED | Built from source, runs as a separate bounded process; only the ARGUS-authored rule file is used, no third-party rules bundled |
+| pefile (reference only) | Test oracle for the PE parser | MIT | VERIFIED (test-only) | Not a runtime dependency, not bundled; used from a local checkout when present |
+| corkami PE corpus | Test inputs for the PE parser | license NOT verified | OPEN | Never committed or redistributed; tests skip when absent |
+| LIEF, capa, FLOSS, oletools | Static analysis | MIT / Apache variants | OPEN | Not used |
 | Hayabusa, Chainsaw | Sigma on EVTX | GPL-3.0 | OPEN | Alternative: pySigma plus own evaluator |
 | Velociraptor, Dissect | Collection, analysis | AGPL | OPEN | Evaluate actual obligations; import-only of their output is the fallback |
 | MemProcFS | Memory | AGPL | OPEN | Volatility is primary |

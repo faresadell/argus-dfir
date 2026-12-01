@@ -57,8 +57,8 @@ class DiscoveryAndRbac(EngineServiceBase):
         self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.qpdf")["status"], "available" if QPDF else "unavailable")
         self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.exiftool")["status"],
                          "available" if shutil.which("exiftool") else "missing_dependency")
-        # partition adapters are never reported available to the engine
-        self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.sleuthkit_mmls")["status"], "missing_dependency")
+        # partition adapters are reported by their real probe: available only where mmls is actually installed
+        self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.sleuthkit_mmls")["status"], "available" if shutil.which("mmls") else "missing_dependency")
 
     def test_unauthenticated_and_unauthorised_roles_denied(self):
         for who in (self.admin, self.auth.authenticate({"username": "norole"})):
