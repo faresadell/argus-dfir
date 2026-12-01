@@ -75,7 +75,61 @@ def _decode(pkt: bytes, linktype: int) -> Optional[dict]:
             out["payload"] = pkt[l4 + 8:]
         elif len(pkt) >= l4 + 14:
             out["flags"] = pkt[l4 + 13]
+            doff = (pkt[l4 + 12] >> 4) * 4
+            if 20 <= doff <= len(pkt) - l4:
+                out["payload"] = pkt[l4 + doff:l4 + doff + 2048]
     return out
+
+
+HTTP_METHODS = (b"GET ", b"POST ", b"PUT ", b"HEAD ", b"DELETE ", b"OPTIONS ", b"PATCH ")
+MAX_HTTP = 500
+MAX_TLS = 500
+MAX_SCAN_PORTS = 5000
+TLS_VERSIONS = {0x0301: "TLS1.0", 0x0302: "TLS1.1", 0x0303: "TLS1.2", 0x0304: "TLS1.3"}
+
+
+def _http_request(payload: bytes) -> Optional[dict]:
+    """First request line + Host + User-Agent of a request that starts in this packet. The query string is DROPPED and Authorization/Cookie headers are never read."""
+    if not payload.startswith(HTTP_METHODS):
+        return None
+    head = payload.split(b"\r\n\r\n", 1)[0].decode("latin-1")
+    lines = head.split("\r\n")
+    parts = lines[0].split(" ")
+    if len(parts) < 3 or not parts[2].startswith("HTTP/"):
+        return None
+    host = ua = None
+    for ln in lines[1:40]:
+        k, _, v = ln.partition(":")
+        if k.lower() == "host":
+            host = v.strip()[:253]
+        elif k.lower() == "user-agent":
+            ua = v.strip()[:200]
+    return {"method": parts[0], "path": parts[1].split("?", 1)[0][:300], "host": host, "user_agent": ua, "had_query": "?" in parts[1]}
+
+
+def _tls_client_hello(payload: bytes) -> Optional[dict]:
+    """SNI and record version from a ClientHello contained in ONE packet (no TCP reassembly: a hello split across packets is not seen)."""
+    if len(payload) < 48 or payload[0] != 0x16 or payload[1] != 3 or payload[5] != 1:
+        return None
+    try:
+        i = 9 + 2 + 32
+        i += 1 + payload[i]
+        i += 2 + struct.unpack(">H", payload[i:i + 2])[0]
+        i += 1 + payload[i]
+        ext_end = i + 2 + struct.unpack(">H", payload[i:i + 2])[0]
+        i += 2
+        ext_end = min(ext_end, len(payload))
+        sni = None
+        while i + 4 <= ext_end:
+            et, el = struct.unpack(">HH", payload[i:i + 4])
+            if et == 0 and el >= 5:
+                nl = struct.unpack(">H", payload[i + 7:i + 9])[0]
+                sni = payload[i + 9:i + 9 + nl].decode("ascii", "replace")[:253]
+                break
+            i += 4 + el
+    except (IndexError, struct.error):
+        return None
+    return {"sni": sni, "version": TLS_VERSIONS.get(struct.unpack(">H", payload[9:11])[0], "unknown")}
 
 
 def _records_pcap(data: bytes, endian: str, scale: float, errors: list):
@@ -137,6 +191,9 @@ def parse(data: bytes, *, max_packets: int = MAX_PACKETS) -> dict:
     first = last = None
     flows: dict = {}
     dns: list = []
+    http: list = []
+    tls: list = []
+    syn_ports: dict = {}
     protos: dict = {}
     truncated = False
     it = _records_pcap(data, *PCAP_MAGICS[data[:4]], errors) if kind == "pcap" else _records_pcapng(data, errors)
@@ -174,10 +231,26 @@ def parse(data: bytes, *, max_packets: int = MAX_PACKETS) -> dict:
             f["packets"] += 1
             f["bytes"] += len(pkt)
             f["last_ts"] = max(f["last_ts"], ts)
+        if pname == "tcp":
+            fl = d.get("flags", 0)
+            if fl & 0x12 == 0x02:                                                  # SYN without ACK: a connection attempt
+                ports = syn_ports.setdefault((d["src"], d["dst"]), set())
+                if len(ports) < MAX_SCAN_PORTS:
+                    ports.add(d["dport"])
+            pl = d.get("payload", b"")
+            if pl:
+                h = _http_request(pl) if len(http) < MAX_HTTP else None
+                if h:
+                    http.append({"ts": ts, "src": d["src"], "dst": d["dst"], "dport": d["dport"], **h})
+                elif len(tls) < MAX_TLS:
+                    t = _tls_client_hello(pl)
+                    if t:
+                        tls.append({"ts": ts, "src": d["src"], "dst": d["dst"], "dport": d["dport"], **t})
         if pname == "udp" and d["dport"] == 53 and len(dns) < MAX_DNS:
             q = _dns_qname(d.get("payload", b""))
             if q:
                 dns.append({"ts": ts, "src": d["src"], "server": d["dst"], "qname": q[0], "qtype": q[1]})
     return {**meta, "packets": packets, "undecoded": undecoded, "first_ts": first, "last_ts": last, "protocols": protos, "truncated": truncated,
-            "flows": sorted(flows.values(), key=lambda x: (x["first_ts"], x["src"], x["sport"])), "dns": dns, "errors": errors,
+            "flows": sorted(flows.values(), key=lambda x: (x["first_ts"], x["src"], x["sport"])), "dns": dns, "errors": errors, "http": http, "tls": tls,
+            "syn_scan": sorted(({"src": k[0], "dst": k[1], "distinct_ports": len(v), "sample_ports": sorted(v)[:20]} for k, v in syn_ports.items() if len(v) >= 5), key=lambda x: -x["distinct_ports"])[:50],
             "flows_truncated": len(flows) >= MAX_FLOWS}

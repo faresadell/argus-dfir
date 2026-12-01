@@ -3,6 +3,7 @@ Tools read the stored evidence only through the service's analysis gate (request
 Agents turn parser output into observations, timeline events and (auth log only, deterministic rules over matched lines) evidence-linked findings."""
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 from ..errors import ValidationError
@@ -133,6 +134,30 @@ class PcapAgent(_ToolAgent):
         for f in sorted(c["flows"], key=lambda x: -x["bytes"])[:25]:
             r.observation(f"{f['proto']} flow {f['src']}:{f['sport']} -> {f['dst']}:{f['dport']}, {f['packets']} packet(s), {f['bytes']} byte(s)", basis=[ref],
                           data={k: f[k] for k in ("proto", "src", "sport", "dst", "dport", "packets", "bytes", "first_ts", "last_ts")})
+        seen_h: set = set()
+        for h in c.get("http", [])[:200]:
+            k = (h["host"], h["method"], h["path"])
+            if k in seen_h:
+                continue
+            seen_h.add(k)
+            r.observation(f"HTTP {h['method']} http://{h['host'] or h['dst']}{h['path']} from {h['src']}" + (" (query string omitted)" if h.get("had_query") else ""), basis=[ref],
+                          data={"artifact": "http_request", "src": h["src"], "dst": h["dst"], "dport": h["dport"], "host": h["host"], "path": h["path"], "user_agent": h["user_agent"], "ts": h["ts"]})
+            if re.search(r"\.(exe|dll|scr|msi|ps1|bat|vbs|hta|jar)$", h["path"], re.I):
+                r.finding(f"Cleartext HTTP request for an executable-type file: {h['host'] or h['dst']}{h['path']}", basis=[EvidenceRef(ev, out["evidence_sha256"], "tcp payload")], severity="low",
+                          confidence=0.4, detail="A request line for a file with an executable/script extension was seen in one packet. The response was not examined (no reassembly), so whether anything was delivered is unknown.",
+                          data={"rule": "http_executable_request", "host": h["host"], "path": h["path"], "src": h["src"], "ts": h["ts"]})
+        seen_s: set = set()
+        for t in c.get("tls", [])[:200]:
+            if t["sni"] and t["sni"] not in seen_s:
+                seen_s.add(t["sni"])
+                r.observation(f"TLS ClientHello with SNI {t['sni']} ({t['version']}) from {t['src']} to {t['dst']}:{t['dport']}", basis=[ref],
+                              data={"artifact": "tls_sni", "sni": t["sni"], "version": t["version"], "src": t["src"], "dst": t["dst"], "ts": t["ts"]})
+        for sc in c.get("syn_scan", [])[:10]:
+            if sc["distinct_ports"] >= 20:
+                r.finding(f"{sc['src']} sent connection attempts (SYN) to {sc['distinct_ports']} different ports on {sc['dst']}", basis=[ref], severity="medium", confidence=0.7,
+                          detail="Many distinct destination ports probed with SYN-only packets in this capture is the pattern of a port scan (threshold 20 ports). Services that legitimately use many ports, and capture "
+                                 "artefacts, can look similar; the packets were counted from headers only.",
+                          data={"rule": "syn_port_scan", "src": sc["src"], "dst": sc["dst"], "distinct_ports": sc["distinct_ports"], "sample_ports": sc["sample_ports"]})
         for key, kind, what in (("first_ts", "pcap.first_packet", "first"), ("last_ts", "pcap.last_packet", "last")):
             if c[key] is not None:
                 try:
@@ -145,7 +170,7 @@ class PcapAgent(_ToolAgent):
             r.warnings.append("the capture was larger than the analysis limit: results cover only the part read")
         if c["flows_truncated"]:
             r.warnings.append("flow table limit reached: flows listed are not complete")
-        r.warnings.append("NOT examined: TLS/HTTP content, payload reassembly, non-IP traffic and tunnelled traffic; flows are headers-level only")
+        r.warnings.append("NOT examined: encrypted content, TCP reassembly (HTTP requests and TLS hellos are read only when they sit in a single packet), HTTP responses, non-IP traffic and tunnelled traffic")
         return r
 
 
