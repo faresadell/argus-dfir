@@ -22,7 +22,9 @@ FLS_SLOTS = 4                          # partitions listed per disk image; more 
 # type -> (capability, tool, node suffix): single-task specialists on in-process parsers; planned only when agent and tool are usable now
 SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), ("linux_auth_log", "linux.auth.analyze", "linux.auth_log", "authlog"),
                    ("sqlite_db", "browser.history.analyze", "browser.history", "browser"),
-                   ("filesystem_image", "filesystem.ext.inspect", "filesystem.ext_superblock", "extfs"))
+                   ("filesystem_image", "filesystem.ext.inspect", "filesystem.ext_superblock", "extfs"),
+                   ("executable", "malware.static.analyze", "executable.static", "malware"))
+EXTRA_TOOLS = {"executable.static": ["yara.scan"]}      # optional companions of a specialist's main tool; the agent reports when one is not available
 OPEN = ["analysis.run", "evidence.open_for_analysis"]
 
 
@@ -90,7 +92,9 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
         for etype, cap, tool, suffix in SIMPLE_BRANCHES:
             why = _usable(agents, tools, cap, tool)
             if why is None:
-                tasks.append(_task(f"{p}.{suffix}", cap, ev, [tool], OPEN, depends_on=[f"{p}.classify"], condition=is_type(etype)))
+                granted = [tool] + EXTRA_TOOLS.get(tool, [])
+                granted = [t for t in granted if t == tool or tools.status(t)["status"] in ("available", "degraded")]      # an optional tool is granted only while it is usable now
+                tasks.append(_task(f"{p}.{suffix}", cap, ev, granted, OPEN, depends_on=[f"{p}.classify"], condition=is_type(etype)))
                 planned.append(cap)
             elif i == 0:
                 unplanned.append({"capability": cap, "reason": why})

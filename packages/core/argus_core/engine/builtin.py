@@ -508,6 +508,8 @@ def default_engine(svc: Any) -> tuple:
     register_builtin_tools(tools, svc)
     from .forensics import register_forensic_tools
     register_forensic_tools(tools, svc)
+    from .malware import register_malware_tools
+    register_malware_tools(tools, svc)
     agents = AgentRegistry()
     agents.register(EvidenceAgent())
     agents.register(AnalysisAgent(svc, tools))
@@ -529,4 +531,6 @@ def default_engine(svc: Any) -> tuple:
         agents.register(PcapAgent(tools))
     if tools.get("linux.auth_log") is not None:
         agents.register(AuthLogAgent(tools))
+    from .malware import MalwareStaticAgent
+    agents.register(MalwareStaticAgent(tools))
     return agents, tools
