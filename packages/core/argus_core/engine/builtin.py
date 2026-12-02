@@ -5,6 +5,7 @@
 Specialist agents named in the roadmap (memory, network, malware, threat-intel, timeline, web, code, reporting) are NOT here."""
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Mapping, Optional
 
@@ -483,11 +484,48 @@ class AnalysisAgent(Agent):
                    evidence_refs=[ref])
         for o in out["observations"]:
             r.observation(f"{o['kind']}: {o['key']}", basis=[ref], data={"kind": o["kind"], "key": o["key"], "value": o["value"]})
+        if cap == "disk.partition.entries.list":
+            self._deleted_entries(r, out, ev, ref)
         if out["truncated"]:
             r.warnings.append(f"only the first {MAX_OBS} of {out['observation_count']} observations are included; the full set is in analysis run {out['run_id']}")
         if out["evidence_sha256_before"] != out["evidence_sha256_after"]:
             r.warnings.append("evidence hash differs before/after the run")
         return r
+
+    def _deleted_entries(self, r: Result, out: Mapping[str, Any], ev: str, ref: EvidenceRef) -> None:
+        """Deleted-file METADATA from the real `fls` listing (names whose directory entry is unallocated). No content is read or recovered."""
+        import json as _json
+        deleted = []
+        for o in out["observations"]:
+            if not o["key"].startswith("fls:entry:"):
+                continue
+            try:
+                e = _json.loads(o["value"])
+            except ValueError:
+                continue                                              # a value cut at the observation limit is not interpreted
+            if e.get("allocation") in ("unallocated_name", "unallocated_name_inode_reallocated") and e.get("type") == "file":
+                deleted.append((o["key"], e))
+        if not deleted:
+            return
+        sus = [(k, e) for k, e in deleted if re.search(r"\.(exe|dll|ps1|bat|vbs|js|sh|scr|jar|zip|7z|rar)$", e.get("path", ""), re.I)]
+        realloc = sum(1 for _k, e in deleted if e["allocation"] == "unallocated_name_inode_reallocated")
+        r.finding(f"{len(deleted)} deleted file name(s) are listed in this filesystem" + (f", {len(sus)} with an executable/script/archive extension" if sus else ""),
+                  basis=[EvidenceRef(ev, ref.sha256, f"{k}") for k, _e in deleted[:10]], severity="low", confidence=0.9,
+                  detail="These names are unallocated in the directory (fls). The listing shows that entries existed and were removed; it does not show who removed them, when with certainty, or whether the content "
+                         "is still recoverable. " + (f"{realloc} of them have an inode that has since been reused by another file, so their original metadata is no longer reliable. " if realloc else "")
+                         + "No file content was read or recovered by this analysis.",
+                  data={"rule": "deleted_entries_present", "count": len(deleted), "suspicious_extension_count": len(sus), "inode_reallocated": realloc})
+        for k, e in deleted[:50]:
+            r.observation(f"deleted file {e['path']} (inode {e['inode']}, {e['size']} bytes, {e['allocation'].replace('_', ' ')})", basis=[EvidenceRef(ev, ref.sha256, k)],
+                          data={"artifact": "deleted_entry", "path": e["path"], "inode": e["inode"], "size": e["size"], "allocation": e["allocation"], "mtime": e.get("mtime"), "ctime": e.get("ctime"),
+                                "crtime": e.get("crtime")})
+            if e.get("ctime") and e["allocation"] == "unallocated_name":
+                try:
+                    r.timeline_event("fs.deleted_inode_change", f"inode change time of deleted file {e['path']}", e["ctime"], ts_kind="epoch_seconds", basis=[EvidenceRef(ev, ref.sha256, k)],
+                                     source_field=f"fls:ctime:{e['inode']}", data={"path": e["path"], "inode": e["inode"]})
+                except ValidationError:
+                    pass
+        r.warnings.append("deleted-file analysis is metadata only (fls): file content recovery is NOT implemented; an inode change time can reflect the deletion but also other changes")
 
     def _discover(self, ctx: ExecutionContext, tool: str, ev: str) -> Result:
         args = {"evidence_id": ev, **({"graph_run_id": ctx.inputs["graph_run_id"]} if ctx.inputs.get("graph_run_id") else {})}
