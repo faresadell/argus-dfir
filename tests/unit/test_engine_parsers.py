@@ -233,3 +233,37 @@ class PcapRicher(unittest.TestCase):
         self.assertNotIn("SECRET", str(d))                                                    # query string dropped, Authorization never read
         self.assertEqual([(t["sni"], t["version"]) for t in d["tls"]], [("cdn.bad.example", "TLS1.2")])
         self.assertEqual([(s["src"], s["dst"], s["distinct_ports"]) for s in d["syn_scan"]], [("198.51.100.4", "10.0.0.1", 25)])
+
+
+class TsharkFields(unittest.TestCase):
+    """FIXTURE: tshark `-T fields` text written by hand in the documented column order. This tests OUR normaliser only; tshark itself is not executed here."""
+
+    def test_parse_ground_truth(self):
+        from argus_core.engine.parsers import tshark_fields as TF
+        rows = ["1\t1700000000.5\teth:ethertype:ip:udp:dns\t10.0.0.2\t10.0.0.1\t\t\tevil.example\t\t",
+                "2\t1700000001.0\teth:ethertype:ip:tcp:http\t10.0.0.2\t93.184.216.34\t\t\t\tevil.example\t",
+                "3\t1700000002.0\teth:ethertype:ip:tcp:tls\t10.0.0.2\t93.184.216.34\t\t\t\t\tcdn.bad.example",
+                "4\tNOT_A_NUMBER\teth:ethertype:ip:tcp\t10.0.0.2\t93.184.216.34\t\t\t\t\t", "garbage line with too few columns"]
+        d = TF.parse("\n".join(rows) + "\n")
+        self.assertEqual((d["packets"], d["malformed_rows"], d["first_ts"], d["last_ts"]), (4, 2, 1700000000.5, 1700000002.0))
+        self.assertEqual(d["talkers"][0], {"src": "10.0.0.2", "dst": "93.184.216.34", "packets": 3})
+        self.assertEqual((d["dns_names"], d["http_hosts"], d["tls_sni"]), ({"evil.example": 1}, {"evil.example": 1}, {"cdn.bad.example": 1}))
+        self.assertEqual(d["protocol_chains"]["eth:ethertype:ip:tcp:tls"], 1)
+
+    def test_argv_is_fixed_and_contains_no_caller_input(self):
+        from argus_core.engine import netanalysis as NA
+        a = NA.argv("/x/tshark", "/tmp/d/capture.bin")
+        self.assertEqual(a[:3], ["/x/tshark", "-r", "/tmp/d/capture.bin"])
+        self.assertEqual(a.count("-e"), len(NA.TF.FIELDS))
+        self.assertIn("-n", a)
+
+    def test_tool_is_unavailable_without_the_binary_and_never_claims_otherwise(self):
+        import os
+        from argus_core.engine import netanalysis as NA
+        old = os.environ.get("PATH")
+        os.environ["PATH"] = "/nonexistent"
+        os.environ.pop("ARGUS_TSHARK_PATH", None)
+        try:
+            self.assertIsNone(NA.tshark_version())
+        finally:
+            os.environ["PATH"] = old

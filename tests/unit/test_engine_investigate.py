@@ -3,6 +3,7 @@
   MOCK    - the planner is given the REAL agent/tool registries of a real service with the tool-availability probe overridden, to see the full plan on a host
             that has no TSK. The DAG it produces is then validated by the REAL orchestrator `plan()` (schemas, conditions, references, cycles)."""
 import struct
+import shutil
 import sys
 import tempfile
 import unittest
@@ -84,7 +85,7 @@ class Planner(unittest.TestCase):
         self.assertEqual(by["e0.partitions"]["input_refs"], {"graph_run_id": {"node": "e0.graph", "path": "/output/run_id"}})
         self.assertEqual(by["e0.fls2"]["input_refs"]["partition_artifact_id"]["path"], "/output/partitions/2/artifact_id")
         self.assertEqual(by["e0.fls2"]["condition"], {"node": "e0.partitions", "path": "/output/partitions/2/artifact_id", "exists": True})
-        self.assertEqual(plan["unplanned"], [])
+        self.assertEqual([u["capability"] for u in plan["unplanned"]], [] if shutil.which("tshark") else ["network.pcap.dissect"])      # only the optional tshark capability may be unplanned, and only when tshark is absent
         self.assertNotIn("e0.mmls", by["e0.describe"].get("depends_on", []))
 
     def test_a_maximum_size_request_fits_the_task_limit(self):

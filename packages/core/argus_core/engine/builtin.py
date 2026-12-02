@@ -513,6 +513,8 @@ def default_engine(svc: Any) -> tuple:
     register_malware_tools(tools, svc)
     from .winagents import register_windows_tools
     register_windows_tools(tools, svc)
+    from .netanalysis import register_netanalysis_tools
+    register_netanalysis_tools(tools, svc)
     agents = AgentRegistry()
     agents.register(EvidenceAgent())
     agents.register(AnalysisAgent(svc, tools))
@@ -538,4 +540,6 @@ def default_engine(svc: Any) -> tuple:
     agents.register(MalwareStaticAgent(tools))
     from .winagents import WindowsArtifactsAgent
     agents.register(WindowsArtifactsAgent(tools))
+    from .netanalysis import TsharkAgent
+    agents.register(TsharkAgent(tools))
     return agents, tools

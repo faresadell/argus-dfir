@@ -17,13 +17,14 @@ from .agents import AgentRegistry
 from .tools import ToolRegistry
 from .tools import AVAILABLE, DEGRADED
 
-MAX_EVIDENCE = 3                       # 20 tasks per item (all branches planned) keeps a request within MAX_TASKS_PER_REQUEST (64)
+MAX_EVIDENCE = 3                       # 21 tasks per item (tshark only while installed) (all branches planned) keeps a request within MAX_TASKS_PER_REQUEST (64)
 FLS_SLOTS = 4                          # partitions listed per disk image; more partitions are reported, not silently dropped (see `output.count`)
 # type -> (capability, tool, node suffix): single-task specialists on in-process parsers; planned only when agent and tool are usable now
 SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), ("linux_auth_log", "linux.auth.analyze", "linux.auth_log", "authlog"),
                    ("sqlite_db", "browser.history.analyze", "browser.history", "browser"),
                    ("filesystem_image", "filesystem.ext.inspect", "filesystem.ext_superblock", "extfs"),
-                   ("executable", "malware.static.analyze", "executable.static", "malware"))
+                   ("executable", "malware.static.analyze", "executable.static", "malware"),
+                   ("pcap", "network.pcap.dissect", "tshark.dissect", "tshark"))
 EXTRA_TOOLS = {"executable.static": ["yara.scan"]}      # optional companions of a specialist's main tool; the agent reports when one is not available
 OPEN = ["analysis.run", "evidence.open_for_analysis"]
 
