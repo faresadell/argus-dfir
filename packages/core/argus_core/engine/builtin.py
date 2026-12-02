@@ -559,6 +559,8 @@ def default_engine(svc: Any) -> tuple:
     register_document_tools(tools, svc)
     from .linuxagents import register_linux_tools
     register_linux_tools(tools, svc)
+    from .recovery import register_recovery_tools
+    register_recovery_tools(tools, svc)
     agents = AgentRegistry()
     agents.register(EvidenceAgent())
     agents.register(AnalysisAgent(svc, tools))

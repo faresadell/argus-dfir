@@ -1,0 +1,140 @@
+"""Deleted-file CONTENT triage for a bare ext/FAT filesystem image, using the real Sleuth Kit `fls` and `icat` as bounded subprocesses (run_bounded: no shell, scrubbed env, rlimits,
+timeout, private network namespace where available) over a private 0700 copy of the verified bytes. For each deleted regular file the inode content is read in memory (<= 8 MiB), then only
+its SHA-256, size, detected type and all-zero flag are kept. The recovered bytes are NOT stored as an evidence artifact (no derived-artifact custody here) and nothing is executed.
+Names whose inode was reallocated are skipped: icat would return another file's data. Disk images with a partition table are not handled by this tool."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import tempfile
+from typing import Any, Mapping, Optional
+
+from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
+from .classify import classify_head
+from .contracts import ToolFailed
+from .forensics import _ANY, _IN
+from .sandboxed import run_bounded
+from .tools import AVAILABLE, UNAVAILABLE, ToolRegistry, ToolSpec
+
+MAX_IMAGE = 64 * 1024 * 1024
+MAX_FILES = 25
+MAX_FILE_BYTES = 8 * 1024 * 1024
+_LINE = re.compile(rb"^([a-zA-Z\-])/([a-zA-Z\-]) \* (\d{1,20})(\(realloc\))?:\t(.*)$", re.S)
+OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "tsk_version": {"type": "string"}, "files": {"type": "array"},
+            "skipped": {"type": "array"}, "deleted_total": {"type": "integer"}, "isolation": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "tsk_version", "files", "skipped", "deleted_total", "isolation"])
+EXT_TYPES = {".exe": "executable", ".dll": "executable", ".scr": "executable", ".elf": "executable", ".jpg": "image", ".jpeg": "image", ".png": "image", ".pdf": "pdf",
+             ".docx": "office_document", ".xlsx": "office_document", ".pptx": "office_document", ".pcap": "pcap", ".db": "sqlite_db", ".sqlite": "sqlite_db"}
+
+
+def _bin(name: str) -> Optional[str]:
+    p = os.environ.get(f"ARGUS_{name.upper()}_PATH") or shutil.which(name)
+    return os.path.realpath(p) if p and os.access(p, os.X_OK) else None
+
+
+def tsk_version() -> Optional[str]:
+    f = _bin("fls")
+    if not f:
+        return None
+    try:
+        r = run_bounded([f, "-V"], timeout_s=10, want_net_isolation=False)
+    except OSError:
+        return None
+    m = re.search(rb"ver (\d+\.\d+\.\d+)", r["stdout"] + r["stderr"])
+    return m.group(1).decode() if m else None
+
+
+def parse_fls_deleted(stdout: bytes) -> tuple:
+    """-> (files [{inode, path, realloc}], other_count). Only regular files ('r/r') are candidates."""
+    files, other = [], 0
+    for raw in stdout.split(b"\n"):
+        if not raw.strip():
+            continue
+        m = _LINE.match(raw)
+        if not m:
+            other += 1
+            continue
+        if m.group(1) != b"r":
+            other += 1
+            continue
+        files.append({"inode": int(m.group(3)), "realloc": bool(m.group(4)), "path": m.group(5).decode("utf-8", "replace")[:300]})
+    return files, other
+
+
+def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
+    def rec_tool(call, p: Mapping[str, Any]) -> Mapping[str, Any]:
+        fls, icat, ver = _bin("fls"), _bin("icat"), tsk_version()
+        if not (fls and icat and ver):
+            raise ToolFailed("fls/icat (The Sleuth Kit) are not available", code="tool_unavailable")
+        _in_case(svc, call, p["evidence_id"])
+        r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "disk.recover_deleted", MAX_IMAGE)
+        if r["truncated"]:
+            raise ToolFailed("image larger than the 64 MiB analysis limit: not analysed", code="input_too_large")
+        d = tempfile.mkdtemp(prefix="argus-recover-")
+        try:
+            os.chmod(d, 0o700)
+            img = os.path.join(d, "image.bin")
+            with open(img, "wb") as f:
+                f.write(r["data"])
+            ls = run_bounded([fls, "-r", "-d", "-p", img], timeout_s=60)
+            if ls["timed_out"] or ls["exit_code"] != 0:
+                raise ToolFailed("fls could not read the image as a bare filesystem (a partitioned disk image is not handled here): "
+                                 + ls["stderr"].decode("utf-8", "replace")[:120], code="unsupported_input")
+            cands, other = parse_fls_deleted(ls["stdout"])
+            files, skipped = [], []
+            iso = ls["isolation"]
+            for c in cands:
+                if c["realloc"]:
+                    skipped.append({"inode": c["inode"], "path": c["path"], "reason": "inode reallocated: icat would return another file's content"})
+                    continue
+                if len(files) >= MAX_FILES:
+                    skipped.append({"inode": c["inode"], "path": c["path"], "reason": f"more than {MAX_FILES} deleted files: not read"})
+                    continue
+                ic = run_bounded([icat, "-r", img, str(c["inode"])], timeout_s=30, max_out=MAX_FILE_BYTES)
+                if ic["timed_out"] or ic["exit_code"] != 0:
+                    skipped.append({"inode": c["inode"], "path": c["path"], "reason": "icat failed: " + ic["stderr"].decode("utf-8", "replace")[:80]})
+                    continue
+                b = ic["stdout"]
+                head = b[:2048]
+                files.append({"inode": c["inode"], "path": c["path"], "bytes": len(b), "truncated": ic["truncated"], "sha256": hashlib.sha256(b).hexdigest(),
+                              "all_zero": len(b) > 0 and not any(b), "evidence_type": classify_head(head, len(b))["evidence_type"] if b else "empty"})
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": False, "tsk_version": ver, "files": files, "skipped": skipped,
+                "deleted_total": len(cands), "isolation": iso}
+
+    def state() -> tuple:
+        v = tsk_version()
+        if v is None or not _bin("icat"):
+            return UNAVAILABLE, "fls/icat (The Sleuth Kit) not found or not runnable"
+        return AVAILABLE, f"The Sleuth Kit {v}"
+
+    tools.register(ToolSpec("disk.recover_deleted", "Deleted-file content triage (fls + icat)", "1.0.0",
+                            "Real fls/icat over a private copy of a bare filesystem image: for up to 25 deleted regular files returns sha256, size, detected type and zero-fill only. "
+                            "Content is not stored or executed; reallocated inodes are skipped.", _IN, OUT, frozenset({"filesystem.ext.inspect"}), _guard(rec_tool),
+                            permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=300, availability=state,
+                            restrictions={"reads_content": True, "network": "none", "shell": False, "max_bytes": MAX_IMAGE, "execution": "bounded subprocess"}))
+
+
+def add_recovery_findings(r, out: Mapping[str, Any], ev: str) -> None:
+    """Observations/findings from a `disk.recover_deleted` output, appended to an agent's Result."""
+    from .results import EvidenceRef
+    ref = EvidenceRef(ev, out["evidence_sha256"])
+    fs = out["files"]
+    r.observation(f"{out['deleted_total']} deleted regular file name(s); content read for {len(fs)} (TSK {out['tsk_version']}), {len(out['skipped'])} skipped", basis=[ref],
+                  data={"isolation": out["isolation"], "skipped": out["skipped"][:20]})
+    for f in fs:
+        ext = os.path.splitext(f["path"].lower())[1]
+        b = [EvidenceRef(ev, out["evidence_sha256"], f"inode {f['inode']}")]
+        r.observation(f"deleted {f['path']}: {f['bytes']} byte(s), type {f['evidence_type']}, sha256 {f['sha256']}" + (", all zero bytes" if f["all_zero"] else ""), basis=b,
+                      data={"artifact": "deleted_file_content", **{k: f[k] for k in ("inode", "path", "bytes", "sha256", "evidence_type", "all_zero", "truncated")}})
+        if f["evidence_type"] == "executable":
+            r.finding(f"Deleted file {f['path']} still holds executable content", basis=b, severity="medium", confidence=0.8,
+                      detail=f"The inode content (sha256 {f['sha256']}) has an ELF/PE header. It was hashed and typed only; it was not executed or stored. The data may be partly overwritten.",
+                      data={"rule": "deleted_executable_content", "inode": f["inode"], "path": f["path"], "sha256": f["sha256"]})
+        elif ext in EXT_TYPES and f["evidence_type"] not in (EXT_TYPES[ext], "empty") and not f["all_zero"]:
+            r.finding(f"Deleted file {f['path']}: content type '{f['evidence_type']}' does not match its extension '{ext}'", basis=b, severity="low", confidence=0.6,
+                      detail="Type detection uses the first bytes only; mismatches can come from renaming, overwritten blocks or an unsupported format.",
+                      data={"rule": "deleted_type_mismatch", "inode": f["inode"], "path": f["path"], "detected": f["evidence_type"], "extension": ext})
+    r.warnings.append("deleted-file content is hashed and typed only: it is NOT preserved as an evidence artifact and may be partly or wholly overwritten (all-zero or mismatching data is reported as found)")

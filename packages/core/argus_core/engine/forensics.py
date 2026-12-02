@@ -312,7 +312,7 @@ class ExtFsAgent(_ToolAgent):
     spec = AgentSpec("filesystem.ext.agent", "ext Filesystem Agent", "1.0.0",
                      "Identifies and describes an ext2/3/4 filesystem image from its superblock: geometry, UUID, label, features, state and recorded mkfs/mount/write times.",
                      (CapabilitySpec("filesystem.ext.inspect", "Superblock metadata of an ext2/3/4 filesystem image", _IN, SUM_OUT, timeout_s=60),),
-                     frozenset({"tool.invoke:filesystem.ext_superblock", "evidence.open_for_analysis"}))
+                     frozenset({"tool.invoke:filesystem.ext_superblock", "tool.invoke:disk.recover_deleted", "evidence.open_for_analysis"}))
 
     def run(self, ctx: ExecutionContext) -> Result:
         ev = ctx.inputs["evidence_id"]
@@ -333,5 +333,14 @@ class ExtFsAgent(_ToolAgent):
         for key, kind in (("mkfs", "fs.created"), ("last_mount", "fs.last_mount"), ("last_write", "fs.last_write")):
             if sb["times"][key]:
                 r.timeline_event(kind, f"ext superblock {key.replace('_', ' ')} time", sb["times"][key], ts_kind="iso", basis=[ref], source_field=f"ext_superblock:{key}")
-        r.warnings.append("NOT examined: files, directories, deleted entries, journal contents (no Sleuth Kit here); superblock times are filesystem-recorded and may be altered or unset")
+        rs = self._tools.status("disk.recover_deleted") if self._tools.get("disk.recover_deleted") is not None else {"status": "unavailable", "detail": "not registered"}
+        if rs["status"] == AVAILABLE:
+            try:
+                from .recovery import add_recovery_findings
+                add_recovery_findings(r, ctx.tools.invoke("disk.recover_deleted", {"evidence_id": ev}).output, ev)
+            except ToolFailed as e:                                         # a partitioned image etc.: reported, never hidden
+                r.warnings.append(f"deleted-file content triage not performed: {e}")
+        else:
+            r.warnings.append(f"deleted-file content triage not performed: {rs['detail']}")
+        r.warnings.append("NOT examined: live files, directories, journal contents; superblock times are filesystem-recorded and may be altered or unset")
         return r

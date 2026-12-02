@@ -175,3 +175,10 @@ All of the following run through the same planner/runtime/authorization/audit/re
 - Secrets: password hashes are never returned; command text passes through `redact()` (passwords, tokens, Authorization headers, URL credentials AND URL query strings) and is truncated. An E2E asserts none of the fixture secrets reach the report (this caught a real leak of `?key=` query values, now fixed).
 - History times appear on the timeline only when the shell recorded them (`#epoch` / zsh extended). Validation: FIXTURE only.
 - Planner budget: `plan_investigation` refuses explicitly when the tasks exceed `MAX_TASKS_PER_REQUEST` (64) instead of truncating.
+
+## Deleted-file content triage (Sprint 3, batch 3)
+
+`disk.recover_deleted` (REAL `fls -r -d -p` + `icat -r`, via `run_bounded` over a private 0700 copy of the verified bytes) is an optional companion of the `filesystem.ext_superblock` task (`EXTRA_TOOLS`; granted only while TSK is usable, so no extra planner task). For a BARE filesystem image it reads up to 25 deleted regular files (<= 8 MiB each) in memory and keeps only sha256, size, detected type and an all-zero flag. Rules: `deleted_executable_content` (medium), `deleted_type_mismatch` (low).
+- Reallocated inodes are skipped (icat would return another file's data). A partitioned disk image is reported as "not handled here" (the partition pipeline lists deleted entries as metadata only).
+- NOT implemented: storing recovered bytes as a derived evidence artifact with custody, carving, journal replay, recovery from partitioned disks, NTFS/FAT-specific handling beyond what `fls`/`icat` do on the same image.
+- Validation: REAL TSK + mke2fs/debugfs ground truth (the recovered sha256 equals the bytes the test wrote); parser units use FIXTURE text.

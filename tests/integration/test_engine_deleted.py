@@ -1,5 +1,6 @@
 """Deleted-file METADATA from the REAL Sleuth Kit `fls` through the whole engine. The disk is a GENUINE ext4 image (mke2fs + debugfs) inside a hand-assembled MBR; ground truth = which
 files the test deleted with debugfs. Skipped (not faked) when TSK or the ext tools are missing. Content recovery is NOT implemented and is asserted to be absent."""
+import hashlib
 import os
 import shutil
 import sys
@@ -44,6 +45,27 @@ class Deleted(_ti.Investigate):
         self.assertTrue(any(e["kind"] == "fs.deleted_inode_change" for e in fls["timeline"]))
         self.assertTrue(any("content recovery is NOT implemented" in w for w in fls["warnings"]))
         self.assertTrue(all(f["basis"] for f in fls["items"] if f["kind"] == "finding"))
+
+    @unittest.skipUnless(_tp.HAVE_TSK and HAVE_EXT, "needs real TSK (fls/icat) and mke2fs/debugfs: NOT run")
+    def test_bare_filesystem_deleted_content_is_hashed_and_typed_not_stored(self):
+        payload = b"MZ" + os.urandom(900)
+        note = b"meeting notes " * 40
+        files = {"docs/keep.txt": (b"kept\n" * 30, T - 5000), "tools/payload.jpg": (payload, T - 4000), "tools/notes.txt": (note, T - 3000)}
+        with tempfile.TemporaryDirectory() as d:
+            img = sf.make_ext_image(Path(d) / "p.img", files, delete=("tools/payload.jpg", "tools/notes.txt")).read_bytes()
+        self.start()
+        ev = self.upload(img, "bare.img")
+        out, done, ts = self.run_investigation(ev)
+        self.assertEqual(done["status"], "completed")
+        rep = self.call("GET", f"/v1/engine/requests/{out['id']}/report", "alice").json()
+        self.assertTrue(verify_report(rep))
+        ex = ts["e0.extfs"]["result"]["result"]
+        got = {i["data"]["path"]: i["data"] for i in ex["items"] if i["kind"] == "observation" and i["data"].get("artifact") == "deleted_file_content"}
+        self.assertEqual(set(got), {"tools/payload.jpg", "tools/notes.txt"})
+        self.assertEqual(got["tools/notes.txt"]["sha256"], hashlib.sha256(note).hexdigest())            # ground truth: the bytes the test wrote
+        self.assertEqual(got["tools/payload.jpg"]["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(got["tools/payload.jpg"]["evidence_type"], "unknown")                               # a bare 'MZ' is not a valid PE: reported honestly, not guessed
+        self.assertTrue(any("NOT preserved" in w for w in ex["warnings"]))
 
 
 for _n in [n for n in dir(_ti.Investigate) if n.startswith("test_") and n not in Deleted.__dict__]:
