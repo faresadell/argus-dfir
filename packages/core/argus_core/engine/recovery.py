@@ -82,7 +82,8 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
                 raise ToolFailed("fls could not read the image as a bare filesystem (a partitioned disk image is not handled here): "
                                  + ls["stderr"].decode("utf-8", "replace")[:120], code="unsupported_input")
             cands, other = parse_fls_deleted(ls["stdout"])
-            files, skipped = [], []
+            files: list = []
+            skipped: list = []
             iso = ls["isolation"]
             for c in cands:
                 if c["realloc"]:

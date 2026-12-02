@@ -102,7 +102,9 @@ def parse_crontab(text: str) -> dict:
 
 
 def parse_history(text: str) -> dict:
-    cmds, pending, bad = [], None, 0
+    cmds: list = []
+    pending: Optional[int] = None
+    bad = 0
     for n, ln in enumerate(_lines(text), 1):
         z = _HIST_ZSH.match(ln)
         if z:
@@ -118,8 +120,9 @@ def parse_history(text: str) -> dict:
         pending = None
     out = []
     for c in cmds:
-        cl = classify_cmd(c["command"])
-        out.append({"line": c["line"], "epoch": c["epoch"], "command": redact(c["command"]), "classes": cl, "ips": ips_in(c["command"]) if cl else []})
+        cmd = str(c["command"])
+        cl = classify_cmd(cmd)
+        out.append({"line": c["line"], "epoch": c["epoch"], "command": redact(cmd), "classes": cl, "ips": ips_in(cmd) if cl else []})
     if not out:
         raise ValueError("no history entries")
     return {"format": "shell_history", "entries": out, "timestamped": sum(1 for c in out if c["epoch"]), "unmatched_lines": bad}
