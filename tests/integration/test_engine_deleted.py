@@ -12,6 +12,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import support_files as sf  # noqa: E402
 import support_mmls_fixtures as fx  # noqa: E402
 import test_engine_investigate as _ti  # noqa: E402
+import test_engine_malware as _tm  # noqa: E402
 import test_engine_partition as _tp  # noqa: E402
 from argus_core.engine.report import verify_report  # noqa: E402
 
@@ -66,6 +67,35 @@ class Deleted(_ti.Investigate):
         self.assertEqual(got["tools/payload.jpg"]["sha256"], hashlib.sha256(payload).hexdigest())
         self.assertEqual(got["tools/payload.jpg"]["evidence_type"], "unknown")                               # a bare 'MZ' is not a valid PE: reported honestly, not guessed
         self.assertTrue(any("NOT preserved" in w for w in ex["warnings"]))
+
+    @unittest.skipUnless(_tp.HAVE_TSK and HAVE_EXT, "needs real TSK (fls/icat) and mke2fs/debugfs: NOT run")
+    def test_deleted_pe_browser_download_and_executable_evidence_are_correlated(self):
+        import sqlite3
+        pe = _tm.build_pe(["CreateFileA", "ExitProcess"])
+        with tempfile.TemporaryDirectory() as d:
+            img = sf.make_ext_image(Path(d) / "p.img", {"docs/keep.txt": (b"kept\n" * 30, T - 5000), "tools/payload.exe": (pe, T - 4000)}, delete=("tools/payload.exe",)).read_bytes()
+            db = Path(d) / "History"
+            c = sqlite3.connect(db)
+            c.executescript("create table urls(id integer primary key,url text,title text);create table visits(id integer primary key,url int,visit_time int);"
+                            "create table downloads(id integer primary key,target_path text,tab_url text,start_time int,total_bytes int,danger_type int);"
+                            "insert into urls values(1,'https://dl.example.test/p','P');")
+            w = lambda s: int((s + 11644473600) * 1e6)    # noqa: E731
+            c.execute("insert into visits values(1,1,?)", (w(1764324000),))
+            c.execute("insert into downloads values(1,'C:\\\\Users\\\\u\\\\Downloads\\\\payload.exe','https://dl.example.test/p',?,10,0)", (w(1764324030),))
+            c.commit()
+            c.close()
+            hist = db.read_bytes()
+        self.start()
+        ids = [self.upload(img, "bare.img"), self.upload(pe, "sample.bin"), self.upload(hist, "History")]
+        out, done, ts = self.run_investigation(*ids)
+        self.assertEqual(done["status"], "completed")
+        rep = self.call("GET", f"/v1/engine/requests/{out['id']}/report", "alice").json()
+        self.assertTrue(verify_report(rep))
+        self.assertEqual({i: ts[f"e{i}.classify"]["result"]["result"]["output"]["evidence_type"] for i in range(3)}, {0: "filesystem_image", 1: "executable", 2: "sqlite_db"})
+        rules = {c["rule"] for c in rep["correlations"]}
+        self.assertEqual(rules, {"deleted_file_matches_executable", "download_then_deleted_name"})
+        self.assertEqual(next(c for c in rep["correlations"] if c["rule"] == "deleted_file_matches_executable")["confidence"], 0.95)
+        self.assertIn("deleted_executable_content", {f["rule"] for f in rep["findings"]})
 
 
 for _n in [n for n in dir(_ti.Investigate) if n.startswith("test_") and n not in Deleted.__dict__]:

@@ -77,6 +77,13 @@ class LinuxArtifactsAgent(Agent):
         return r
 
     @staticmethod
+    def _span(lst):
+        from datetime import datetime, timezone
+        ts = [x["epoch"] for x in lst if x["epoch"]]
+        f = lambda t: datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # noqa: E731
+        return {"first_ts": f(min(ts)), "last_ts": f(max(ts))} if ts else {}
+
+    @staticmethod
     def _at(ev, sha, line):
         return [EvidenceRef(ev, sha, f"line {line}")]
 
@@ -110,7 +117,7 @@ class LinuxArtifactsAgent(Agent):
             r.finding(f"Cron job at line {e['line']} runs {'a suspicious command pattern (' + ', '.join(e['classes']) + ')' if e['classes'] else 'from a world-writable path'}",
                       basis=self._at(ev, sha, e["line"]), severity=sev, confidence=0.8,
                       detail=f"Schedule '{e['schedule']}', command (redacted): {e['command']}. Pattern match on the text; the command was not run.",
-                      data={"rule": "cron_suspicious_command", "classes": e["classes"], "writable_path": e["writable_path"], "line": e["line"], "at_reboot": e["at_reboot"]})
+                      data={"rule": "cron_suspicious_command", "ips": e["ips"], "classes": e["classes"], "writable_path": e["writable_path"], "line": e["line"], "at_reboot": e["at_reboot"]})
 
     def _hist(self, r, a, ev, sha):
         es = a["entries"]
@@ -124,7 +131,7 @@ class LinuxArtifactsAgent(Agent):
             sev = "high" if c in HIGH else "medium" if c in MED else "low"
             r.finding(f"Shell history contains {len(lst)} command(s) matching '{c}'", basis=[EvidenceRef(ev, sha, f"lines {lst[0]['line']}-{lst[-1]['line']}")], severity=sev, confidence=0.75,
                       detail="First match (redacted): " + lst[0]["command"] + ". Pattern matching on recorded text: history can be edited and does not prove execution succeeded.",
-                      data={"rule": "history_" + c, "count": len(lst), "first_line": lst[0]["line"], "last_line": lst[-1]["line"], "lines": [x["line"] for x in lst[:20]]})
+                      data={"rule": "history_" + c, "ips": sorted({i for x in lst for i in x["ips"]})[:5], **self._span(lst), "count": len(lst), "first_line": lst[0]["line"], "last_line": lst[-1]["line"], "lines": [x["line"] for x in lst[:20]]})
         n = 0
         for e in es:
             if e["classes"] and e["epoch"] and n < 100:

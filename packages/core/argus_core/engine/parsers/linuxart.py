@@ -39,6 +39,17 @@ def redact(cmd: str, n: int = 160) -> str:
     return cmd[:n] + ("..." if len(cmd) > n else "")
 
 
+_IPV4 = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
+
+
+def ips_in(cmd: str) -> list:
+    out: list = []
+    for m in _IPV4.findall(cmd):
+        if m not in out:
+            out.append(m)
+    return out[:5]
+
+
 def classify_cmd(cmd: str) -> list:
     return [name for name, rx in _PATTERNS if rx.search(cmd)]
 
@@ -83,7 +94,7 @@ def parse_crontab(text: str) -> dict:
             bad += 1
             continue
         cmd = m.group(2).strip()
-        ents.append({"line": n, "schedule": m.group(1)[:60], "command": redact(cmd), "classes": [c for c in classify_cmd(cmd) if c != "persistence_edit"], "writable_path": any(w in cmd for w in WRITABLE),
+        ents.append({"line": n, "schedule": m.group(1)[:60], "command": redact(cmd), "ips": ips_in(cmd), "classes": [c for c in classify_cmd(cmd) if c != "persistence_edit"], "writable_path": any(w in cmd for w in WRITABLE),
                      "at_reboot": m.group(1) == "@reboot"})
     if not ents and not env:
         raise ValueError("no cron entries")
@@ -108,7 +119,7 @@ def parse_history(text: str) -> dict:
     out = []
     for c in cmds:
         cl = classify_cmd(c["command"])
-        out.append({"line": c["line"], "epoch": c["epoch"], "command": redact(c["command"]), "classes": cl})
+        out.append({"line": c["line"], "epoch": c["epoch"], "command": redact(c["command"]), "classes": cl, "ips": ips_in(c["command"]) if cl else []})
     if not out:
         raise ValueError("no history entries")
     return {"format": "shell_history", "entries": out, "timestamped": sum(1 for c in out if c["epoch"]), "unmatched_lines": bad}

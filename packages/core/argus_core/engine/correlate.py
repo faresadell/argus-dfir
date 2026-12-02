@@ -53,6 +53,9 @@ def _shared_address(cons: dict) -> list:
         d = f.get("data", {})
         if d.get("rule") in ("ssh_failed_burst", "ssh_success_after_failures", "win_failed_logon_burst", "win_logon_after_failures") and d.get("ip"):
             by_ip.setdefault(d["ip"], []).append(f)
+        elif (str(d.get("rule", "")).startswith("history_") or d.get("rule") == "cron_suspicious_command") and d.get("ips"):
+            for ip in d["ips"]:                                         # addresses named inside flagged shell/cron commands
+                by_ip.setdefault(ip, []).append(f)
     for ip, fs in sorted(by_ip.items()):
         fev = {b["evidence_id"] for f in fs for b in f.get("basis", [])}
         hits = [o for o in flows if ip in (o["data"]["src"], o["data"]["dst"]) and {b["evidence_id"] for b in o.get("basis", [])}.isdisjoint(fev)]
@@ -155,7 +158,66 @@ def _amcache_hash_match(cons: dict) -> list:
     return out
 
 
-RULES = (_shared_address, _persistence, _win_service_after_logon, _amcache_hash_match)
+def _deleted_hash_match(cons: dict) -> list:
+    """The SHA-256 of a deleted file's recovered content equals the SHA-256 of an executable analysed as another evidence item."""
+    out = []
+    exes = [o for o in cons["observations"] if isinstance(o.get("data", {}).get("hashes"), dict) and o["data"]["hashes"].get("sha256")]
+    dels = [o for o in cons["observations"] if o.get("data", {}).get("artifact") == "deleted_file_content" and o["data"].get("sha256")]
+    for x in exes:
+        xev = {b["evidence_id"] for b in x.get("basis", [])}
+        for d in dels:
+            if d["data"]["sha256"] != x["data"]["hashes"]["sha256"] or {b["evidence_id"] for b in d.get("basis", [])} & xev:
+                continue
+            fs = [f for f in cons["findings"] if f.get("data", {}).get("rule") == "deleted_executable_content" and f["data"].get("sha256") == d["data"]["sha256"]]
+            out.append({"rule": "deleted_file_matches_executable", "members": [x["item_id"], d["item_id"]] + [f["item_id"] for f in fs], "items": [x, d] + fs, "confidence": 0.95,
+                        "title": f"Deleted file {d['data']['path']} is byte-identical to an analysed executable (sha256 {d['data']['sha256'][:12]}…)",
+                        "explanation": f"The recovered content of deleted inode {d['data']['inode']} ({d['data']['bytes']} bytes) has the same SHA-256 as the executable evidence item.",
+                        "not_established": "Identical bytes show the same file existed on that filesystem; they do not show who deleted it, when, or whether it was run.",
+                        "severity": "high" if fs else "medium", "window": None})
+    return out
+
+
+def _download_then_deleted(cons: dict) -> list:
+    """A browser download record and a deleted filesystem entry (or recovered deleted file) share the same file name, in different evidence."""
+    out = []
+    dls = [e for e in cons["timeline"] if e["kind"] == "browser.download" and e.get("data", {}).get("file")]
+    dels = [o for o in cons["observations"] if o.get("data", {}).get("artifact") in ("deleted_entry", "deleted_file_content") and o["data"].get("path")]
+    for dl in dls:
+        name = dl["data"]["file"].lower()
+        dev = {b["evidence_id"] for b in dl.get("basis", [])}
+        for d in dels:
+            if d["data"]["path"].replace("\\", "/").rsplit("/", 1)[-1].lower() != name or {b["evidence_id"] for b in d.get("basis", [])} & dev:
+                continue
+            out.append({"rule": "download_then_deleted_name", "members": [dl["event_id"], d["item_id"]], "items": [d], "events": [dl], "confidence": 0.55,
+                        "title": f"Downloaded file '{dl['data']['file']}' has the same name as a deleted filesystem entry",
+                        "explanation": f"The browser recorded a download of '{dl['data']['file']}' (from {dl['data'].get('source_host') or 'unknown host'}) at {dl['normalized_utc']}; the filesystem lists a deleted file {d['data']['path']}.",
+                        "not_established": "A shared file name is weak evidence: it does not show the deleted file is the downloaded one (compare hashes if available).",
+                        "severity": "medium", "window": None})
+    return out
+
+
+def _dns_browser_visit(cons: dict) -> list:
+    """A DNS query in a capture names a host that a browser history (other evidence) shows as visited."""
+    out = []
+    dns = [o for o in cons["observations"] if o.get("data", {}).get("qname")]
+    vis = [o for o in cons["observations"] if o.get("data", {}).get("host") and "visits" in o["data"]]
+    by: dict = {}
+    for q in dns:
+        by.setdefault(q["data"]["qname"].lower().rstrip("."), []).append(q)
+    for v in vis:
+        h = v["data"]["host"].lower().rstrip(".")
+        qs = [q for q in by.get(h, []) if {b["evidence_id"] for b in q.get("basis", [])}.isdisjoint({b["evidence_id"] for b in v.get("basis", [])})]
+        if not qs:
+            continue
+        out.append({"rule": "dns_query_matches_browser_visit", "members": [v["item_id"]] + [q["item_id"] for q in qs], "items": [v] + qs, "confidence": 0.7,
+                    "title": f"Host {h} appears in both the browser history and the network capture",
+                    "explanation": f"The browser history shows {v['data']['visits']} visit(s) to {h}; the capture contains {len(qs)} DNS quer{'y' if len(qs) == 1 else 'ies'} for it.",
+                    "not_established": "The capture does not show which process issued the lookup, and the two sources may cover different time ranges.",
+                    "severity": "low", "window": None})
+    return out
+
+
+RULES = (_shared_address, _persistence, _win_service_after_logon, _amcache_hash_match, _deleted_hash_match, _download_then_deleted, _dns_browser_visit)
 
 
 def correlate(cons: dict) -> list:

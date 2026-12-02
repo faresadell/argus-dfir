@@ -182,3 +182,7 @@ All of the following run through the same planner/runtime/authorization/audit/re
 - Reallocated inodes are skipped (icat would return another file's data). A partitioned disk image is reported as "not handled here" (the partition pipeline lists deleted entries as metadata only).
 - NOT implemented: storing recovered bytes as a derived evidence artifact with custody, carving, journal replay, recovery from partitioned disks, NTFS/FAT-specific handling beyond what `fls`/`icat` do on the same image.
 - Validation: REAL TSK + mke2fs/debugfs ground truth (the recovered sha256 equals the bytes the test wrote); parser units use FIXTURE text.
+
+## Correlation rules added (Sprint 3, batch 4)
+
+`deleted_file_matches_executable` (recovered deleted-file SHA-256 == executable evidence SHA-256, confidence 0.95), `download_then_deleted_name` (browser download name == deleted entry name; deliberately weak, 0.55), `dns_query_matches_browser_visit` (capture DNS qname == browser-history host, 0.7), and `shared_address_log_capture` now also takes IPv4 addresses named in flagged shell-history/cron commands. All require DIFFERENT evidence items and state what they do not establish. Validation: pure-function FIXTURE tests plus a REAL-TSK E2E (bare ext image + PE + Chromium-style history).
