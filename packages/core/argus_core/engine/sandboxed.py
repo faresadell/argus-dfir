@@ -28,9 +28,10 @@ def net_isolation_available() -> bool:
 
 
 def run_bounded(argv: list, *, timeout_s: float = 60.0, max_out: int = MAX_OUT, mem_mb: int = 1024, cpu_s: int = 60, nproc: int = 64,
-                want_net_isolation: bool = True) -> dict:
+                want_net_isolation: bool = True, env_extra: "dict | None" = None, fsize_mb: int = 0) -> dict:
     """-> {exit_code, stdout, stderr, timed_out, truncated, isolation: {...}}. Never raises for a non-zero exit; raises OSError if the binary cannot start."""
-    iso = {"shell": False, "env_scrubbed": True, "rlimits": {"as_mb": mem_mb, "cpu_s": cpu_s, "nproc": nproc, "fsize": 0, "note": "no data can be written; empty files could still be created"}, "timeout_s": timeout_s,
+    iso = {"shell": False, "env_scrubbed": True, "rlimits": {"as_mb": mem_mb, "cpu_s": cpu_s, "nproc": nproc, "fsize_mb": min(max(fsize_mb, 0), 64),
+                                                                                                         "note": "no data can be written; empty files could still be created" if fsize_mb <= 0 else "file writes capped per file at fsize_mb"}, "timeout_s": timeout_s,
            "network_namespace": False}
     cmd = list(argv)
     if want_net_isolation and net_isolation_available():
@@ -40,11 +41,12 @@ def run_bounded(argv: list, *, timeout_s: float = 60.0, max_out: int = MAX_OUT, 
     def limits() -> None:
         resource.setrlimit(resource.RLIMIT_AS, (mem_mb << 20, mem_mb << 20))
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))                           # the tool may not write files
+        fs = min(max(fsize_mb, 0), 64) << 20
+        resource.setrlimit(resource.RLIMIT_FSIZE, (fs, fs))                         # by default the tool may not write files; a caller may allow a small cap (e.g. a private cache dir)
         resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
-    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent"}
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent", **(env_extra or {})}
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, preexec_fn=limits, start_new_session=True, close_fds=True)
     out: list = []
     err: list = []

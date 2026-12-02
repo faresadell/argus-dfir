@@ -3,6 +3,7 @@
   MOCK    - the planner is given the REAL agent/tool registries of a real service with the tool-availability probe overridden, to see the full plan on a host
             that has no TSK. The DAG it produces is then validated by the REAL orchestrator `plan()` (schemas, conditions, references, cycles)."""
 import struct
+import os
 import shutil
 import sys
 import tempfile
@@ -71,7 +72,7 @@ class Planner(unittest.TestCase):
     def test_full_plan_has_the_true_dependency_order(self):
         req, plan = self.full()
         by = {t["node"]: t for t in req["tasks"]}
-        self.assertEqual([n for n in by if n.startswith("e0.")], ["e0.verify", "e0.describe", "e0.classify", "e0.pdf", "e0.pdfgraph", "e0.timeline", "e0.pcap", "e0.authlog", "e0.browser", "e0.extfs", "e0.malware", "e0.windows", "e0.mmls", "e0.graph", "e0.partitions"]
+        self.assertEqual([n for n in by if n.startswith("e0.")], ["e0.verify", "e0.describe", "e0.classify", "e0.pdf", "e0.pdfgraph", "e0.timeline", "e0.pcap", "e0.authlog", "e0.browser", "e0.extfs", "e0.malware"] + (["e0.tshark"] if shutil.which("tshark") else []) + (["e0.memory"] if os.environ.get("ARGUS_VOL3_DIR") else []) + ["e0.windows", "e0.mmls", "e0.graph", "e0.partitions"]
                          + [f"e0.fls{k}" for k in range(FLS_SLOTS)])
         self.assertEqual(by["e0.pdfgraph"]["depends_on"], ["e0.pdf"])
         self.assertEqual(by["e0.timeline"]["depends_on"], ["e0.pdfgraph"])
@@ -85,7 +86,7 @@ class Planner(unittest.TestCase):
         self.assertEqual(by["e0.partitions"]["input_refs"], {"graph_run_id": {"node": "e0.graph", "path": "/output/run_id"}})
         self.assertEqual(by["e0.fls2"]["input_refs"]["partition_artifact_id"]["path"], "/output/partitions/2/artifact_id")
         self.assertEqual(by["e0.fls2"]["condition"], {"node": "e0.partitions", "path": "/output/partitions/2/artifact_id", "exists": True})
-        self.assertEqual([u["capability"] for u in plan["unplanned"]], [] if shutil.which("tshark") else ["network.pcap.dissect"])      # only the optional tshark capability may be unplanned, and only when tshark is absent
+        self.assertEqual([u["capability"] for u in plan["unplanned"]], ([] if shutil.which("tshark") else ["network.pcap.dissect"]) + ([] if os.environ.get("ARGUS_VOL3_DIR") else ["memory.analyze"]))      # only the optional external-tool capabilities may be unplanned, and only while their tool is absent
         self.assertNotIn("e0.mmls", by["e0.describe"].get("depends_on", []))
 
     def test_a_maximum_size_request_fits_the_task_limit(self):
@@ -97,7 +98,7 @@ class Planner(unittest.TestCase):
         req, _ = self.full(ev=("E1", "E2"))
         params, tasks = engine_plan(req, case_id="c", requester_permissions=frozenset(
             {"case.read", "evidence.verify", "evidence.open_for_analysis", "analysis.run", "graph.request", "graph.read"}), agents=self.agents, tools=self.tools)
-        self.assertEqual(len(tasks), 2 * (15 + FLS_SLOTS))
+        self.assertEqual(len(tasks), 2 * (15 + FLS_SLOTS + bool(shutil.which("tshark")) + bool(os.environ.get("ARGUS_VOL3_DIR"))))
         self.assertLessEqual(len(tasks), 64)
 
     def test_a_requester_without_a_delegated_permission_is_refused_by_the_real_orchestrator(self):

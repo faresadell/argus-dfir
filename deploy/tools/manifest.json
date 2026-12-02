@@ -121,10 +121,11 @@
       "sha256": null,
       "license": "unverified (believed GPL-2.0-or-later)",
       "license_status": "open",
-      "argus_status": "planned",
+      "argus_status": "adapter-only",
       "capabilities": [
         "network.pcap.protocols"
-      ]
+      ],
+      "note": "Adapter implemented (engine/netanalysis.py: fixed argv via run_bounded, field-output normaliser). NOT installed in the validated environment: tool reports UNAVAILABLE and is never planned. Normaliser is tested on hand-written fixture text only; no real tshark execution has been validated. Wireshark is GPL-2.0-or-later (separate process only). Dissectors parse hostile input: keep sandboxed."
     },
     {
       "id": "volatility3",
@@ -132,17 +133,22 @@
       "version_cmd": [
         "--help"
       ],
-      "pinned_version": null,
+      "pinned_version": "2.28.3",
       "scope": "container",
-      "install": {},
+      "install": {
+        "git": "https://github.com/volatilityfoundation/volatility3 @ 46d73b64286e6e828903647cc3d284e80724421a",
+        "deps": "pefile (MIT) from a pinned local copy, passed via ARGUS_VOL3_DEPS",
+        "env": "ARGUS_VOL3_DIR=<checkout>"
+      },
       "source": "https://github.com/volatilityfoundation/volatility3",
       "sha256": null,
-      "license": "unverified (Volatility Software License, non-OSI)",
+      "license": "Volatility Software License 1.0 (copyleft for Additions and software built with it; not OSI) - text read, legal clearance for redistribution still OPEN",
       "license_status": "open",
-      "argus_status": "planned",
+      "argus_status": "adapter-only",
       "capabilities": [
         "memory.processes"
-      ]
+      ],
+      "note": "Real execution validated for ONE plugin, banners.Banners (needs no symbol tables), over a synthetic LiME image with a planted kernel banner. Process/network/module plugins are NOT run: they need OS-specific symbol tables that cannot be obtained offline, and none have been validated."
     },
     {
       "id": "evtx_dump",
@@ -161,7 +167,7 @@
       "capabilities": [
         "windows.eventlogs"
       ],
-      "note": "Rust crate unreachable here (crates.io blocked). python-evtx (Apache-2.0, pure Python, commit 4d8ba92d) was evaluated but NOT integrated: its sample files have unclear redistribution terms (emailed/third-party), no independent second parser exists here to validate normalized output, and pip is blocked so it would have to be vendored. Stays planned/unavailable."
+      "note": "Rust crate unreachable here (crates.io blocked). python-evtx (Apache-2.0, pure Python, commit 4d8ba92d) was evaluated but NOT integrated: its sample files have unclear redistribution terms (emailed/third-party), no independent second parser exists here to validate normalized output, and pip is blocked so it would have to be vendored. Stays planned/unavailable. ARGUS now parses EVTX with its own bounded parser (engine/parsers/evtx.py) validated on synthetic fixtures built from the public layout only; it has NOT been compared with evtx_dump or with real Windows logs."
     }
   ],
   "in_process_parsers": [

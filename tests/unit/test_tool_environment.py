@@ -24,13 +24,16 @@ class Manifest(unittest.TestCase):
             for k in ("id", "binary", "version_cmd", "scope", "license", "license_status", "argus_status", "source", "capabilities"):
                 self.assertIn(k, t, t["id"])
             self.assertIn(t["license_status"], ("verified", "open", "rejected"))
-            self.assertIn(t["argus_status"], ("integrated", "planned", "test-only"))
+            self.assertIn(t["argus_status"], ("integrated", "planned", "test-only", "adapter-only"))
 
     def test_integrated_tools_are_pinned_and_licence_verified_planned_ones_are_not_claimed(self):
         for t in M["tools"]:
             if t["argus_status"] == "integrated":
                 self.assertTrue(t["pinned_version"], t["id"])
                 self.assertEqual(t["license_status"], "verified", t["id"])
+            if t["argus_status"] == "adapter-only":            # an adapter exists, but the tool is optional/operator-installed and its licence is not cleared for redistribution
+                self.assertEqual(t["license_status"], "open", t["id"])
+                self.assertTrue(t["note"], t["id"])
             if t["argus_status"] == "planned":
                 self.assertEqual(t["license_status"], "open", f"{t['id']}: an unreviewed tool must stay OPEN")
                 self.assertTrue(t["scope"] == "container")

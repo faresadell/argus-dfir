@@ -24,7 +24,8 @@ SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), (
                    ("sqlite_db", "browser.history.analyze", "browser.history", "browser"),
                    ("filesystem_image", "filesystem.ext.inspect", "filesystem.ext_superblock", "extfs"),
                    ("executable", "malware.static.analyze", "executable.static", "malware"),
-                   ("pcap", "network.pcap.dissect", "tshark.dissect", "tshark"))
+                   ("pcap", "network.pcap.dissect", "tshark.dissect", "tshark"),
+                   ("memory_image", "memory.analyze", "volatility.banners", "memory"))
 EXTRA_TOOLS = {"executable.static": ["yara.scan"]}      # optional companions of a specialist's main tool; the agent reports when one is not available
 OPEN = ["analysis.run", "evidence.open_for_analysis"]
 

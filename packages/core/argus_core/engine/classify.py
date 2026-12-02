@@ -10,7 +10,7 @@ SECTOR = 512
 _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"), (3, 8, b"MSWIN4.1"), (82, 8, b"FAT32   "), (54, 8, b"FAT16   "),
                   (54, 8, b"FAT12   "))
 EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
-                  "windows_lnk", "windows_prefetch", "unknown")
+                  "windows_lnk", "windows_prefetch", "memory_image", "unknown")
 
 WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch")
 
@@ -38,6 +38,8 @@ def _sig(head: bytes, size: int):
         return "windows_lnk", "lnk_header", "Shell Link header (CLSID 00021401-0000-0000-C000-000000000046)"
     if head[4:8] == b"SCCA" and int.from_bytes(head[:4], "little") in (17, 23, 26, 30) or head[:3] == b"MAM" and len(head) > 8 and head[3] == 4:
         return "windows_prefetch", "prefetch_header", "Windows Prefetch 'SCCA' header or MAM-compressed prefetch"
+    if head[:4] == b"EMiL" or head[:8] in (b"PAGEDU64", b"PAGEDUMP"):
+        return "memory_image", "memory_dump_header", "LiME ('EMiL') or Windows crash-dump ('PAGEDU64/PAGEDUMP') header; raw memory dumps without a header cannot be recognised by signature"
     if head[:8] == b"ElfFile\x00":
         return "evtx", "evtx_file_header", "'ElfFile' header (Windows event log)"
     if head[:4] == b"regf":

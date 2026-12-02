@@ -73,3 +73,7 @@ Read from the actual 4.14.0 tree used for the build; these are quotations and ob
 
 ### Phase 12 (partition-aware `fls`)
 No new third-party component is added: `fls` (Sleuth Kit 4.14.0, same build) is reused and still runs as a separate process; e2fsprogs 1.47.0 is used only to build test fixtures and is not shipped in the rootfs. Open, unchanged from Phase 11: licence texts, source availability, notices and obligations for anything distributed in the rootfs (see the Sleuth Kit findings above) still need review; no legal conclusion is drawn here and the rootfs must NOT be treated as distribution-ready.
+
+| Volatility 3 (2.28.3) | Memory (`volatility.banners`) | Volatility Software License 1.0 (copyleft for Additions / software built with it; not OSI) | REVIEWED - legal review required before redistribution | Separate process, never bundled; operator-installed (ARGUS_VOL3_DIR) |
+| Wireshark/TShark | Network dissection (`tshark.dissect`) | GPL-2.0-or-later | OPEN | Adapter only, tool not installed here; separate process only |
+| ARGUS-authored Windows parsers (EVTX, regf, LNK, Prefetch) | Windows artifacts | Project license | n/a | Written from public format descriptions; no third-party code copied |
