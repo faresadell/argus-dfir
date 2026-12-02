@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional
 
 from ..auth import Permission
 from ..errors import AuthorizationError, EvidenceIntegrityError, NotFoundError, QueueFullError, ToolUnavailableError, ValidationError
-from .classify import EVIDENCE_TYPES, WINDOWS_TYPES
+from .classify import DOCUMENT_TYPES, EVIDENCE_TYPES, WINDOWS_TYPES
 from .agents import Agent, AgentRegistry, AgentSpec, CapabilitySpec
 from .contracts import SHUTDOWN_REASON, ExecutionContext, Task, TaskCancelled, TaskRejected, TaskTimedOut, ToolFailed, ToolUnavailable, TransientError
 from .results import EvidenceRef, Result
@@ -407,7 +407,7 @@ class EvidenceAgent(Agent):
             out = ctx.tools.invoke("evidence.classify", {"evidence_id": ev}).output
             ref = EvidenceRef(ev, out["evidence_sha256"])
             r = Result("ok", f"Signature classification: {out['evidence_type']}", output={"evidence_type": out["evidence_type"], "signature": out["signature"],
-                                                                                         "detail": out["detail"], "family": "windows_artifact" if out["evidence_type"] in WINDOWS_TYPES else out["evidence_type"]},
+                                                                                         "detail": out["detail"], "family": "windows_artifact" if out["evidence_type"] in WINDOWS_TYPES else "document" if out["evidence_type"] in DOCUMENT_TYPES else out["evidence_type"]},
                        evidence_refs=[ref])
             r.observation(f"evidence signature: {out['evidence_type']} ({out['signature']})", basis=[ref],
                           data={"detail": out["detail"], "bytes_read": out["bytes_read"], "size_bytes": out["size_bytes"]})
@@ -555,6 +555,8 @@ def default_engine(svc: Any) -> tuple:
     register_netanalysis_tools(tools, svc)
     from .memanalysis import register_memory_tools
     register_memory_tools(tools, svc)
+    from .docagents import register_document_tools
+    register_document_tools(tools, svc)
     agents = AgentRegistry()
     agents.register(EvidenceAgent())
     agents.register(AnalysisAgent(svc, tools))
@@ -584,4 +586,6 @@ def default_engine(svc: Any) -> tuple:
     agents.register(TsharkAgent(tools))
     from .memanalysis import MemoryAgent
     agents.register(MemoryAgent(tools))
+    from .docagents import DocumentAgent
+    agents.register(DocumentAgent(tools))
     return agents, tools

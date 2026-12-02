@@ -10,9 +10,10 @@ SECTOR = 512
 _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"), (3, 8, b"MSWIN4.1"), (82, 8, b"FAT32   "), (54, 8, b"FAT16   "),
                   (54, 8, b"FAT12   "))
 EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
-                  "windows_lnk", "windows_prefetch", "memory_image", "unknown")
+                  "windows_lnk", "windows_prefetch", "memory_image", "office_document", "unknown")
 
 WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch")
+DOCUMENT_TYPES = ("pdf", "office_document", "image")
 
 
 def _mbr_entries(sector: bytes) -> list:
@@ -46,6 +47,8 @@ def _sig(head: bytes, size: int):
         return "registry_hive", "regf_header", "'regf' header (Windows registry hive)"
     if head[:16] == b"SQLite format 3\x00":
         return "sqlite_db", "sqlite_header", "SQLite 3 database header"
+    if head[:4] == b"PK\x03\x04" and int.from_bytes(head[26:28], "little") == 19 and head[30:49] == b"[Content_Types].xml":
+        return "office_document", "ooxml_content_types", "zip whose first entry is '[Content_Types].xml' (OOXML package: docx/xlsx/pptx); not opened by the classifier"
     if head[:4] in (b"PK\x03\x04", b"PK\x05\x06") or head[:2] == b"\x1f\x8b" or head[:6] == b"7z\xbc\xaf\x27\x1c" or head[257:262] == b"ustar":
         return "archive", "archive_magic", "zip / gzip / 7z / tar container signature (not opened)"
     if head[:4] == b"\x7fELF":

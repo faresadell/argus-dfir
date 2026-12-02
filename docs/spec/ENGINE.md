@@ -158,3 +158,12 @@ All of the following run through the same planner/runtime/authorization/audit/re
 | `network.pcap.dissect` (TShark) | adapter in `engine/netanalysis.py`, fixed argv, `run_bounded`, field-output normaliser | **tshark is not installed here: UNAVAILABLE, never planned, never executed.** Normaliser tested on hand-written text only. |
 | `memory.analyze` (Volatility 3) | `engine/memanalysis.py`, operator-installed (`ARGUS_VOL3_DIR`), single fixed plugin `banners.Banners`, 64 MiB read cap | **REAL execution** of vol.py 2.28.3 on a synthetic LiME image with a planted banner (ground truth: text and offset) plus a negative control. All symbol-dependent plugins are NOT run (no offline symbols); raw dumps without a recognised header are not classified as memory images. |
 `run_bounded` gained `env_extra` and a capped `fsize_mb` (default 0) so Volatility can write its private cache; both are reported in the recorded isolation.
+
+## Document metadata (Sprint 3, batch 1)
+
+`document.metadata` (in-process, <=64 MiB through the analysis gate) + `DocumentAgent` (`document.metadata.analyze`). One planner task per evidence item (`{p}.docmeta`, condition `family == document`; family covers `pdf`, `office_document`, `image`). The classifier now recognises an OOXML package by its first zip entry `[Content_Types].xml` (`office_document`); other zips stay `archive`.
+- PDF: header version, literal Info strings, dates, `%%EOF` count, counts of risky names (`/JavaScript /JS /OpenAction /AA /Launch /EmbeddedFile /URI /AcroForm /Encrypt /ObjStm ...`), URIs without query/fragment. Compressed object streams are NOT decompressed; the result warns when `/ObjStm` is present.
+- OOXML: core/app properties, macro project, macro-enabled content type, external relationships (attachedTemplate, oleObject, ...) with query strings removed, embeddings, ActiveX. Nothing is fetched or executed; zip entry count and per-part decompressed size are capped.
+- JPEG: EXIF make/model/software/times and GPS. Zone-less EXIF times are recorded as observations, never placed on the timeline.
+- Rules: `pdf_active_content`, `pdf_embedded_file`, `pdf_multiple_eof`, `ooxml_macro_project`, `ooxml_external_reference`, `ooxml_embedded_objects`, `image_gps_present`, `doc_time_inconsistent`. Metadata times are the file's own claims.
+- Validation: FIXTURE only (`tests/fixtures/docfix.py`; no exiftool/qpdf comparison). The hostile-input fuzz found and fixed a real defect (zlib errors escaping from corrupt zip parts).

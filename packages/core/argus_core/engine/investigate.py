@@ -17,7 +17,7 @@ from .agents import AgentRegistry
 from .tools import ToolRegistry
 from .tools import AVAILABLE, DEGRADED
 
-MAX_EVIDENCE = 3                       # 21 tasks per item (tshark only while installed) (all branches planned) keeps a request within MAX_TASKS_PER_REQUEST (64)
+MAX_EVIDENCE = 3                       # up to 22 tasks per item (tshark/memory only while usable); plan_investigation refuses explicitly when the total would exceed MAX_TASKS_PER_REQUEST (64)
 FLS_SLOTS = 4                          # partitions listed per disk image; more partitions are reported, not silently dropped (see `output.count`)
 # type -> (capability, tool, node suffix): single-task specialists on in-process parsers; planned only when agent and tool are usable now
 SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), ("linux_auth_log", "linux.auth.analyze", "linux.auth_log", "authlog"),
@@ -108,6 +108,13 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
             planned.append("windows.artifacts.analyze")
         elif i == 0:
             unplanned.append({"capability": "windows.artifacts.analyze", "reason": win_why})
+        doc_why = _usable(agents, tools, "document.metadata.analyze", "document.metadata")      # ONE task per item for PDF/OOXML/JPEG metadata (family == document)
+        if doc_why is None:
+            tasks.append(_task(f"{p}.docmeta", "document.metadata.analyze", ev, ["document.metadata"], OPEN, depends_on=[f"{p}.classify"],
+                               condition={"node": f"{p}.classify", "path": "/output/family", "equals": "document"}))
+            planned.append("document.metadata.analyze")
+        elif i == 0:
+            unplanned.append({"capability": "document.metadata.analyze", "reason": doc_why})
         if disk_why is None:
             tasks.append(_task(f"{p}.mmls", "disk.partitions.list", ev, ["analysis.sleuthkit_mmls"], OPEN, depends_on=[f"{p}.classify"],
                                condition=is_type("disk_image")))
@@ -125,6 +132,11 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
         items.append({"evidence_id": ev, "node_prefix": p, "planned_capabilities": planned})
     if base["evidence.describe"]:
         unplanned.append({"capability": "evidence.describe", "reason": base["evidence.describe"]})
+    from .contracts import MAX_TASKS_PER_REQUEST
+    if len(tasks) > MAX_TASKS_PER_REQUEST:                   # explicit, never a silent truncation: with every optional tool enabled one item needs more tasks than 3 items allow
+        per = len(tasks) // len(evidence_ids)
+        raise ValidationError(f"this plan needs {len(tasks)} tasks ({per} per evidence item with the tools enabled here) but a request may hold {MAX_TASKS_PER_REQUEST}: "
+                              f"investigate at most {MAX_TASKS_PER_REQUEST // per} evidence item(s) per request")
     request = {"tasks": tasks, "evidence_ids": list(evidence_ids)}
     return request, {"evidence": items, "unplanned": unplanned, "task_count": len(tasks), "fls_slots": FLS_SLOTS,
                      "note": "branches are conditional on the evidence type found by evidence.classify; inapplicable branches are skipped by the engine, not run"}

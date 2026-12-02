@@ -182,6 +182,12 @@
       "module": "argus_core.engine.parsers.authlog",
       "argus_status": "integrated",
       "limits": "sshd/sudo/useradd lines only"
+    },
+    {
+      "id": "document.metadata",
+      "module": "argus_core.engine.parsers.docmeta",
+      "argus_status": "integrated",
+      "limits": "PDF literal strings and names only (no stream decompression), OOXML property/relationship parts, JPEG EXIF; FIXTURE-validated only (no exiftool/qpdf comparison)"
     }
   ]
 }

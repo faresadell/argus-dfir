@@ -72,7 +72,7 @@ class Planner(unittest.TestCase):
     def test_full_plan_has_the_true_dependency_order(self):
         req, plan = self.full()
         by = {t["node"]: t for t in req["tasks"]}
-        self.assertEqual([n for n in by if n.startswith("e0.")], ["e0.verify", "e0.describe", "e0.classify", "e0.pdf", "e0.pdfgraph", "e0.timeline", "e0.pcap", "e0.authlog", "e0.browser", "e0.extfs", "e0.malware"] + (["e0.tshark"] if shutil.which("tshark") else []) + (["e0.memory"] if os.environ.get("ARGUS_VOL3_DIR") else []) + ["e0.windows", "e0.mmls", "e0.graph", "e0.partitions"]
+        self.assertEqual([n for n in by if n.startswith("e0.")], ["e0.verify", "e0.describe", "e0.classify", "e0.pdf", "e0.pdfgraph", "e0.timeline", "e0.pcap", "e0.authlog", "e0.browser", "e0.extfs", "e0.malware"] + (["e0.tshark"] if shutil.which("tshark") else []) + (["e0.memory"] if os.environ.get("ARGUS_VOL3_DIR") else []) + ["e0.windows", "e0.docmeta", "e0.mmls", "e0.graph", "e0.partitions"]
                          + [f"e0.fls{k}" for k in range(FLS_SLOTS)])
         self.assertEqual(by["e0.pdfgraph"]["depends_on"], ["e0.pdf"])
         self.assertEqual(by["e0.timeline"]["depends_on"], ["e0.pdfgraph"])
@@ -98,7 +98,7 @@ class Planner(unittest.TestCase):
         req, _ = self.full(ev=("E1", "E2"))
         params, tasks = engine_plan(req, case_id="c", requester_permissions=frozenset(
             {"case.read", "evidence.verify", "evidence.open_for_analysis", "analysis.run", "graph.request", "graph.read"}), agents=self.agents, tools=self.tools)
-        self.assertEqual(len(tasks), 2 * (15 + FLS_SLOTS + bool(shutil.which("tshark")) + bool(os.environ.get("ARGUS_VOL3_DIR"))))
+        self.assertEqual(len(tasks), 2 * (16 + FLS_SLOTS + bool(shutil.which("tshark")) + bool(os.environ.get("ARGUS_VOL3_DIR"))))
         self.assertLessEqual(len(tasks), 64)
 
     def test_a_requester_without_a_delegated_permission_is_refused_by_the_real_orchestrator(self):
@@ -127,3 +127,18 @@ class Planner(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TaskBudget(unittest.TestCase):
+    def test_a_plan_over_the_request_task_limit_is_refused_explicitly(self):
+        import argus_core.engine.contracts as C
+        p = Planner("test_full_plan_has_the_true_dependency_order")
+        p.setUp()
+        old = C.MAX_TASKS_PER_REQUEST
+        C.MAX_TASKS_PER_REQUEST = 30
+        try:
+            with self.assertRaises(Exception) as cm:
+                p.full(ev=("E1", "E2"))
+        finally:
+            C.MAX_TASKS_PER_REQUEST = old
+        self.assertIn("at most 1 evidence item(s) per request", str(cm.exception))
