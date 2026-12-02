@@ -188,6 +188,12 @@
       "module": "argus_core.engine.parsers.docmeta",
       "argus_status": "integrated",
       "limits": "PDF literal strings and names only (no stream decompression), OOXML property/relationship parts, JPEG EXIF; FIXTURE-validated only (no exiftool/qpdf comparison)"
+    },
+    {
+      "id": "linux.artifacts",
+      "module": "argus_core.engine.parsers.linuxart",
+      "argus_status": "integrated",
+      "limits": "passwd-style, crontab and bash/zsh history text only; pattern matching on text, FIXTURE-validated"
     }
   ]
 }

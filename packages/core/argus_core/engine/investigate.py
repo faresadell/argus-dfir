@@ -20,8 +20,7 @@ from .tools import AVAILABLE, DEGRADED
 MAX_EVIDENCE = 3                       # up to 22 tasks per item (tshark/memory only while usable); plan_investigation refuses explicitly when the total would exceed MAX_TASKS_PER_REQUEST (64)
 FLS_SLOTS = 4                          # partitions listed per disk image; more partitions are reported, not silently dropped (see `output.count`)
 # type -> (capability, tool, node suffix): single-task specialists on in-process parsers; planned only when agent and tool are usable now
-SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), ("linux_auth_log", "linux.auth.analyze", "linux.auth_log", "authlog"),
-                   ("sqlite_db", "browser.history.analyze", "browser.history", "browser"),
+SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), ("sqlite_db", "browser.history.analyze", "browser.history", "browser"),
                    ("filesystem_image", "filesystem.ext.inspect", "filesystem.ext_superblock", "extfs"),
                    ("executable", "malware.static.analyze", "executable.static", "malware"),
                    ("pcap", "network.pcap.dissect", "tshark.dissect", "tshark"),
@@ -108,6 +107,14 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
             planned.append("windows.artifacts.analyze")
         elif i == 0:
             unplanned.append({"capability": "windows.artifacts.analyze", "reason": win_why})
+        lx_why = _usable(agents, tools, "linux.artifacts.analyze", "linux.artifacts")           # ONE task per item for auth log / passwd / crontab / shell history (family == linux_artifact)
+        if lx_why is None:
+            lx_tools = ["linux.artifacts"] + [t for t in ("linux.auth_log",) if tools.get(t) is not None and tools.status(t)["status"] in ("available", "degraded")]
+            tasks.append(_task(f"{p}.authlog", "linux.artifacts.analyze", ev, lx_tools, OPEN, depends_on=[f"{p}.classify"],
+                               condition={"node": f"{p}.classify", "path": "/output/family", "equals": "linux_artifact"}))
+            planned.append("linux.artifacts.analyze")
+        elif i == 0:
+            unplanned.append({"capability": "linux.artifacts.analyze", "reason": lx_why})
         doc_why = _usable(agents, tools, "document.metadata.analyze", "document.metadata")      # ONE task per item for PDF/OOXML/JPEG metadata (family == document)
         if doc_why is None:
             tasks.append(_task(f"{p}.docmeta", "document.metadata.analyze", ev, ["document.metadata"], OPEN, depends_on=[f"{p}.classify"],

@@ -167,3 +167,11 @@ All of the following run through the same planner/runtime/authorization/audit/re
 - JPEG: EXIF make/model/software/times and GPS. Zone-less EXIF times are recorded as observations, never placed on the timeline.
 - Rules: `pdf_active_content`, `pdf_embedded_file`, `pdf_multiple_eof`, `ooxml_macro_project`, `ooxml_external_reference`, `ooxml_embedded_objects`, `image_gps_present`, `doc_time_inconsistent`. Metadata times are the file's own claims.
 - Validation: FIXTURE only (`tests/fixtures/docfix.py`; no exiftool/qpdf comparison). The hostile-input fuzz found and fixed a real defect (zlib errors escaping from corrupt zip parts).
+
+## Linux text artifacts (Sprint 3, batch 2)
+
+`linux.artifacts` (in-process, <=8 MiB) + `LinuxArtifactsAgent` (`linux.artifacts.analyze`) replace the former auth-log-only task: ONE task per item (`{p}.authlog`, condition `family == linux_artifact`) covering `linux_auth_log` (delegated unchanged to the auth-log agent), `linux_passwd`, `linux_crontab` and `linux_shell_history`. Classification is by CONTENT (several consistent lines needed; a single line proves nothing).
+- Rules: `passwd_extra_uid0`, `passwd_inline_hash`, `passwd_odd_home`, `passwd_system_shell`; `cron_suspicious_command`; `history_{download_and_execute,encoded_payload,reverse_shell,anti_forensics,privilege_or_account_change,defense_evasion,persistence_edit}`. Command text is pattern-matched, never run; history can be edited and does not prove execution.
+- Secrets: password hashes are never returned; command text passes through `redact()` (passwords, tokens, Authorization headers, URL credentials AND URL query strings) and is truncated. An E2E asserts none of the fixture secrets reach the report (this caught a real leak of `?key=` query values, now fixed).
+- History times appear on the timeline only when the shell recorded them (`#epoch` / zsh extended). Validation: FIXTURE only.
+- Planner budget: `plan_investigation` refuses explicitly when the tasks exceed `MAX_TASKS_PER_REQUEST` (64) instead of truncating.

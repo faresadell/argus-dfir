@@ -72,7 +72,7 @@ class Planner(unittest.TestCase):
     def test_full_plan_has_the_true_dependency_order(self):
         req, plan = self.full()
         by = {t["node"]: t for t in req["tasks"]}
-        self.assertEqual([n for n in by if n.startswith("e0.")], ["e0.verify", "e0.describe", "e0.classify", "e0.pdf", "e0.pdfgraph", "e0.timeline", "e0.pcap", "e0.authlog", "e0.browser", "e0.extfs", "e0.malware"] + (["e0.tshark"] if shutil.which("tshark") else []) + (["e0.memory"] if os.environ.get("ARGUS_VOL3_DIR") else []) + ["e0.windows", "e0.docmeta", "e0.mmls", "e0.graph", "e0.partitions"]
+        self.assertEqual([n for n in by if n.startswith("e0.")], ["e0.verify", "e0.describe", "e0.classify", "e0.pdf", "e0.pdfgraph", "e0.timeline", "e0.pcap", "e0.browser", "e0.extfs", "e0.malware"] + (["e0.tshark"] if shutil.which("tshark") else []) + (["e0.memory"] if os.environ.get("ARGUS_VOL3_DIR") else []) + ["e0.windows", "e0.authlog", "e0.docmeta", "e0.mmls", "e0.graph", "e0.partitions"]
                          + [f"e0.fls{k}" for k in range(FLS_SLOTS)])
         self.assertEqual(by["e0.pdfgraph"]["depends_on"], ["e0.pdf"])
         self.assertEqual(by["e0.timeline"]["depends_on"], ["e0.pdfgraph"])

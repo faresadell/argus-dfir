@@ -10,9 +10,10 @@ SECTOR = 512
 _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"), (3, 8, b"MSWIN4.1"), (82, 8, b"FAT32   "), (54, 8, b"FAT16   "),
                   (54, 8, b"FAT12   "))
 EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
-                  "windows_lnk", "windows_prefetch", "memory_image", "office_document", "unknown")
+                  "windows_lnk", "windows_prefetch", "memory_image", "office_document", "linux_passwd", "linux_crontab", "linux_shell_history", "unknown")
 
 WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch")
+LINUX_TYPES = ("linux_auth_log", "linux_passwd", "linux_crontab", "linux_shell_history")
 DOCUMENT_TYPES = ("pdf", "office_document", "image")
 
 
@@ -63,7 +64,12 @@ def _sig(head: bytes, size: int):
         return "filesystem_image", "ext_superblock_magic", "ext2/3/4 superblock magic 0xEF53 at offset 1080"
     if head and b"\x00" not in head[:512] and len(_AUTH_LINE.findall(head)) >= 2:
         return "linux_auth_log", "auth_log_lines", "at least two syslog-style sshd/sudo/login lines in the first 2 KiB"
-    return None
+    return _linux_text(head)
+
+
+def _linux_text(head: bytes):
+    from .parsers import linuxart
+    return linuxart.detect(head)
 
 
 def classify_head(head: bytes, size: int) -> dict:
