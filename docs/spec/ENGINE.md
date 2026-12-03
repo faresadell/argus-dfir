@@ -186,3 +186,9 @@ All of the following run through the same planner/runtime/authorization/audit/re
 ## Correlation rules added (Sprint 3, batch 4)
 
 `deleted_file_matches_executable` (recovered deleted-file SHA-256 == executable evidence SHA-256, confidence 0.95), `download_then_deleted_name` (browser download name == deleted entry name; deliberately weak, 0.55), `dns_query_matches_browser_visit` (capture DNS qname == browser-history host, 0.7), and `shared_address_log_capture` now also takes IPv4 addresses named in flagged shell-history/cron commands. All require DIFFERENT evidence items and state what they do not establish. Validation: pure-function FIXTURE tests plus a REAL-TSK E2E (bare ext image + PE + Chromium-style history).
+
+## Network heuristics (Sprint 3, batch 5)
+
+`pcap_beaconing` (>= 6 TCP flows to one dst:port with start-time CV <= 0.10 and mean spacing >= 1 s; medium, confidence 0.55) and `dns_long_labels` (>= 10 distinct queries with >= 20-char first labels under one parent, or a single name with a >= 50-char label / >= 100 chars; confidence 0.5) in `parsers/netheur.py`. Both are heuristics and say so: regular polling and CDN/security-product names are common. FIXTURE validation (synthetic flows and a synthetic pcap through the real engine); no real capture was used.
+
+Not implemented and why: Windows 10 (v30) Prefetch and its MAM (Xpress-Huffman) compression: no reference decoder or real sample is available in this environment, so a decoder could only be checked against itself; the parser keeps rejecting these files with an explicit reason instead of guessing offsets.

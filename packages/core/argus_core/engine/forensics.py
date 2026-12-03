@@ -131,6 +131,15 @@ class PcapAgent(_ToolAgent):
                 continue
             seen.add(q["qname"])
             r.observation(f"DNS query for {q['qname']} (type {q['qtype']}) from {q['src']}", basis=[ref], data={"qname": q["qname"], "src": q["src"], "server": q["server"], "ts": q["ts"]})
+        from .parsers import netheur
+        for b in netheur.beacons(c["flows"])[:10]:
+            r.finding(f"Periodic connections: {b['src']} -> {b['dst']}:{b['dport']}, {b['connections']} connections about every {b['period_s']} s", basis=[ref], severity="medium", confidence=0.55,
+                      detail=f"Start times are regularly spaced (coefficient of variation {b['cv']}). Regular polling is normal for many legitimate clients (updates, monitoring); this alone does not show command-and-control.",
+                      data={"rule": "pcap_beaconing", **b})
+        for dc in netheur.dns_carriers([q["qname"] for q in c["dns"]])[:5]:
+            r.finding("DNS names that look like data carriers" + (f" under {dc['parent']}" if dc["parent"] else ""), basis=[ref], severity="medium", confidence=0.5,
+                      detail=f"{dc['distinct_queries']} distinct query name(s) with unusually long labels (e.g. {dc['sample'][0]}). CDNs and security products also generate such names; the content was not decoded.",
+                      data={"rule": "dns_long_labels", "kind": dc["kind"], "parent": dc["parent"], "distinct_queries": dc["distinct_queries"], "sample": dc["sample"]})
         for f in sorted(c["flows"], key=lambda x: -x["bytes"])[:25]:
             r.observation(f"{f['proto']} flow {f['src']}:{f['sport']} -> {f['dst']}:{f['dport']}, {f['packets']} packet(s), {f['bytes']} byte(s)", basis=[ref],
                           data={k: f[k] for k in ("proto", "src", "sport", "dst", "dport", "packets", "bytes", "first_ts", "last_ts")})

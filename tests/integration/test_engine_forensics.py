@@ -139,6 +139,23 @@ class Forensics(_Base):
         r = self.investigate(self.upload(LOG.encode(), "y.log"))
         self.assertEqual(self.call("GET", f"/v1/engine/requests/{r.json()['id']}/report", "alice").status_code, 422)
 
+    def test_beaconing_and_dns_carrier_heuristics_through_the_engine(self):
+        pk = []
+        for i in range(8):                                   # SYNs every 30 s from distinct source ports to one destination: a regular beacon
+            pk.append((T0 + 30 * i, _eth_ip(6, "10.0.0.5", "198.51.100.9", struct.pack(">HHIIBBHHH", 40000 + i, 443, 0, 0, 0x50, 2, 1000, 0, 0))))
+        for i in range(12):
+            name = ("a1b2c3d4e5f6g7h8i9j0%02d" % i).encode()
+            q = bytes([len(name)]) + name + b"\x01t\x04evil\x07example\x00"
+            pk.append((T0 + 1 + i, _eth_ip(17, "10.0.0.5", "10.0.0.1", struct.pack(">HHHH", 5300 + i, 53, 8 + 12 + len(q) + 4, 0) + struct.pack(">HHHHHH", i + 1, 0x100, 1, 0, 0, 0) + q + struct.pack(">HH", 1, 1))))
+        self.start()
+        ev = self.upload(make_pcap(sorted(pk, key=lambda x: x[0])), "b.pcap")
+        out, done, ts = self.run_investigation(ev)
+        self.assertEqual(done["status"], "completed")
+        fs = [f["data"] for f in ts["e0.pcap"]["result"]["result"]["items"] if f["kind"] == "finding"]
+        bc = [d for d in fs if d["rule"] == "pcap_beaconing"]
+        self.assertEqual([(d["dst"], d["dport"], d["connections"], d["period_s"]) for d in bc], [("198.51.100.9", 443, 8, 30.0)])
+        self.assertEqual([(d["parent"], d["distinct_queries"]) for d in fs if d["rule"] == "dns_long_labels"], [("evil.example", 12)])
+
     def test_browser_history_database_and_a_non_browser_sqlite(self):
         import sqlite3
         import tempfile
