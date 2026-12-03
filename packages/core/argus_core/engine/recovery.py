@@ -63,12 +63,15 @@ def parse_fls_deleted(stdout: bytes) -> tuple:
     return files, other
 
 
+MAX_PRESERVE = 10
+
+
 def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
-    def rec_tool(call, p: Mapping[str, Any]) -> Mapping[str, Any]:
+    def recover(call, p: Mapping[str, Any], preserve: bool) -> Mapping[str, Any]:
         fls, icat, ver = _bin("fls"), _bin("icat"), tsk_version()
         if not (fls and icat and ver):
             raise ToolFailed("fls/icat (The Sleuth Kit) are not available", code="tool_unavailable")
-        _in_case(svc, call, p["evidence_id"])
+        parent = _in_case(svc, call, p["evidence_id"])
         off = int(p.get("offset_sectors") or 0)
         oa = ["-o", str(off)] if off else []                                   # filesystem start (512-byte sectors) inside a partitioned disk image
         r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "disk.recover_deleted", MAX_IMAGE)
@@ -101,12 +104,21 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
                     continue
                 b = ic["stdout"]
                 head = b[:2048]
-                files.append({"inode": c["inode"], "path": c["path"], "bytes": len(b), "truncated": ic["truncated"], "sha256": hashlib.sha256(b).hexdigest(),
-                              "all_zero": len(b) > 0 and not any(b), "evidence_type": classify_head(head, len(b))["evidence_type"] if b else "empty"})
+                rec_f = {"inode": c["inode"], "path": c["path"], "bytes": len(b), "truncated": ic["truncated"], "sha256": hashlib.sha256(b).hexdigest(),
+                         "all_zero": len(b) > 0 and not any(b), "evidence_type": classify_head(head, len(b))["evidence_type"] if b else "empty"}
+                if preserve:
+                    rec_f.update(_preserve(svc, call, parent, b, rec_f, off, ver, sum(1 for f in files if f.get("derived_evidence_id"))))
+                files.append(rec_f)
         finally:
             shutil.rmtree(d, ignore_errors=True)
         return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": False, "tsk_version": ver, "files": files, "skipped": skipped,
                 "deleted_total": len(cands), "isolation": iso, "offset_sectors": off}
+
+    def rec_tool(call, p):
+        return recover(call, p, False)
+
+    def preserve_tool(call, p):
+        return recover(call, p, True)
 
     def state() -> tuple:
         v = tsk_version()
@@ -119,6 +131,34 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
                             "Content is not stored or executed; reallocated inodes are skipped.", REC_IN, OUT, frozenset({"filesystem.ext.inspect"}), _guard(rec_tool),
                             permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=300, availability=state,
                             restrictions={"reads_content": True, "network": "none", "shell": False, "max_bytes": MAX_IMAGE, "execution": "bounded subprocess"}))
+    tools.register(ToolSpec("disk.preserve_deleted", "Deleted-file content recovery with preservation (fls + icat)", "1.0.0",
+                            "As disk.recover_deleted, and additionally preserves each recovered file (<= 8 MiB, up to 10, not empty or all zero) as a NEW derived evidence item of the same case "
+                            "through the normal ingest path (hash, immutable object, custody, audit, provenance to the parent). Needs evidence.ingest, which the requester must hold.",
+                            REC_IN, OUT, frozenset({"filesystem.ext.inspect"}), _guard(preserve_tool), permissions=frozenset({"evidence.open_for_analysis", "evidence.ingest"}),
+                            evidence_params=("evidence_id",), timeout_s=300, availability=state,
+                            restrictions={"reads_content": True, "network": "none", "shell": False, "max_bytes": MAX_IMAGE, "execution": "bounded subprocess", "writes_derived_evidence": True}))
+
+
+def _preserve(svc: Any, call: Any, parent: Any, data: bytes, f: dict, off: int, ver: str, already: int) -> dict:
+    """Preserve ONE recovered file as derived evidence (see EvidenceService._ingest_derived_as). Never raises: a refusal is reported on the file."""
+    from ..errors import AuthorizationError, ValidationError
+    why = None
+    if f["truncated"]:
+        why = "content larger than the per-file limit: not preserved"
+    elif not data or f["all_zero"]:
+        why = "no recoverable content (empty or all zero bytes): not preserved"
+    elif already >= MAX_PRESERVE:
+        why = f"more than {MAX_PRESERVE} files: not preserved"
+    if why:
+        return {"preserved": False, "preserve_note": why}
+    name = os.path.basename(f["path"].replace("\\", "/")) or f"inode-{f['inode']}"
+    try:
+        rec, reused = svc._ingest_derived_as(f"engine:{call.requested_by}"[:120], parent.case_id, data, filename="recovered-" + name, parent=parent,
+                                             provenance={"method": f"The Sleuth Kit {ver} fls/icat (deleted file content)", "inode": f["inode"], "path": f["path"],
+                                                         "partition_offset_sectors": off, "derivation_key": f"icat:{off}:{f['inode']}", "recovered_by": "argus-engine"})
+    except (AuthorizationError, ValidationError) as e:
+        return {"preserved": False, "preserve_note": f"not preserved: {type(e).__name__}"}
+    return {"preserved": True, "derived_evidence_id": rec.id, "derived_reused": reused, "derived_sha256": rec.sha256}
 
 
 def add_recovery_findings(r, out: Mapping[str, Any], ev: str) -> None:
@@ -131,8 +171,11 @@ def add_recovery_findings(r, out: Mapping[str, Any], ev: str) -> None:
     for f in fs:
         ext = os.path.splitext(f["path"].lower())[1]
         b = [EvidenceRef(ev, out["evidence_sha256"], f"inode {f['inode']}")]
-        r.observation(f"deleted {f['path']}: {f['bytes']} byte(s), type {f['evidence_type']}, sha256 {f['sha256']}" + (", all zero bytes" if f["all_zero"] else ""), basis=b,
-                      data={"artifact": "deleted_file_content", **{k: f[k] for k in ("inode", "path", "bytes", "sha256", "evidence_type", "all_zero", "truncated")}})
+        pres = f" -> preserved as evidence {f['derived_evidence_id']}" + (" (already existed)" if f.get("derived_reused") else "") if f.get("preserved") else ""
+        r.observation(f"deleted {f['path']}: {f['bytes']} byte(s), type {f['evidence_type']}, sha256 {f['sha256']}" + (", all zero bytes" if f["all_zero"] else "") + pres, basis=b,
+                      data={"artifact": "deleted_file_content", **{k: f[k] for k in ("inode", "path", "bytes", "sha256", "evidence_type", "all_zero", "truncated")},
+                            **({"derived_evidence_id": f["derived_evidence_id"], "derived_reused": f["derived_reused"]} if f.get("preserved") else {}),
+                            **({"preserve_note": f["preserve_note"]} if f.get("preserve_note") else {})})
         if f["evidence_type"] == "executable":
             r.finding(f"Deleted file {f['path']} still holds executable content", basis=b, severity="medium", confidence=0.8,
                       detail=f"The inode content (sha256 {f['sha256']}) has an ELF/PE header. It was hashed and typed only; it was not executed or stored. The data may be partly overwritten.",
@@ -141,4 +184,6 @@ def add_recovery_findings(r, out: Mapping[str, Any], ev: str) -> None:
             r.finding(f"Deleted file {f['path']}: content type '{f['evidence_type']}' does not match its extension '{ext}'", basis=b, severity="low", confidence=0.6,
                       detail="Type detection uses the first bytes only; mismatches can come from renaming, overwritten blocks or an unsupported format.",
                       data={"rule": "deleted_type_mismatch", "inode": f["inode"], "path": f["path"], "detected": f["evidence_type"], "extension": ext})
-    r.warnings.append("deleted-file content is hashed and typed only: it is NOT preserved as an evidence artifact and may be partly or wholly overwritten (all-zero or mismatching data is reported as found)")
+    kept = sum(1 for f in fs if f.get("preserved"))
+    r.warnings.append(("deleted-file content: " + (f"{kept} file(s) preserved as derived evidence items; the rest are hashed and typed only" if kept else "hashed and typed only, NOT preserved as an evidence item"))
+                      + "; recovered data may be partly or wholly overwritten (all-zero or mismatching data is reported as found)")

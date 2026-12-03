@@ -447,7 +447,7 @@ class AnalysisAgent(Agent):
                                        timeout_s=min(adapter.limits.timeout_s * max(1, svc.job_max_attempts) + WORKER_WAIT_S + 60, 900.0)))
             perms.add(f"tool.invoke:analysis.{name}")
             if part:
-                perms.add("tool.invoke:disk.recover_deleted")
+                perms.update({"tool.invoke:disk.recover_deleted", "tool.invoke:disk.preserve_deleted", "evidence.ingest"})
             self._tool_for[cap] = f"analysis.{name}"
             if part:
                 self._partition_caps.add(cap)
@@ -498,13 +498,14 @@ class AnalysisAgent(Agent):
 
     def _recover(self, ctx: ExecutionContext, r: Result, ev: str) -> None:
         """Optional content triage of deleted files inside this partition (real fls/icat at the partition's start sector); only when the planner granted the tool."""
-        if "disk.recover_deleted" not in ctx.task.grant.tools or ctx.inputs.get("partition_start_sector") is None:
+        tool = "disk.preserve_deleted" if "disk.preserve_deleted" in ctx.task.grant.tools else "disk.recover_deleted"
+        if tool not in ctx.task.grant.tools or ctx.inputs.get("partition_start_sector") is None:
             r.warnings.append("deleted-file content triage was not run for this partition (tool not granted: TSK fls/icat unavailable or no partition offset)")
             return
         from .contracts import ToolFailed
         from .recovery import add_recovery_findings
         try:
-            add_recovery_findings(r, ctx.tools.invoke("disk.recover_deleted", {"evidence_id": ev, "offset_sectors": int(ctx.inputs["partition_start_sector"])}).output, ev)
+            add_recovery_findings(r, ctx.tools.invoke(tool, {"evidence_id": ev, "offset_sectors": int(ctx.inputs["partition_start_sector"])}).output, ev)
         except ToolFailed as e:
             r.warnings.append(f"deleted-file content triage not performed: {e}")
 

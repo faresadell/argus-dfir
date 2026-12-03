@@ -49,7 +49,7 @@ def _usable(agents: AgentRegistry, tools: ToolRegistry, cap: str, tool: str) -> 
     return None
 
 
-def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: ToolRegistry) -> tuple:
+def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: ToolRegistry, preserve_recovered: bool = False) -> tuple:
     """(engine request dict, plan description). Raises ValidationError for a bad evidence list or when not even integrity/classification can be planned."""
     if not isinstance(evidence_ids, list) or not 1 <= len(evidence_ids) <= MAX_EVIDENCE or len(set(evidence_ids)) != len(evidence_ids):
         raise ValidationError(f"evidence_ids must be 1..{MAX_EVIDENCE} distinct evidence ids")
@@ -140,6 +140,15 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
         items.append({"evidence_id": ev, "node_prefix": p, "planned_capabilities": planned})
     if base["evidence.describe"]:
         unplanned.append({"capability": "evidence.describe", "reason": base["evidence.describe"]})
+    if preserve_recovered:                                   # explicit opt-in: recovered deleted-file content becomes NEW derived evidence (needs evidence.ingest, re-checked at run time)
+        swapped = 0
+        for t in tasks:
+            if "disk.recover_deleted" in t["tools"] and tools.get("disk.preserve_deleted") is not None and tools.status("disk.preserve_deleted")["status"] in ("available", "degraded"):
+                t["tools"] = [x if x != "disk.recover_deleted" else "disk.preserve_deleted" for x in t["tools"]]
+                t["permissions"] = list(t["permissions"]) + ["evidence.ingest"]
+                swapped += 1
+        if not swapped:
+            unplanned.append({"capability": "deleted-file preservation", "reason": "no task can recover deleted-file content here (The Sleuth Kit fls/icat unavailable or no filesystem/partition evidence): nothing will be preserved"})
     from .contracts import MAX_TASKS_PER_REQUEST
     if len(tasks) > MAX_TASKS_PER_REQUEST:                   # explicit, never a silent truncation: with every optional tool enabled one item needs more tasks than 3 items allow
         per = len(tasks) // len(evidence_ids)

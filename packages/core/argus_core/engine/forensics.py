@@ -321,7 +321,7 @@ class ExtFsAgent(_ToolAgent):
     spec = AgentSpec("filesystem.ext.agent", "ext Filesystem Agent", "1.0.0",
                      "Identifies and describes an ext2/3/4 filesystem image from its superblock: geometry, UUID, label, features, state and recorded mkfs/mount/write times.",
                      (CapabilitySpec("filesystem.ext.inspect", "Superblock metadata of an ext2/3/4 filesystem image", _IN, SUM_OUT, timeout_s=60),),
-                     frozenset({"tool.invoke:filesystem.ext_superblock", "tool.invoke:disk.recover_deleted", "evidence.open_for_analysis"}))
+                     frozenset({"tool.invoke:filesystem.ext_superblock", "tool.invoke:disk.recover_deleted", "tool.invoke:disk.preserve_deleted", "evidence.open_for_analysis", "evidence.ingest"}))
 
     def run(self, ctx: ExecutionContext) -> Result:
         ev = ctx.inputs["evidence_id"]
@@ -346,7 +346,7 @@ class ExtFsAgent(_ToolAgent):
         if rs["status"] == AVAILABLE:
             try:
                 from .recovery import add_recovery_findings
-                add_recovery_findings(r, ctx.tools.invoke("disk.recover_deleted", {"evidence_id": ev}).output, ev)
+                add_recovery_findings(r, ctx.tools.invoke("disk.preserve_deleted" if "disk.preserve_deleted" in ctx.task.grant.tools else "disk.recover_deleted", {"evidence_id": ev}).output, ev)
             except ToolFailed as e:                                         # a partitioned image etc.: reported, never hidden
                 r.warnings.append(f"deleted-file content triage not performed: {e}")
         else:

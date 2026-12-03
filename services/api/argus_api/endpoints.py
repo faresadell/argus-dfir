@@ -521,7 +521,7 @@ def h_engine_submit(c: Ctx):
 
 
 def h_engine_investigate(c: Ctx):
-    return S.EngineInvestigationOut.model_validate(c.svc.submit_investigation(c.principal, c.params["case_id"], list(c.body.evidence_ids))).model_dump(mode="json")
+    return S.EngineInvestigationOut.model_validate(c.svc.submit_investigation(c.principal, c.params["case_id"], list(c.body.evidence_ids), preserve_recovered=bool(c.body.preserve_recovered_files))).model_dump(mode="json")
 
 
 def h_engine_report(c: Ctx):

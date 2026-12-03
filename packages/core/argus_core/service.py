@@ -4,12 +4,14 @@ from __future__ import annotations
 import functools
 import dataclasses
 import hashlib
+import io
 import inspect
 import logging
 import os
 import re
 import shutil
 import tempfile
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -67,6 +69,9 @@ def sanitize_filename(name: str) -> str:
     if base in ("", ".", ".."):
         return "unnamed"
     return base[:255]
+
+
+_DERIVED_LOCK = threading.Lock()
 
 
 class EvidenceService:
@@ -221,7 +226,40 @@ class EvidenceService:
                source_description: str = "", acquisition: Optional[dict] = None,
                declared_sha256: Optional[str] = None, declared_size: Optional[int] = None,
                max_bytes: Optional[int] = None) -> EvidenceRecord:
-        actor = principal.actor_id
+        return self._ingest_as(principal.actor_id, case_id, source, original_filename=original_filename, source_description=source_description,
+                               acquisition=acquisition, declared_sha256=declared_sha256, declared_size=declared_size, max_bytes=max_bytes)
+
+    def _ingest_derived_as(self, actor: str, case_id: str, data: bytes, *, filename: str, parent: EvidenceRecord, provenance: dict) -> tuple:
+        """Preserve bytes DERIVED from an existing evidence item (e.g. recovered deleted-file content) as a NEW evidence item of the same case, through the
+        normal ingest path (streamed hash, immutable object, read-back check, custody + audit). The actor is re-checked NOW for evidence.ingest and case
+        membership; the parent must be in the same case. Idempotent: the same derived content from the same parent/provenance key returns the existing item.
+        -> (EvidenceRecord, reused: bool)."""
+        self._actor_may(actor[len("engine:"):] if actor.startswith("engine:") else actor, Permission.EVIDENCE_INGEST, case_id)       # the user the engine acts for, re-read now
+        if parent.case_id != case_id:
+            raise AuthorizationError("parent evidence is not in this case")
+        if not data:
+            raise ValidationError("nothing to preserve")
+        digest = hashlib.sha256(data).hexdigest()
+        key = provenance.get("derivation_key")
+        with _DERIVED_LOCK:                               # check-then-ingest must be atomic within this process (two tasks can recover the same file at once)
+            return self._ingest_derived_locked(actor, case_id, data, digest, key, filename, parent, provenance)
+
+    def _ingest_derived_locked(self, actor, case_id, data, digest, key, filename, parent, provenance) -> tuple:
+        for rec in self.repo.list_evidence(case_id):
+            a = rec.acquisition or {}
+            if rec.sha256 == digest and a.get("derived_from") == parent.id and a.get("derivation_key") == key:
+                return rec, True
+        acq = {"derived": True, "derived_from": parent.id, "parent_sha256": parent.sha256, **provenance}
+        rec = self._ingest_as(actor, case_id, io.BytesIO(data), original_filename=filename, source_description=f"Derived from evidence {parent.id}: {provenance.get('method', 'derivation')}",
+                              acquisition=acq, declared_sha256=digest, declared_size=len(data), max_bytes=len(data))
+        self._anchor(self.repo.append_audit(self.clock(), actor, "derived_evidence_ingested", "evidence", rec.id,
+                                            {"parent": parent.id, "sha256": digest, "size": len(data), "method": provenance.get("method"), "derivation_key": key}))
+        return rec, False
+
+    def _ingest_as(self, actor: str, case_id: str, source, *, original_filename: Optional[str] = None,
+                   source_description: str = "", acquisition: Optional[dict] = None,
+                   declared_sha256: Optional[str] = None, declared_size: Optional[int] = None,
+                   max_bytes: Optional[int] = None) -> EvidenceRecord:
         self.repo.get_case(case_id)  # NotFoundError if unknown
         if original_filename is None:
             original_filename = os.path.basename(os.fspath(source)) if not hasattr(source, "read") else "unnamed"
@@ -893,16 +931,16 @@ class EvidenceService:
         return {"id": tool_id, "version": spec.version, **tools.status(tool_id)}
 
     @requires(Permission.ENGINE_SUBMIT, "case", "case_id")
-    def submit_investigation(self, principal: Principal, case_id: str, evidence_ids: list) -> dict:
+    def submit_investigation(self, principal: Principal, case_id: str, evidence_ids: list, preserve_recovered: bool = False) -> dict:
         """One call, one request: plans an evidence-aware task graph for the given evidence of THIS case (see engine/investigate.py) and submits it through
         the normal path (same validation, scope, grants and authorization as any request). Returns the recorded request plus the `plan`
         (what was planned and what could not be, with reasons)."""
         from .engine.investigate import plan_investigation
         agents, tools = self.engine_registries()
-        request, plan = plan_investigation(evidence_ids, agents=agents, tools=tools)
+        request, plan = plan_investigation(evidence_ids, agents=agents, tools=tools, preserve_recovered=preserve_recovered)
         rec = self.submit_engine_request(principal, case_id, request)
         self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_investigation_planned", "engine_request", rec["id"],
-                                            {"evidence": len(evidence_ids), "tasks": plan["task_count"], "unplanned": [u["capability"] for u in plan["unplanned"]]}))
+                                            {"evidence": len(evidence_ids), "tasks": plan["task_count"], "preserve_recovered": bool(preserve_recovered), "unplanned": [u["capability"] for u in plan["unplanned"]]}))
         return {**rec, "plan": plan}
 
     @requires(Permission.ENGINE_SUBMIT, "case", "case_id")

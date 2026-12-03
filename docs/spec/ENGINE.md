@@ -180,7 +180,7 @@ All of the following run through the same planner/runtime/authorization/audit/re
 
 `disk.recover_deleted` (REAL `fls -r -d -p` + `icat -r`, via `run_bounded` over a private 0700 copy of the verified bytes) is an optional companion of the `filesystem.ext_superblock` task (`EXTRA_TOOLS`; granted only while TSK is usable, so no extra planner task). For a filesystem image (bare, or a partition of a disk image via `-o <start sector>`) it reads up to 25 deleted regular files (<= 8 MiB each) in memory and keeps only sha256, size, detected type and an all-zero flag. Rules: `deleted_executable_content` (medium), `deleted_type_mismatch` (low).
 - Reallocated inodes are skipped (icat would return another file's data). For a partitioned disk image the tool is an optional companion of each `{p}.fls{k}` task (granted only while TSK is usable) and runs at that partition's start sector taken from the graph's partition artifact.
-- NOT implemented: storing recovered bytes as a derived evidence artifact with custody, carving, journal replay, NTFS/FAT-specific handling beyond what `fls`/`icat` do on the same image.
+- NOT implemented: carving, journal replay, NTFS/FAT-specific handling beyond what `fls`/`icat` do on the same image.
 - Validation: REAL TSK + mke2fs/debugfs ground truth (the recovered sha256 equals the bytes the test wrote); parser units use FIXTURE text.
 
 ## Correlation rules added (Sprint 3, batch 4)
@@ -194,3 +194,12 @@ All of the following run through the same planner/runtime/authorization/audit/re
 Not implemented and why: Windows 10 (v30) Prefetch and its MAM (Xpress-Huffman) compression: no reference decoder or real sample is available in this environment, so a decoder could only be checked against itself; the parser keeps rejecting these files with an explicit reason instead of guessing offsets.
 
 Update (batch 6): partitioned-disk deleted-content triage is implemented as described above and validated with REAL TSK on an MBR disk image whose ground truth (the written bytes' sha256) matched.
+
+## Preserving recovered content as derived evidence (Sprint 3, batch 7)
+
+Opt-in per request: `POST /v1/cases/{case}/engine/investigations` with `"preserve_recovered_files": true`. The planner then grants `disk.preserve_deleted` (instead of `disk.recover_deleted`) and the delegated permission `evidence.ingest` ONLY to the tasks that can recover content; the requester must hold that permission or the request is refused at planning.
+- Each recovered file (<= 8 MiB, at most 10 per task, not empty, not all zero, not truncated) is ingested as a NEW evidence item of the SAME case through the normal ingest path (`EvidenceService._ingest_as`: streamed hash, immutable object, read-back check, custody event, audit). Actor on the records: `engine:user:<requester>`; the requester's `evidence.ingest` right and case membership are re-read at run time (`_actor_may`).
+- Provenance in `acquisition`: `derived`, `derived_from` (parent evidence id), `parent_sha256`, method (TSK version), inode, path, partition start sector, `derivation_key`. A second audit event `derived_evidence_ingested` names the parent. The parent is never modified.
+- Idempotent per (parent, content sha256, derivation key); the check-and-ingest is atomic within a process (`_DERIVED_LOCK`). NOT covered: two separate engine processes ingesting the same file at the same instant (a database uniqueness constraint would be needed).
+- A preserved file is ordinary evidence: it can be investigated in a later request (classification, executable triage, YARA...). Chaining inside one request is not done.
+- Without the flag nothing is ingested (tested). Validation: REAL TSK on an MBR+ext4 image (preserved sha256 == bytes written, custody chain verifies, provenance fields, idempotence, re-investigation classifies the PE) plus service-level tests of authorization, cross-case refusal and idempotence.

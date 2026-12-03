@@ -515,6 +515,7 @@ REQUEST_MODELS.append(EngineRequestIn)
 
 class EngineInvestigationIn(In):
     evidence_ids: list[str] = Field(min_length=1, max_length=3, description="Evidence of THIS case to investigate (1..3); the engine plans the analyses from each item's type")
+    preserve_recovered_files: bool = Field(default=False, description="Opt in: content recovered from deleted files is preserved as NEW derived evidence items of this case (needs the evidence.ingest permission)")
 
 
 REQUEST_MODELS.append(EngineInvestigationIn)

@@ -102,6 +102,50 @@ class Deleted(_ti.Investigate):
         self.assertEqual(next(c for c in rep["correlations"] if c["rule"] == "deleted_file_matches_executable")["confidence"], 0.95)
         self.assertIn("deleted_executable_content", {f["rule"] for f in rep["findings"]})
 
+    def _inv(self, *ev, preserve=False):
+        r = self.call("POST", f"/v1/cases/{self.case}/engine/investigations", "alice", json={"evidence_ids": list(ev), "preserve_recovered_files": preserve})
+        self.assertEqual(r.status_code, 202, r.text)
+        done = self.runner().run_request(r.json()["id"])
+        return r.json(), done, self.tasks_of(r.json()["id"])
+
+    def _evidence(self):
+        return {e["id"]: e for e in self.call("GET", f"/v1/cases/{self.case}/evidence", "alice").json()}
+
+    @unittest.skipUnless(_tp.HAVE_TSK and HAVE_EXT, "needs real TSK (mmls/fls/icat) and mke2fs/debugfs: NOT run")
+    def test_opt_in_preservation_creates_derived_evidence_with_custody_and_provenance(self):
+        payload, note = _tm.build_pe(["CreateFileA", "ExitProcess"]), b"n" * 200
+        files = {"docs/keep.txt": (b"kept\n" * 30, T - 5000), "tools/payload.exe": (payload, T - 4000), "tools/notes.txt": (note, T - 3000)}
+        with tempfile.TemporaryDirectory() as d:
+            img = sf.make_ext_image(Path(d) / "p.img", files, delete=("tools/payload.exe", "tools/notes.txt")).read_bytes()
+        disk = fx.disk(fx.mbr([fx.ent(0x80, 0x83, fx.P1, len(img) // 512)]), {fx.P1: img}) + os.urandom(48)
+        self.start()
+        ev = self.upload(disk, "preserve.img")
+        before = self._evidence()
+        self._inv(ev)                                                                                     # WITHOUT the opt-in nothing is ingested
+        self.assertEqual(set(self._evidence()), set(before))
+        out, done, ts = self._inv(ev, preserve=True)
+        self.assertEqual(done["status"], "completed")
+        new = {i: e for i, e in self._evidence().items() if i not in before}
+        self.assertEqual(sorted(e["sha256"] for e in new.values()), sorted([hashlib.sha256(payload).hexdigest(), hashlib.sha256(note).hexdigest()]))   # ground truth bytes
+        pe = next(e for e in new.values() if e["sha256"] == hashlib.sha256(payload).hexdigest())
+        self.assertEqual(pe["original_filename"], "recovered-payload.exe")
+        acq = pe["acquisition"]
+        self.assertTrue(acq["derived"] and acq["derived_from"] == ev and acq["parent_sha256"] == hashlib.sha256(disk).hexdigest())
+        self.assertEqual((acq["path"], acq["partition_offset_sectors"]), ("tools/payload.exe", fx.P1))
+        self.assertEqual(self.call("GET", f"/v1/evidence/{ev}", "alice").json()["sha256"], hashlib.sha256(disk).hexdigest())      # the original is untouched
+        cust = self.call("GET", f"/v1/evidence/{pe['id']}/custody", "alice").json()
+        self.assertTrue(cust and all(c["actor"].startswith("engine:user:") for c in cust), cust)                                  # custody names the engine acting for the examiner
+        self.assertTrue(self.call("GET", f"/v1/evidence/{pe['id']}/custody/verification", "alice").json()["ok"])
+        fls = ts["e0.fls0"]["result"]["result"]
+        rec = {i["data"]["path"]: i["data"] for i in fls["items"] if i["kind"] == "observation" and i["data"].get("artifact") == "deleted_file_content"}
+        self.assertEqual(rec["tools/payload.exe"]["derived_evidence_id"], pe["id"])
+        self.assertTrue(any("preserved as derived evidence" in w for w in fls["warnings"]))
+        n_before = len(self._evidence())
+        self._inv(ev, preserve=True)                                                                      # idempotent: the same content from the same parent is not ingested twice
+        self.assertEqual(len(self._evidence()), n_before)
+        out2, done2, ts2 = self._inv(pe["id"])                                                            # the preserved file is ordinary evidence: it can be investigated
+        self.assertEqual(ts2["e0.classify"]["result"]["result"]["output"]["evidence_type"], "executable")
+
 
 for _n in [n for n in dir(_ti.Investigate) if n.startswith("test_") and n not in Deleted.__dict__]:
     setattr(Deleted, _n, None)
