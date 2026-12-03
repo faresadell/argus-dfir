@@ -178,9 +178,9 @@ All of the following run through the same planner/runtime/authorization/audit/re
 
 ## Deleted-file content triage (Sprint 3, batch 3)
 
-`disk.recover_deleted` (REAL `fls -r -d -p` + `icat -r`, via `run_bounded` over a private 0700 copy of the verified bytes) is an optional companion of the `filesystem.ext_superblock` task (`EXTRA_TOOLS`; granted only while TSK is usable, so no extra planner task). For a BARE filesystem image it reads up to 25 deleted regular files (<= 8 MiB each) in memory and keeps only sha256, size, detected type and an all-zero flag. Rules: `deleted_executable_content` (medium), `deleted_type_mismatch` (low).
-- Reallocated inodes are skipped (icat would return another file's data). A partitioned disk image is reported as "not handled here" (the partition pipeline lists deleted entries as metadata only).
-- NOT implemented: storing recovered bytes as a derived evidence artifact with custody, carving, journal replay, recovery from partitioned disks, NTFS/FAT-specific handling beyond what `fls`/`icat` do on the same image.
+`disk.recover_deleted` (REAL `fls -r -d -p` + `icat -r`, via `run_bounded` over a private 0700 copy of the verified bytes) is an optional companion of the `filesystem.ext_superblock` task (`EXTRA_TOOLS`; granted only while TSK is usable, so no extra planner task). For a filesystem image (bare, or a partition of a disk image via `-o <start sector>`) it reads up to 25 deleted regular files (<= 8 MiB each) in memory and keeps only sha256, size, detected type and an all-zero flag. Rules: `deleted_executable_content` (medium), `deleted_type_mismatch` (low).
+- Reallocated inodes are skipped (icat would return another file's data). For a partitioned disk image the tool is an optional companion of each `{p}.fls{k}` task (granted only while TSK is usable) and runs at that partition's start sector taken from the graph's partition artifact.
+- NOT implemented: storing recovered bytes as a derived evidence artifact with custody, carving, journal replay, NTFS/FAT-specific handling beyond what `fls`/`icat` do on the same image.
 - Validation: REAL TSK + mke2fs/debugfs ground truth (the recovered sha256 equals the bytes the test wrote); parser units use FIXTURE text.
 
 ## Correlation rules added (Sprint 3, batch 4)
@@ -192,3 +192,5 @@ All of the following run through the same planner/runtime/authorization/audit/re
 `pcap_beaconing` (>= 6 TCP flows to one dst:port with start-time CV <= 0.10 and mean spacing >= 1 s; medium, confidence 0.55) and `dns_long_labels` (>= 10 distinct queries with >= 20-char first labels under one parent, or a single name with a >= 50-char label / >= 100 chars; confidence 0.5) in `parsers/netheur.py`. Both are heuristics and say so: regular polling and CDN/security-product names are common. FIXTURE validation (synthetic flows and a synthetic pcap through the real engine); no real capture was used.
 
 Not implemented and why: Windows 10 (v30) Prefetch and its MAM (Xpress-Huffman) compression: no reference decoder or real sample is available in this environment, so a decoder could only be checked against itself; the parser keeps rejecting these files with an explicit reason instead of guessing offsets.
+
+Update (batch 6): partitioned-disk deleted-content triage is implemented as described above and validated with REAL TSK on an MBR disk image whose ground truth (the written bytes' sha256) matched.

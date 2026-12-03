@@ -130,8 +130,9 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
                                input_refs={"graph_run_id": {"node": f"{p}.graph", "path": "/output/run_id"}}))
             for k in range(FLS_SLOTS):
                 ref = {"node": f"{p}.partitions", "path": f"/output/partitions/{k}/artifact_id"}
-                tasks.append(_task(f"{p}.fls{k}", "disk.partition.entries.list", ev, ["analysis.sleuthkit_fls_partition"], OPEN,
-                                   depends_on=[f"{p}.partitions"], input_refs={"partition_artifact_id": ref},
+                rec = ["disk.recover_deleted"] if tools.get("disk.recover_deleted") is not None and tools.status("disk.recover_deleted")["status"] in ("available", "degraded") else []
+                tasks.append(_task(f"{p}.fls{k}", "disk.partition.entries.list", ev, ["analysis.sleuthkit_fls_partition", *rec], OPEN,
+                                   depends_on=[f"{p}.partitions"], input_refs={"partition_artifact_id": ref, "partition_start_sector": {"node": f"{p}.partitions", "path": f"/output/partitions/{k}/start_sector"}},
                                    condition={"node": f"{p}.partitions", "path": f"/output/partitions/{k}/artifact_id", "exists": True}))
             planned += [c for c, _ in chain]
         elif i == 0:

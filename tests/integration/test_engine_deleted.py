@@ -23,7 +23,8 @@ T = sf.EXT_FAKE_TIME
 class Deleted(_ti.Investigate):
     @unittest.skipUnless(_tp.HAVE_TSK and HAVE_EXT, "needs real TSK (mmls/fls) and mke2fs/debugfs: NOT run")
     def test_deleted_files_listed_with_metadata_and_no_content_recovery(self):
-        files = {"docs/keep.txt": (b"kept\n" * 30, T - 5000), "tools/payload.exe": (b"MZ" + os.urandom(400), T - 4000), "tools/notes.txt": (b"n" * 200, T - 3000)}
+        payload, note = b"MZ" + os.urandom(400), b"n" * 200
+        files = {"docs/keep.txt": (b"kept\n" * 30, T - 5000), "tools/payload.exe": (payload, T - 4000), "tools/notes.txt": (note, T - 3000)}
         with tempfile.TemporaryDirectory() as d:
             img = sf.make_ext_image(Path(d) / "p.img", files, delete=("tools/payload.exe", "tools/notes.txt")).read_bytes()
         n = len(img) // 512
@@ -44,7 +45,11 @@ class Deleted(_ti.Investigate):
         self.assertEqual((obs["/tools/payload.exe"]["size"], obs["/tools/notes.txt"]["size"]), (402, 200))
         self.assertNotIn("/docs/keep.txt", obs)                                                                           # the kept file is not reported as deleted
         self.assertTrue(any(e["kind"] == "fs.deleted_inode_change" for e in fls["timeline"]))
-        self.assertTrue(any("content recovery is NOT implemented" in w for w in fls["warnings"]))
+        self.assertTrue(any("metadata from fls" in w for w in fls["warnings"]))
+        rec = {i["data"]["path"]: i["data"] for i in fls["items"] if i["kind"] == "observation" and i["data"].get("artifact") == "deleted_file_content"}      # partitioned disk: fls/icat run at the partition offset
+        self.assertEqual(set(rec), {"tools/payload.exe", "tools/notes.txt"})
+        self.assertEqual(rec["tools/notes.txt"]["sha256"], hashlib.sha256(note).hexdigest())                                  # ground truth: the bytes the test wrote
+        self.assertEqual(rec["tools/payload.exe"]["sha256"], hashlib.sha256(payload).hexdigest())
         self.assertTrue(all(f["basis"] for f in fls["items"] if f["kind"] == "finding"))
 
     @unittest.skipUnless(_tp.HAVE_TSK and HAVE_EXT, "needs real TSK (fls/icat) and mke2fs/debugfs: NOT run")

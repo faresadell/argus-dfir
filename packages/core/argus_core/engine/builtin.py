@@ -56,7 +56,8 @@ STAMPS_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "count": {"type"
                   ["evidence_id", "evidence_sha256", "count", "truncated", "graph_run_id", "timestamps"])
 MAX_TIMESTAMPS = 200
 ANALYSIS_IN = _obj({"evidence_id": _ID}, ["evidence_id"])
-ANALYSIS_PART_IN = _obj({"evidence_id": _ID, "partition_artifact_id": {"type": "string", "minLength": 1, "maxLength": 128}},
+ANALYSIS_PART_IN = _obj({"evidence_id": _ID, "partition_artifact_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                         "partition_start_sector": {"type": "integer", "minimum": 0, "maximum": 4294967295}},
                         ["evidence_id", "partition_artifact_id"])
 DISCOVER_IN = _obj({"evidence_id": _ID, "graph_run_id": {"type": "string", "minLength": 1, "maxLength": 128}}, ["evidence_id"])
 GRAPH_IN = _obj({"evidence_id": _ID}, ["evidence_id"])
@@ -445,6 +446,8 @@ class AnalysisAgent(Agent):
                                              **({"partition_artifact_id": {"type": "string"}} if part else {})}, ["run_id", "tool", "observation_count"]),
                                        timeout_s=min(adapter.limits.timeout_s * max(1, svc.job_max_attempts) + WORKER_WAIT_S + 60, 900.0)))
             perms.add(f"tool.invoke:analysis.{name}")
+            if part:
+                perms.add("tool.invoke:disk.recover_deleted")
             self._tool_for[cap] = f"analysis.{name}"
             if part:
                 self._partition_caps.add(cap)
@@ -486,11 +489,24 @@ class AnalysisAgent(Agent):
             r.observation(f"{o['kind']}: {o['key']}", basis=[ref], data={"kind": o["kind"], "key": o["key"], "value": o["value"]})
         if cap == "disk.partition.entries.list":
             self._deleted_entries(r, out, ev, ref)
+            self._recover(ctx, r, ev)
         if out["truncated"]:
             r.warnings.append(f"only the first {MAX_OBS} of {out['observation_count']} observations are included; the full set is in analysis run {out['run_id']}")
         if out["evidence_sha256_before"] != out["evidence_sha256_after"]:
             r.warnings.append("evidence hash differs before/after the run")
         return r
+
+    def _recover(self, ctx: ExecutionContext, r: Result, ev: str) -> None:
+        """Optional content triage of deleted files inside this partition (real fls/icat at the partition's start sector); only when the planner granted the tool."""
+        if "disk.recover_deleted" not in ctx.task.grant.tools or ctx.inputs.get("partition_start_sector") is None:
+            r.warnings.append("deleted-file content triage was not run for this partition (tool not granted: TSK fls/icat unavailable or no partition offset)")
+            return
+        from .contracts import ToolFailed
+        from .recovery import add_recovery_findings
+        try:
+            add_recovery_findings(r, ctx.tools.invoke("disk.recover_deleted", {"evidence_id": ev, "offset_sectors": int(ctx.inputs["partition_start_sector"])}).output, ev)
+        except ToolFailed as e:
+            r.warnings.append(f"deleted-file content triage not performed: {e}")
 
     def _deleted_entries(self, r: Result, out: Mapping[str, Any], ev: str, ref: EvidenceRef) -> None:
         """Deleted-file METADATA from the real `fls` listing (names whose directory entry is unallocated). No content is read or recovered."""
@@ -525,7 +541,7 @@ class AnalysisAgent(Agent):
                                      source_field=f"fls:ctime:{e['inode']}", data={"path": e["path"], "inode": e["inode"]})
                 except ValidationError:
                     pass
-        r.warnings.append("deleted-file analysis is metadata only (fls): file content recovery is NOT implemented; an inode change time can reflect the deletion but also other changes")
+        r.warnings.append("the deleted-entry listing is metadata from fls (content triage, when run, is reported separately and stores nothing); an inode change time can reflect the deletion but also other changes")
 
     def _discover(self, ctx: ExecutionContext, tool: str, ev: str) -> Result:
         args = {"evidence_id": ev, **({"graph_run_id": ctx.inputs["graph_run_id"]} if ctx.inputs.get("graph_run_id") else {})}

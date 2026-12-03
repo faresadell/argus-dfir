@@ -14,7 +14,7 @@ from typing import Any, Mapping, Optional
 from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
 from .classify import classify_head
 from .contracts import ToolFailed
-from .forensics import _ANY, _IN
+from .forensics import _ANY
 from .sandboxed import run_bounded
 from .tools import AVAILABLE, UNAVAILABLE, ToolRegistry, ToolSpec
 
@@ -22,8 +22,9 @@ MAX_IMAGE = 64 * 1024 * 1024
 MAX_FILES = 25
 MAX_FILE_BYTES = 8 * 1024 * 1024
 _LINE = re.compile(rb"^([a-zA-Z\-])/([a-zA-Z\-]) \* (\d{1,20})(\(realloc\))?:\t(.*)$", re.S)
+REC_IN = _obj({"evidence_id": _ID, "offset_sectors": {"type": "integer", "minimum": 0, "maximum": 4294967295}}, ["evidence_id"])
 OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "tsk_version": {"type": "string"}, "files": {"type": "array"},
-            "skipped": {"type": "array"}, "deleted_total": {"type": "integer"}, "isolation": _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", "tsk_version", "files", "skipped", "deleted_total", "isolation"])
+            "skipped": {"type": "array"}, "deleted_total": {"type": "integer"}, "isolation": _ANY, "offset_sectors": {"type": "integer"}}, ["evidence_id", "evidence_sha256", "input_truncated", "tsk_version", "files", "skipped", "deleted_total", "isolation"])
 EXT_TYPES = {".exe": "executable", ".dll": "executable", ".scr": "executable", ".elf": "executable", ".jpg": "image", ".jpeg": "image", ".png": "image", ".pdf": "pdf",
              ".docx": "office_document", ".xlsx": "office_document", ".pptx": "office_document", ".pcap": "pcap", ".db": "sqlite_db", ".sqlite": "sqlite_db"}
 
@@ -68,6 +69,8 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
         if not (fls and icat and ver):
             raise ToolFailed("fls/icat (The Sleuth Kit) are not available", code="tool_unavailable")
         _in_case(svc, call, p["evidence_id"])
+        off = int(p.get("offset_sectors") or 0)
+        oa = ["-o", str(off)] if off else []                                   # filesystem start (512-byte sectors) inside a partitioned disk image
         r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "disk.recover_deleted", MAX_IMAGE)
         if r["truncated"]:
             raise ToolFailed("image larger than the 64 MiB analysis limit: not analysed", code="input_too_large")
@@ -77,9 +80,9 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
             img = os.path.join(d, "image.bin")
             with open(img, "wb") as f:
                 f.write(r["data"])
-            ls = run_bounded([fls, "-r", "-d", "-p", img], timeout_s=60)
+            ls = run_bounded([fls, "-r", "-d", "-p", *oa, img], timeout_s=60)
             if ls["timed_out"] or ls["exit_code"] != 0:
-                raise ToolFailed("fls could not read the image as a bare filesystem (a partitioned disk image is not handled here): "
+                raise ToolFailed("fls could not read the filesystem at this offset: "
                                  + ls["stderr"].decode("utf-8", "replace")[:120], code="unsupported_input")
             cands, other = parse_fls_deleted(ls["stdout"])
             files: list = []
@@ -92,7 +95,7 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
                 if len(files) >= MAX_FILES:
                     skipped.append({"inode": c["inode"], "path": c["path"], "reason": f"more than {MAX_FILES} deleted files: not read"})
                     continue
-                ic = run_bounded([icat, "-r", img, str(c["inode"])], timeout_s=30, max_out=MAX_FILE_BYTES)
+                ic = run_bounded([icat, "-r", *oa, img, str(c["inode"])], timeout_s=30, max_out=MAX_FILE_BYTES)
                 if ic["timed_out"] or ic["exit_code"] != 0:
                     skipped.append({"inode": c["inode"], "path": c["path"], "reason": "icat failed: " + ic["stderr"].decode("utf-8", "replace")[:80]})
                     continue
@@ -103,7 +106,7 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
         finally:
             shutil.rmtree(d, ignore_errors=True)
         return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": False, "tsk_version": ver, "files": files, "skipped": skipped,
-                "deleted_total": len(cands), "isolation": iso}
+                "deleted_total": len(cands), "isolation": iso, "offset_sectors": off}
 
     def state() -> tuple:
         v = tsk_version()
@@ -113,7 +116,7 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
 
     tools.register(ToolSpec("disk.recover_deleted", "Deleted-file content triage (fls + icat)", "1.0.0",
                             "Real fls/icat over a private copy of a bare filesystem image: for up to 25 deleted regular files returns sha256, size, detected type and zero-fill only. "
-                            "Content is not stored or executed; reallocated inodes are skipped.", _IN, OUT, frozenset({"filesystem.ext.inspect"}), _guard(rec_tool),
+                            "Content is not stored or executed; reallocated inodes are skipped.", REC_IN, OUT, frozenset({"filesystem.ext.inspect"}), _guard(rec_tool),
                             permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=300, availability=state,
                             restrictions={"reads_content": True, "network": "none", "shell": False, "max_bytes": MAX_IMAGE, "execution": "bounded subprocess"}))
 
