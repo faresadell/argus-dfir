@@ -280,4 +280,9 @@ did not show the defect. Every earlier claim of EVTX analysis applied to synthet
 - **Tests fixed.** `test_tool_version_probe`: two probe-logic tests depended on exiftool/mmls being installed and are now hermetic, and the
   helper no longer leaks `ARGUS_*_PATH` into later tests. Remaining environment-dependent failures and their remediation:
   [TEST_FAILURES.md](TEST_FAILURES.md).
+- **Console.**
+  - capa and FLOSS cards show the tool version, the mode and the recorded isolation profile. A mechanism that was not in force is shown as absent.
+  - The Sigma card lists refused rules with their reasons.
+  - The report shows the Timesketch export status. The web e2e checks it against the real download (30/30).
+  - The detections view has no e2e coverage yet: the e2e evidence set has no EVTX file and no executable.
 
