@@ -29,6 +29,7 @@ DEPLOY = ROOT / "deploy" / "postgres"
 ROLES_SQL = DEPLOY / "roles.sql"
 GRANTS_API = DEPLOY / "grants_api.sql"
 GRANTS_WORKER = DEPLOY / "grants_worker.sql"
+GRANTS_RUNNER = DEPLOY / "grants_runner.sql"
 
 
 class PgUnavailable(Exception):
@@ -157,8 +158,8 @@ class PgCluster:
 
     # ---- least-privilege roles (deploy/postgres/roles.sql + grants_*.sql) -------------------------------------
     def apply_roles_and_grants(self, db: str) -> None:
-        """Creates the group roles (cluster-wide, idempotent) and applies both grant files to `db`."""
-        for f in (ROLES_SQL, GRANTS_API, GRANTS_WORKER):
+        """Creates the group roles (cluster-wide, idempotent) and applies the grant files to `db`."""
+        for f in (ROLES_SQL, GRANTS_API, GRANTS_WORKER, GRANTS_RUNNER):
             r = self.psql(db, "", file=f)
             if r.returncode != 0:
                 raise PgUnavailable(f"{f.name} failed: {r.stderr.strip()[:300]}")

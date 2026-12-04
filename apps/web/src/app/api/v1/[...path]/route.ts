@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiBase, cookieSecure, SESSION_COOKIE } from "@/lib/server/config";
+import { apiBase, cookieSecure, forwardedFor, SESSION_COOKIE } from "@/lib/server/config";
 import { originAllowed } from "@/lib/server/origin";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     if (v) headers.set(h, v);
   }
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const xff = req.headers.get("x-forwarded-for");
+  const xff = forwardedFor(req.headers);
   if (xff) headers.set("X-Forwarded-For", xff);
 
   const init: RequestInit & { duplex?: "half" } = { method: req.method, headers, cache: "no-store", redirect: "manual" };

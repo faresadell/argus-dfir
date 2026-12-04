@@ -18,6 +18,8 @@ const BASE = process.env.E2E_BASE || "http://127.0.0.1:13000";
 const ADMIN_PW = readFileSync(process.env.E2E_ADMIN_PW_FILE, "utf8").trim();
 const EXAMINER_PW = readFileSync(process.env.E2E_EXAMINER_PW_FILE, "utf8").trim();
 const EVIDENCE = process.env.E2E_EVIDENCE_DIR;
+const ADMIN_USER = process.env.E2E_ADMIN_USER || "e2e-admin";
+const EXAMINER_USER = process.env.E2E_EXAMINER_USER || "e2e-examiner";
 const SHOTS = process.env.E2E_SHOTS || "";
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
@@ -44,17 +46,28 @@ async function shot(page, name) {
 const launch = process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {};
 const browser = await playwright.chromium.launch(launch);
 const consoleErrors = [];
+const expectedFailures = new Set(); // URLs of deliberate negative checks (401/403/404 expected)
 
 async function newPage() {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
-  page.on("console", (m) => m.type() === "error" && consoleErrors.push(`${page.url()}: ${m.text()}`));
+  page.on("console", (m) => m.type() === "error" && !expectedFailures.has(m.location()?.url || "") && consoleErrors.push(`${page.url()}: ${m.text()}`));
   page.on("pageerror", (e) => consoleErrors.push(`${page.url()}: ${e.message}`));
   page.on("response", (r) => {
-    // 401/403/404 from deliberate negative checks are made with page.request, not by the page itself.
-    if (r.status() >= 400 && !r.url().includes("/api/auth/login")) consoleErrors.push(`${page.url()}: HTTP ${r.status()} ${r.url()}`);
+    if (r.status() >= 400 && !expectedFailures.has(r.url()) && !r.url().includes("/api/auth/login")) consoleErrors.push(`${page.url()}: HTTP ${r.status()} ${r.url()}`);
   });
   return { ctx, page };
+}
+
+async function inPage(page, url, { expectFailure = false } = {}) {
+  if (expectFailure) expectedFailures.add(url);
+  return page.evaluate(async (u) => {
+    const r = await fetch(u, { credentials: "same-origin", cache: "no-store" });
+    const h = {};
+    r.headers.forEach((v, k) => (h[k] = v));
+    const ct = r.headers.get("content-type") || "";
+    return { status: r.status, headers: h, json: ct.includes("json") ? await r.json() : null };
+  }, url);
 }
 
 async function login(page, user, pw) {
@@ -65,6 +78,7 @@ async function login(page, user, pw) {
   await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 15000 });
 }
 
+const REVIEWER = `e2e-reviewer-${randomBytes(3).toString("hex")}`;
 const reviewerPw = `Rv-${randomBytes(12).toString("base64url")}-7!`;
 const reviewerPw2 = `Rv2-${randomBytes(12).toString("base64url")}-7!`;
 let caseUrl = "";
@@ -100,7 +114,7 @@ try {
   await step("wrong password shows an error and no session", async () => {
     const { ctx, page } = await newPage();
     await page.goto(`${BASE}/login`);
-    await page.getByLabel("Username").fill("e2e-admin");
+    await page.getByLabel("Username").fill(ADMIN_USER);
     await page.getByLabel("Password").fill("definitely-wrong");
     await page.getByRole("button", { name: /sign in/i }).click();
     await page.getByRole("alert").waitFor({ timeout: 10000 });
@@ -112,7 +126,7 @@ try {
   {
     const { ctx, page } = await newPage();
     await step("admin signs in; session cookie is httpOnly + SameSite=Strict", async () => {
-      await login(page, "e2e-admin", ADMIN_PW);
+      await login(page, ADMIN_USER, ADMIN_PW);
       const c = (await ctx.cookies()).find((x) => x.name === "argus_session");
       expect(c && c.httpOnly && c.sameSite === "Strict", `cookie ${JSON.stringify(c && { httpOnly: c.httpOnly, sameSite: c.sameSite })}`);
       expect(await page.evaluate(() => !document.cookie.includes("argus_session")), "token readable from JS");
@@ -129,10 +143,10 @@ try {
       await page.goto(`${BASE}/admin/users`);
       await page.getByRole("button", { name: "New account" }).click();
       const dlg = page.getByRole("dialog");
-      await dlg.getByLabel("Username").fill("e2e-reviewer");
+      await dlg.getByLabel("Username").fill(REVIEWER);
       await dlg.getByLabel("Initial password").fill(reviewerPw);
       await dlg.getByRole("button", { name: "Create account" }).click();
-      await page.getByRole("cell", { name: /e2e-reviewer/ }).waitFor({ timeout: 10000 });
+      await page.getByRole("cell", { name: REVIEWER }).waitFor({ timeout: 10000 });
       await shot(page, "02-admin-users");
     });
 
@@ -153,8 +167,8 @@ try {
     });
 
     await step("admin is refused case content by the API (separation of duties)", async () => {
-      const r = await page.request.get(`${BASE}/api/v1/engine/agents`);
-      expect(r.status() === 403, `status ${r.status()}`);
+      const r = await inPage(page, `${BASE}/api/v1/engine/agents`, { expectFailure: true });
+      expect(r.status === 403, `status ${r.status}`);
     });
     await ctx.close();
   }
@@ -163,7 +177,7 @@ try {
   {
     const { ctx, page } = await newPage();
     await step("examiner signs in and sees the dashboard", async () => {
-      await login(page, "e2e-examiner", EXAMINER_PW);
+      await login(page, EXAMINER_USER, EXAMINER_PW);
       await page.getByRole("heading", { level: 1 }).waitFor();
       await shot(page, "05-examiner-dashboard");
     });
@@ -219,8 +233,7 @@ try {
       const deadline = Date.now() + 180000;
       for (;;) {
         const id = invUrl.split("/").pop();
-        const r = await page.request.get(`${BASE}/api/v1/engine/requests/${id}`);
-        const j = await r.json();
+        const j = (await inPage(page, `${BASE}/api/v1/engine/requests/${id}`)).json;
         if (["completed", "failed", "cancelled"].includes(j.status)) {
           expect(j.status === "completed", `request ${j.status}`);
           expect((j.result?.findings || []).length > 0, "no findings");
@@ -264,10 +277,10 @@ try {
       await page.getByText("Report SHA-256").waitFor({ timeout: 15000 });
       const id = invUrl.split("/").pop();
       for (const [fmt, type] of [["json", "application/json"], ["html", "text/html"], ["pdf", "application/pdf"]]) {
-        const r = await page.request.get(`${BASE}/api/v1/engine/requests/${id}/report?format=${fmt}`);
-        expect(r.status() === 200, `${fmt}: ${r.status()}`);
-        expect((r.headers()["content-type"] || "").startsWith(type), `${fmt} type ${r.headers()["content-type"]}`);
-        const sha = fmt === "json" ? (await r.json()).sha256 : r.headers()["x-report-sha256"];
+        const r = await inPage(page, `${BASE}/api/v1/engine/requests/${id}/report?format=${fmt}`);
+        expect(r.status === 200, `${fmt}: ${r.status}`);
+        expect((r.headers["content-type"] || "").startsWith(type), `${fmt} type ${r.headers["content-type"]}`);
+        const sha = fmt === "json" ? r.json?.sha256 : r.headers["x-report-sha256"];
         expect(/^[0-9a-f]{64}$/.test(sha || ""), `${fmt}: no report SHA-256`);
       }
       await page.getByRole("button", { name: "Preview" }).click();
@@ -317,8 +330,8 @@ try {
     await step("sign out ends the session", async () => {
       await page.getByRole("button", { name: "Sign out" }).click();
       await page.waitForURL(/\/login/, { timeout: 10000 });
-      const r = await page.request.get(`${BASE}/api/v1/cases`);
-      expect(r.status() === 401, `after logout ${r.status()}`);
+      const r = await inPage(page, `${BASE}/api/v1/cases`, { expectFailure: true });
+      expect(r.status === 401, `after logout ${r.status}`);
     });
     await ctx.close();
   }
@@ -327,7 +340,7 @@ try {
   {
     const { ctx, page } = await newPage();
     await step("new account changes its password and must sign in again", async () => {
-      await login(page, "e2e-reviewer", reviewerPw);
+      await login(page, REVIEWER, reviewerPw);
       await page.goto(`${BASE}/account`);
       await page.getByLabel("Current password").fill(reviewerPw);
       await page.getByLabel("New password", { exact: true }).fill(reviewerPw2);
@@ -335,13 +348,13 @@ try {
       await page.getByRole("button", { name: "Change password" }).click();
       await page.waitForURL(/\/login\?changed=1/, { timeout: 15000 });
       await page.getByText("Password changed").waitFor();
-      await login(page, "e2e-reviewer", reviewerPw2);
+      await login(page, REVIEWER, reviewerPw2);
     });
 
     await step("a non-member cannot open another examiner's case", async () => {
       const caseId = caseUrl.split("/").pop();
-      const r = await page.request.get(`${BASE}/api/v1/cases/${caseId}`);
-      expect(r.status() === 404 || r.status() === 403, `status ${r.status()}`);
+      const r = await inPage(page, `${BASE}/api/v1/cases/${caseId}`, { expectFailure: true });
+      expect(r.status === 404 || r.status === 403, `status ${r.status}`);
     });
     await ctx.close();
   }

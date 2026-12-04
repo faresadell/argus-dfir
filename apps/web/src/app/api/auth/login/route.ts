@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiBase, cookieSecure, SESSION_COOKIE } from "@/lib/server/config";
+import { apiBase, cookieSecure, forwardedFor, SESSION_COOKIE } from "@/lib/server/config";
 import { originAllowed } from "@/lib/server/origin";
 
 export const dynamic = "force-dynamic";
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
 
 function forwardHeaders(req: NextRequest, extra: Record<string, string>): Record<string, string> {
   const h: Record<string, string> = { ...extra };
-  const xff = req.headers.get("x-forwarded-for");
+  const xff = forwardedFor(req.headers);
   if (xff) h["X-Forwarded-For"] = xff;
   return h;
 }

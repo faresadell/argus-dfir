@@ -1,0 +1,15 @@
+# Keep the build context small and free of secrets, evidence and local state.
+.git
+**/node_modules
+**/.next
+**/__pycache__
+**/*.pyc
+.mypy_cache
+deploy/docker/secrets
+data
+**/test-results
+**/playwright-report
+packages/client/build
+.env
+.env.*
+!.env.example

@@ -7,6 +7,9 @@ import "server-only";
  *   ARGUS_COOKIE_SECURE   "0" only for local http development; the session cookie is Secure otherwise.
  *   ARGUS_PUBLIC_ORIGIN   optional comma list of origins the console is served from (e.g. https://argus.example.org);
  *                         state-changing requests from any other Origin are refused. Default: the request's own origin.
+ *   ARGUS_TRUST_FORWARDED_FOR  "1" only when the console is reachable EXCLUSIVELY through a reverse proxy that appends the client
+ *                         address to X-Forwarded-For. Otherwise any incoming X-Forwarded-For is dropped (a browser could forge it),
+ *                         and the API sees the console's own address for every user.
  */
 export const SESSION_COOKIE = "argus_session";
 
@@ -25,4 +28,10 @@ export function cookieSecure(): boolean {
 
 export function allowedOrigins(): string[] {
   return (process.env.ARGUS_PUBLIC_ORIGIN || "").split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+/** The X-Forwarded-For value to pass to the API, or null. Client-supplied values are never trusted unless configured. */
+export function forwardedFor(h: Headers): string | null {
+  if (process.env.ARGUS_TRUST_FORWARDED_FOR !== "1") return null;
+  return h.get("x-forwarded-for");
 }

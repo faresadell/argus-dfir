@@ -22,3 +22,14 @@ BEGIN
   END IF;
 END
 $$;
+
+-- Engine runner (Phase 24). Its LOGIN role is a member of argus_worker (leases requests, moves tasks, appends events) AND argus_runner
+-- (only what its own password login and session handling need; grants_runner.sql). It never gets argus_api.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argus_runner') THEN
+    CREATE ROLE argus_runner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+  END IF;
+END
+$$;
+--   CREATE ROLE argus_runner_login LOGIN PASSWORD '<secret>' NOSUPERUSER NOCREATEDB NOCREATEROLE IN ROLE argus_worker, argus_runner;

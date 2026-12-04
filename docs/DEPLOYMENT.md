@@ -37,8 +37,9 @@ The OS-level separation (different Unix users and directories) is a procedure he
 ```
 CREATE ROLE argus_owner LOGIN NOSUPERUSER;  CREATE DATABASE argus OWNER argus_owner;        -- passwords from your secret manager
 scripts/pg_migrate.sh                                                                          -- as argus_owner; ordered, transactional, sha256 drift detection
-psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/roles.sql -f deploy/postgres/grants_api.sql -f deploy/postgres/grants_worker.sql
+psql -X -v ON_ERROR_STOP=1 -f deploy/postgres/roles.sql -f deploy/postgres/grants_api.sql -f deploy/postgres/grants_worker.sql -f deploy/postgres/grants_runner.sql
 CREATE ROLE argus_api_svc LOGIN IN ROLE argus_api;   CREATE ROLE argus_worker_svc LOGIN IN ROLE argus_worker;   -- one group each, never both
+CREATE ROLE argus_runner_svc LOGIN IN ROLE argus_worker, argus_runner;                                                 -- engine runner (Phase 24)
 ```
 Run migrations from one process at a time; never edit an applied migration. The owner (and any superuser) can disable triggers: keep the owner credential off the services and in break-glass custody; the hash chains + external anchors are what detect such tampering.
 
@@ -47,8 +48,16 @@ Run migrations from one process at a time; never edit an applied migration. The 
   `systemd-analyze security --offline`: API exposure **3.0 OK**, worker **7.9 EXPOSED**. These numbers describe which directives are set, not whether an attack is stopped.
   The units were **never started** (no ARGUS stack installed under systemd here); `ProtectSystem=strict` needs `ReadWritePaths` for your data dir, which you must add and test.
   The worker unit can hardly be sandboxed by systemd because runc needs namespaces/mounts/cgroups and root: its isolation is the per-job container, not the unit.
-- Docker/Compose: **not provided and not tested** (the `docker` CLI exists on the build machine but no daemon). Running the worker inside a container would need a privileged/nested
-  runtime, which weakens the boundary it exists to provide; if containers are used at all, put PostgreSQL and the API in them and keep the worker on a VM. Being in a container or a unit is not a security control by itself.
+- Docker/Compose (Phase 24): `deploy/docker/compose.yaml` runs PostgreSQL, the API, the engine runner and the web console with TLS on every internal hop,
+  in production mode; built, started from empty volumes and exercised end to end on Docker 29.9 / Compose 5.7. See [DOCKER.md](DOCKER.md). The sandboxed
+  analyzer worker is deliberately NOT containerised: running it inside a container would need a privileged/nested runtime, which weakens the boundary it
+  exists to provide; keep it on a VM. Being in a container or a unit is not a security control by itself.
+- Engine runner database role (Phase 24): the runner logs in with a password, which needs the authentication tables. Its LOGIN role is a member of
+  `argus_worker` AND the new `argus_runner` group (`deploy/postgres/grants_runner.sql`: SELECT/INSERT on `auth_user_events`, `auth_login_attempts`,
+  `auth_sessions`, `auth_session_revocations`, SELECT on `auth_users`; nothing else). Before Phase 24 the runner's documented role was `argus_worker` alone,
+  which fails on PostgreSQL at the runner's first login (`permission denied for table auth_login_attempts`); found when the stack first ran on PostgreSQL.
+  Apply `grants_runner.sql` after `grants_worker.sql` and create the runner's login role `IN ROLE argus_worker, argus_runner`. Tested:
+  `tests/integration/test_postgres_runner_role.py` and the Docker stack.
 
 ## 6. Backup and restore
 - Database: `pg_dump -Fc --no-owner --no-privileges -f argus.dump argus` and `pg_restore --exit-on-error --no-owner -d <new empty db> argus.dump`, then re-apply `deploy/postgres/*.sql` grants (roles are cluster-wide and are not in the dump).
