@@ -195,9 +195,13 @@ class ToolInterpreterOutsideSystemPaths(unittest.TestCase):
             with SB.private_run(b"x", "argus-probe-") as pr:
                 env = {**pr.env, "PYTHONHOME": stdlib[0]}
                 ok = SB.run_bounded([str(tool)], env_extra=env, timeout_s=30, confine=pr.confinement([*roots, *stdlib]))
-                ctl = SB.run_bounded([str(tool)], env_extra=env, timeout_s=30, confine=pr.confinement([flare._tool_root(str(tool)), *stdlib]))
+                try:                                                   # control: without the interpreter's tree Landlock refuses to execute it,
+                    ctl = SB.run_bounded([str(tool)], env_extra=env, timeout_s=30,   # either at execve (EACCES from Popen) or as a failed start
+                                         confine=pr.confinement([flare._tool_root(str(tool)), *stdlib]))["stdout"].strip()
+                except PermissionError:
+                    ctl = b"denied at exec"
             self.assertEqual(ok["stdout"].strip(), b"started", ok["stderr"][-300:])
-            self.assertNotEqual(ctl["stdout"].strip(), b"started")     # control: without the interpreter's tree Landlock refuses to execute it
+            self.assertNotEqual(ctl, b"started")
 
     def test_a_grant_never_widens_to_the_root_or_a_top_level_directory(self):
         from argus_core.engine import flare
