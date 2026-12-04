@@ -37,9 +37,12 @@ and send the header itself.
 | POST | `/v1/users/{subject_id}/enable` | Bearer | Re-enable an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/revoke-sessions` | Bearer | Revoke every session of an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/reset-password` | Bearer | Set a new password for an account (admin) | rate:sensitive |
-| GET | `/v1/cases` | Bearer | Cases the caller is a member of | - |
+| GET | `/v1/cases` | Bearer | Cases the caller is a member of, with their current status | - |
 | POST | `/v1/cases` | Bearer | Create a case (the creator becomes its first member) | - |
-| GET | `/v1/cases/{case_id}` | Bearer | Get a case | - |
+| GET | `/v1/cases/{case_id}` | Bearer | Get a case: current state and its full append-only change history | - |
+| POST | `/v1/cases/{case_id}/update` | Bearer | Change the status, name or description of a case (appended to its history; nothing is overwritten) | rate:sensitive |
+| GET | `/v1/cases/{case_id}/activity` | Bearer | Audit-chain entries concerning this case (members) | - |
+| GET | `/v1/dashboard` | Bearer | Operational summary over the caller's own cases (recorded data only) | - |
 | GET | `/v1/cases/{case_id}/members` | Bearer | List case members | - |
 | POST | `/v1/cases/{case_id}/members` | Bearer | Grant case access (creator or admin) | rate:sensitive |
 | DELETE | `/v1/cases/{case_id}/members/{subject_id}` | Bearer | Revoke case access (creator or admin) | rate:sensitive |
@@ -49,6 +52,7 @@ and send the header itself.
 | POST | `/v1/evidence/{evidence_id}/verify` | Bearer | Re-hash the stored evidence and record the result (quarantines on mismatch) | rate:sensitive |
 | GET | `/v1/evidence/{evidence_id}/custody` | Bearer | Chain-of-custody history | - |
 | GET | `/v1/evidence/{evidence_id}/custody/verification` | Bearer | Verify the custody hash chain against the external anchors | - |
+| GET | `/v1/audit/events` | Bearer | Browse the global audit chain, newest first (admin) | - |
 | GET | `/v1/audit/verification` | Bearer | Verify the global audit chain (admin) | - |
 | POST | `/v1/evidence/{evidence_id}/analyses` | Bearer | Enqueue an analysis job (executed later by an isolated worker; this process never runs tools) | rate:sensitive, pre-check before body |
 | GET | `/v1/jobs/{job_id}` | Bearer | Job status (durable; survives restarts) | - |
@@ -170,3 +174,19 @@ Consistency (what is and is not promised): consecutive cursor pages are NOT a sn
 
 ## Phase 23 additions (agent & tool engine; migration 0010)
 New endpoints under tag `engine` (all require a session; `engine.read` / `engine.submit`, examiner role, case membership): `GET /v1/engine/agents`, `GET /v1/engine/tools`, `GET /v1/engine/tools/{tool_id}/status`, `POST /v1/cases/{case_id}/engine/requests` (202), `GET /v1/cases/{case_id}/engine/requests`, `GET /v1/engine/requests/{request_id}`, `POST /v1/engine/requests/{request_id}/cancel` (202), `GET /v1/engine/tasks/{task_id}`, `GET /v1/engine/requests/{request_id}/report?format=json|html|pdf`. The API only records requests and the cancel flag; execution is done by the engine runner. See docs/spec/ENGINE.md.
+
+
+## Case lifecycle, activity, audit browsing and dashboard (migration 0011)
+
+- **Case lifecycle.** `POST /v1/cases/{case_id}/update` with `{"status"?: "open"|"in_progress"|"on_hold"|"closed", "name"?, "description"?, "note"?}`
+  (permission `case.update`, examiners who are members). The `cases` row is never changed: each change is appended to `case_events`
+  (append-only by trigger on PostgreSQL and SQLite) and mirrored into the audit chain as `case_updated` in the same transaction.
+  `GET /v1/cases` and `GET /v1/cases/{id}` return the CURRENT values (`status`, `updated_at`, `updated_by`); the detail adds `history`.
+  A submission whose values all equal the current ones is refused (`validation_error`), so the history holds real changes only.
+- **Case activity.** `GET /v1/cases/{case_id}/activity?limit=&before_seq=` (members, `case.read`): audit entries whose object is the case,
+  one of its evidence items or engine requests, or whose details name the case. Newest first, keyset paging on the audit `seq`.
+- **Audit browsing.** `GET /v1/audit/events?limit=&before_seq=&action=&object_type=&actor=` (permission `audit.read`, admins only; examiners
+  get 403). Exact-match filters with bound parameters. Verifying the chain stays `GET /v1/audit/verification`.
+- **Dashboard.** `GET /v1/dashboard` (`case.read`): counts over the caller's own cases only (case status, evidence count/bytes/quarantined,
+  investigations by status, the 10 most recent investigations, and findings by severity/unreviewed taken from the latest completed
+  investigation of each case). Nothing is estimated; an admin who is a member of no case gets zeros.

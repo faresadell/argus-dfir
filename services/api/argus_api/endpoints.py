@@ -164,7 +164,7 @@ def h_user_reset(c: Ctx):
 
 # ---- cases ---------------------------------------------------------------------------------------------------------------
 def h_cases(c: Ctx):
-    return _list(S.CaseOut, c.svc.list_cases(c.principal))
+    return _list(S.CaseStateOut, c.svc.list_case_states(c.principal))
 
 
 def h_case_create(c: Ctx):
@@ -172,7 +172,37 @@ def h_case_create(c: Ctx):
 
 
 def h_case_get(c: Ctx):
-    return _one(S.CaseOut, c.svc.get_case(c.principal, c.params["case_id"]))
+    return _one(S.CaseDetailOut, c.svc.get_case_state(c.principal, c.params["case_id"]))
+
+
+def h_case_update(c: Ctx):
+    b = c.body
+    return _one(S.CaseDetailOut, c.svc.update_case(c.principal, c.params["case_id"], status=b.status, name=b.name, description=b.description,
+                                                   note=b.note))
+
+
+def _seq_q(q: dict):
+    v = q.get("before_seq")
+    if v in (None, ""):
+        return None
+    if not _re.fullmatch(r"[1-9]\d{0,17}", v):
+        raise ValidationError("before_seq must be a positive integer")
+    return int(v)
+
+
+def h_case_activity(c: Ctx):
+    lim = _int_q(c.query, "limit", 100)
+    return _list(S.AuditEventOut, c.svc.case_activity(c.principal, c.params["case_id"], lim, _seq_q(c.query)))
+
+
+def h_audit_events(c: Ctx):
+    q = c.query
+    return _list(S.AuditEventOut, c.svc.list_audit_events(c.principal, _int_q(q, "limit", 100), _seq_q(q), q.get("action") or None,
+                                                          q.get("object_type") or None, q.get("actor") or None))
+
+
+def h_dashboard(c: Ctx):
+    return S.DashboardOut.model_validate(c.svc.dashboard(c.principal)).model_dump(mode="json")
 
 
 def h_members(c: Ctx):
@@ -596,11 +626,20 @@ ENDPOINTS: list[Endpoint] = [
     E("POST", "/v1/users/{subject_id}/reset-password", "users_reset", "Set a new password for an account (admin)",
       "accounts", h_user_reset, body=S.ResetPasswordIn, status=204, rate="sensitive"),
     # cases
-    E("GET", "/v1/cases", "cases_list", "Cases the caller is a member of", "cases", h_cases, response=S.CaseOut,
-      is_list=True),
+    E("GET", "/v1/cases", "cases_list", "Cases the caller is a member of, with their current status", "cases", h_cases,
+      response=S.CaseStateOut, is_list=True),
     E("POST", "/v1/cases", "cases_create", "Create a case (the creator becomes its first member)", "cases",
       h_case_create, body=S.CaseCreateIn, status=201, response=S.CaseOut),
-    E("GET", "/v1/cases/{case_id}", "cases_get", "Get a case", "cases", h_case_get, response=S.CaseOut),
+    E("GET", "/v1/cases/{case_id}", "cases_get", "Get a case: current state and its full append-only change history", "cases", h_case_get,
+      response=S.CaseDetailOut),
+    E("POST", "/v1/cases/{case_id}/update", "cases_update",
+      "Change the status, name or description of a case (appended to its history; nothing is overwritten)", "cases", h_case_update,
+      body=S.CaseUpdateIn, response=S.CaseDetailOut, rate="sensitive"),
+    E("GET", "/v1/cases/{case_id}/activity", "cases_activity", "Audit-chain entries concerning this case (members)", "cases",
+      h_case_activity, response=S.AuditEventOut, is_list=True,
+      query=(("limit", "1..500, default 100"), ("before_seq", "keyset cursor: only entries older than this audit seq"))),
+    E("GET", "/v1/dashboard", "dashboard", "Operational summary over the caller's own cases (recorded data only)", "cases", h_dashboard,
+      response=S.DashboardOut),
     E("GET", "/v1/cases/{case_id}/members", "members_list", "List case members", "cases", h_members,
       response=S.MembersOut),
     E("POST", "/v1/cases/{case_id}/members", "members_add", "Grant case access (creator or admin)", "cases",
@@ -626,6 +665,10 @@ ENDPOINTS: list[Endpoint] = [
     E("GET", "/v1/evidence/{evidence_id}/custody/verification", "custody_verify",
       "Verify the custody hash chain against the external anchors", "evidence", h_custody_verify,
       response=S.ChainReportOut),
+    E("GET", "/v1/audit/events", "audit_events", "Browse the global audit chain, newest first (admin)", "evidence", h_audit_events,
+      response=S.AuditEventOut, is_list=True,
+      query=(("limit", "1..500, default 100"), ("before_seq", "keyset cursor"), ("action", "exact action"), ("object_type", "exact object type"),
+             ("actor", "exact actor, e.g. user:<subject id>"))),
     E("GET", "/v1/audit/verification", "audit_verify", "Verify the global audit chain (admin)", "evidence",
       h_audit_verify, response=S.ChainReportOut),
     # analysis

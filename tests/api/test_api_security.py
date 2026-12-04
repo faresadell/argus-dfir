@@ -266,12 +266,12 @@ class DisclosureTests(ApiTestCase):
                 self.assertNotIn(needle, text)
 
     def test_unexpected_errors_are_generic(self):
-        original = self.svc.list_cases
-        self.svc.list_cases = lambda p: (_ for _ in ()).throw(RuntimeError("SECRET /etc/shadow detail"))
+        original = self.svc.list_case_states                      # the service call behind GET /v1/cases
+        self.svc.list_case_states = lambda p: (_ for _ in ()).throw(RuntimeError("SECRET /etc/shadow detail"))
         try:
             r = self.call("GET", "/v1/cases", "alice")
         finally:
-            self.svc.list_cases = original
+            self.svc.list_case_states = original
         self.assertEqual((r.status_code, self.error_code(r)), (500, "internal_error"))
         self.assertNotIn("SECRET", r.text)
         self.assertNotIn("shadow", r.text)

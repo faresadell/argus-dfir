@@ -45,7 +45,9 @@ class Permission(str, enum.Enum):
     CUSTODY_READ = "custody.read"
     CUSTODY_VERIFY = "custody.verify"
     AUDIT_VERIFY = "audit.verify"
+    AUDIT_READ = "audit.read"
     CASE_READ = "case.read"
+    CASE_UPDATE = "case.update"
     CASE_ACCESS_MANAGE = "case.access.manage"
     ANALYSIS_RUN = "analysis.run"
     ANALYSIS_READ = "analysis.read"
@@ -67,12 +69,12 @@ class Permission(str, enum.Enum):
 ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
     Role.EXAMINER: frozenset({Permission.CASE_CREATE, Permission.EVIDENCE_INGEST, Permission.EVIDENCE_VERIFY,
                               Permission.EVIDENCE_OPEN, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
-                              Permission.CASE_READ, Permission.CASE_ACCESS_MANAGE, Permission.ANALYSIS_RUN,
+                              Permission.CASE_READ, Permission.CASE_UPDATE, Permission.CASE_ACCESS_MANAGE, Permission.ANALYSIS_RUN,
                               Permission.ANALYSIS_READ, Permission.FINDING_CREATE, Permission.FINDING_REVIEW,
                               Permission.FINDING_READ, Permission.REPORT_GENERATE, Permission.REPORT_READ, Permission.GRAPH_REQUEST,
                               Permission.GRAPH_READ, Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
-                           Permission.AUDIT_VERIFY, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
+                           Permission.AUDIT_VERIFY, Permission.AUDIT_READ, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
                            Permission.SELF_SERVICE}),
 })
 

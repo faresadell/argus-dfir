@@ -90,6 +90,12 @@ OPS = {
     "change_password": (Permission.SELF_SERVICE, lambda t, p: t.svc.change_password(p, "old", "long enough pass")),
     "logout": (Permission.SELF_SERVICE, lambda t, p: t.svc.logout(p)),
     "whoami": (Permission.SELF_SERVICE, lambda t, p: t.svc.whoami(p)),
+    "list_case_states": (Permission.CASE_READ, lambda t, p: t.svc.list_case_states(p)),
+    "get_case_state": (Permission.CASE_READ, lambda t, p: t.svc.get_case_state(p, t.case.id)),
+    "update_case": (Permission.CASE_UPDATE, lambda t, p: t.svc.update_case(p, t.case.id, status="in_progress")),
+    "case_activity": (Permission.CASE_READ, lambda t, p: t.svc.case_activity(p, t.case.id)),
+    "dashboard": (Permission.CASE_READ, lambda t, p: t.svc.dashboard(p)),
+    "list_audit_events": (Permission.AUDIT_READ, lambda t, p: t.svc.list_audit_events(p)),
 }
 # run_analysis needs a real tool and a supported file; for it the "allowed" check is only that AUTHORIZATION passes
 # (the synthetic .bin evidence is rejected as an unsupported type, which proves the call got past the gate).
@@ -109,10 +115,11 @@ EXPECTED = {
                  "whoami", "request_graph", "graph_request_status", "list_graph_runs", "list_artifacts", "get_artifact",
                  "artifact_provenance", "graph_freshness", "get_memberships", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline",
                  "engine_list_agents", "engine_list_tools", "engine_tool_status", "submit_engine_request", "submit_investigation", "get_engine_request",
-                 "list_engine_requests", "engine_report", "review_engine_finding", "engine_finding_reviews", "get_engine_task", "cancel_engine_request", "engine_run_pending", "engine_serve"},
+                 "list_engine_requests", "engine_report", "review_engine_finding", "engine_finding_reviews", "get_engine_task", "cancel_engine_request", "engine_run_pending", "engine_serve",
+                 "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
-              "revoke_case_access", "case_members"},
+              "revoke_case_access", "case_members", "list_audit_events"},
     "norole": set(),
 }
 

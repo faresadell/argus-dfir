@@ -496,6 +496,97 @@ class EvidenceService:
     def get_case(self, principal: Principal, case_id: str) -> Case:
         return self.repo.get_case(case_id)
 
+    # ---- case lifecycle (migration 0011) -----------------------------------------------------------------------
+    @requires(Permission.CASE_READ)
+    def list_case_states(self, principal: Principal) -> list[dict]:
+        """The caller's cases with their CURRENT status/name/description (latest append-only case event applied)."""
+        return [self.repo.case_state(c.id) for c in self.repo.cases_for(principal.actor_id)]
+
+    @requires(Permission.CASE_READ, "case", "case_id")
+    def get_case_state(self, principal: Principal, case_id: str) -> dict:
+        st = self.repo.case_state(case_id)
+        st["history"] = self.repo.case_events(case_id)
+        return st
+
+    @requires(Permission.CASE_UPDATE, "case", "case_id")
+    def update_case(self, principal: Principal, case_id: str, *, status: Optional[str] = None, name: Optional[str] = None,
+                    description: Optional[str] = None, note: str = "") -> dict:
+        """Append a status and/or detail change. Nothing is overwritten: the original case row and every earlier change remain in the history
+        and in the audit chain. A value equal to the current one is not recorded as a change."""
+        cur = self.repo.case_state(case_id)
+        if name is not None and name.strip() == cur["name"]:
+            name = None
+        if description is not None and description == cur["description"]:
+            description = None
+        if status is not None and status == cur["status"]:
+            status = None
+        if status is None and name is None and description is None:
+            raise ValidationError("no change: the submitted values equal the current ones")
+        if not isinstance(note, str) or len(note) > 2000 or _CTRL.search(note.replace("\n", " ")):
+            raise ValidationError("note must be printable text (max 2000 chars)")
+        self._anchor(self.repo.record_case_event(case_id=case_id, actor=principal.actor_id, at=self.clock(), status=status, name=name,
+                                                 description=description, note=note))
+        return self.get_case_state(principal, case_id)
+
+    @requires(Permission.CASE_READ, "case", "case_id")
+    def case_activity(self, principal: Principal, case_id: str, limit: int = 100, before_seq: Optional[int] = None) -> list[dict]:
+        """Audit-chain entries concerning this case (members only). Read-only; the chain itself is verified by an admin (audit.verify)."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValidationError("limit must be 1..500")
+        return self.repo.case_audit_events(case_id, limit=limit, before_seq=before_seq)
+
+    @requires(Permission.AUDIT_READ, "audit")
+    def list_audit_events(self, principal: Principal, limit: int = 100, before_seq: Optional[int] = None, action: Optional[str] = None,
+                          object_type: Optional[str] = None, actor_filter: Optional[str] = None) -> list[dict]:
+        """Browse the global audit chain (admins). Bounded, newest first, keyset paging on seq."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValidationError("limit must be 1..500")
+        for v, what in ((action, "action"), (object_type, "object_type"), (actor_filter, "actor")):
+            if v is not None and (len(v) > 128 or _CTRL.search(v)):
+                raise ValidationError(f"{what} filter is not valid")
+        return self.repo.audit_events(limit=limit, before_seq=before_seq, action=action or None, object_type=object_type or None,
+                                      actor=actor_filter or None)
+
+    @requires(Permission.CASE_READ)
+    def dashboard(self, principal: Principal) -> dict:
+        """Operational summary over the caller's OWN cases, computed from recorded rows only. Findings are counted from the latest completed
+        investigation of each case (re-runs are not double-counted)."""
+        cases = [self.repo.case_state(c.id) for c in self.repo.cases_for(principal.actor_id)]
+        by_status: dict = {s: 0 for s in ("open", "in_progress", "on_hold", "closed")}
+        ev_total = ev_bytes = ev_quarantined = 0
+        req_states: dict = {}
+        sev: dict = {s: 0 for s in ("critical", "high", "medium", "low", "info")}
+        recent: list = []
+        unreviewed = 0
+        for c in cases:
+            by_status[c["status"]] = by_status.get(c["status"], 0) + 1
+            for e in self.repo.list_evidence(c["id"]):
+                ev_total += 1
+                ev_bytes += e.size_bytes
+                ev_quarantined += e.state == "quarantined"
+            reqs = self.repo.list_engine_requests(c["id"], 50)
+            latest_done = None
+            for r in reqs:
+                req_states[r["status"]] = req_states.get(r["status"], 0) + 1
+                recent.append({"id": r["id"], "case_id": c["id"], "case_name": c["name"], "status": r["status"],
+                               "requested_at": r["requested_at"], "finished_at": r["finished_at"],
+                               "findings": len((r.get("result") or {}).get("findings") or [])})
+                if latest_done is None and r["status"] == "completed" and r.get("result"):
+                    latest_done = r
+            if latest_done:
+                reviews = self._engine_finding_history(latest_done["id"])
+                for f in latest_done["result"].get("findings") or []:
+                    s = f.get("severity", "info")
+                    sev[s] = sev.get(s, 0) + 1
+                    if not reviews.get(f.get("item_id")):
+                        unreviewed += 1
+        recent.sort(key=lambda r: r["requested_at"], reverse=True)
+        return {"cases": {"total": len(cases), "by_status": by_status},
+                "evidence": {"total": ev_total, "bytes": ev_bytes, "quarantined": ev_quarantined},
+                "investigations": {"total": sum(req_states.values()), "by_status": req_states, "recent": recent[:10]},
+                "findings": {"by_severity": sev, "total": sum(sev.values()), "unreviewed": unreviewed,
+                             "basis": "latest completed investigation of each case"}}
+
     @requires(Permission.CASE_READ, "evidence", "evidence_id")
     def get_evidence(self, principal: Principal, evidence_id: str) -> EvidenceRecord:
         return self.repo.get_evidence(evidence_id)
@@ -1001,11 +1092,9 @@ class EvidenceService:
         """item_id -> [review events, oldest first], read from the hash-chained audit log (append-only; nothing is edited or deleted, a later decision supersedes
         an earlier one but the earlier one stays visible)."""
         out: dict = {}
-        for e in self.repo.audit_chain():
-            p = e.payload
-            if p.get("action") == "engine_finding_reviewed" and p.get("object_id") == request_id:
-                d = p.get("details") or {}
-                out.setdefault(d.get("item_id"), []).append({"at": p["at"], "reviewer": p["actor"], "decision": d.get("decision"), "comment": d.get("comment", ""), "audit_seq": e.seq})
+        for e in self.repo.object_audit_events("engine_request", request_id, "engine_finding_reviewed"):
+            d = e["details"] or {}
+            out.setdefault(d.get("item_id"), []).append({"at": e["at"], "reviewer": e["actor"], "decision": d.get("decision"), "comment": d.get("comment", ""), "audit_seq": e["seq"]})
         return out
 
     @requires(Permission.FINDING_REVIEW, "engine_request", "request_id")

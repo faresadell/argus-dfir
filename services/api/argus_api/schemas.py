@@ -47,6 +47,13 @@ class CaseCreateIn(In):
     description: str = Field(default="", max_length=5000)
 
 
+class CaseUpdateIn(In):
+    status: Optional[Literal["open", "in_progress", "on_hold", "closed"]] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    note: str = Field(default="", max_length=2000, description="Why the change was made (kept in the case history and the audit chain)")
+
+
 class MemberIn(In):
     subject_id: str = Field(min_length=1, max_length=128)
 
@@ -106,6 +113,52 @@ class CaseOut(Out):
     description: str
     created_by: str
     created_at: str
+
+
+class CaseStateOut(Out):
+    """A case with its CURRENT status/name/description: the latest append-only case event applied over the original record."""
+    id: str
+    name: str
+    description: str
+    created_by: str
+    created_at: str
+    status: Literal["open", "in_progress", "on_hold", "closed"]
+    updated_at: str
+    updated_by: str
+
+
+class CaseEventOut(Out):
+    id: int
+    status: Optional[str] = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    note: str
+    actor: str
+    at: str
+
+
+class CaseDetailOut(CaseStateOut):
+    history: list[CaseEventOut]
+
+
+class AuditEventOut(Out):
+    seq: int
+    at: str
+    actor: str
+    action: str
+    object_type: str
+    object_id: str
+    details: dict[str, Any]
+    prev_hash: str
+    entry_hash: str
+
+
+class DashboardOut(BaseModel):
+    """Computed from recorded rows of the caller's own cases only; nothing is estimated."""
+    cases: dict[str, Any]
+    evidence: dict[str, Any]
+    investigations: dict[str, Any]
+    findings: dict[str, Any]
 
 
 class MembersOut(BaseModel):
@@ -330,7 +383,7 @@ class HealthOut(BaseModel):
     status: str
 
 
-REQUEST_MODELS = [LoginIn, PasswordChangeIn, UserCreateIn, RoleIn, ResetPasswordIn, CaseCreateIn, MemberIn, AnalysisIn,
+REQUEST_MODELS = [LoginIn, PasswordChangeIn, UserCreateIn, RoleIn, ResetPasswordIn, CaseCreateIn, CaseUpdateIn, MemberIn, AnalysisIn,
                   FindingIn, ReviewIn, EmptyIn]
 
 
