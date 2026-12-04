@@ -16,7 +16,8 @@ PIDS=()
 cleanup() {
   for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  if [ "${E2E_KEEP:-0}" = "1" ]; then echo "e2e: kept $WORK"; else rm -rf "$WORK"; fi
+  # Evidence originals are stored read-only (immutability); restore write permission on the temp tree only, then delete it.
+  if [ "${E2E_KEEP:-0}" = "1" ]; then echo "e2e: kept $WORK"; else chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"; fi
 }
 trap cleanup EXIT
 
