@@ -181,10 +181,11 @@ class FailureHandling(_ti.Investigate):
         self.assertLess(_t.monotonic() - t0, 45)
 
     def test_tool_that_modifies_its_input_copy_is_discarded(self):
-        # with confinement off (as on a host without Landlock) a tool CAN write its input copy: the hash check catches it and the result is discarded
+        # with confinement off (as on a host without Landlock) a tool running as the file's owner can chmod its 0400 copy and write it (root needs
+        # not even that): the hash check is the last line, catches it, and the result is discarded
         from argus_core.engine import sandboxed as SB
         with mock.patch.object(SB, "landlock_abi", return_value=0):
-            self._fails("open(sample, 'ab').write(b'X'); print(json.dumps(%r))" % _CAPA_OK, "modified its input copy")
+            self._fails("os.chmod(sample, 0o600); open(sample, 'ab').write(b'X'); print(json.dumps(%r))" % _CAPA_OK, "modified its input copy")
 
     @unittest.skipUnless(__import__("argus_core.engine.sandboxed", fromlist=["x"]).landlock_abi() >= 4, "Landlock ABI >= 4 not available here: confinement NOT verified")
     def test_confinement_blocks_input_writes_outside_reads_tcp_and_signals(self):

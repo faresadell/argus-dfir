@@ -39,6 +39,7 @@ exiftool, qpdf. Installed for verification: capa 10.0.0, FLOSS 3.2.0, yara, tsha
 |---|---|---|
 | `tests/isolation` ×3 on GitHub runners (`PermissionError` executing `/opt/hostedtoolcache/.../python3.13`) | Landlock **correctly** denied the probe interpreter: on runners Python lives outside the system read paths. The confinement worked. The test forgot to grant the probe the read access a real tool gets for its own tree (`flare._tool_root`). | The test now grants the interpreter's prefix (`sys.base_prefix`) read-only. The confinement policy is unchanged. |
 | `test_engine_flare.FailureHandling` ×6 on GitHub runners (`PermissionError`) | The same cause in the **product**: the mock tools' shebang names the runner's Python, outside the granted paths. A real capa/FLOSS virtualenv built on such a Python (pyenv, `/opt`) would fail the same way. | `flare._tool_read_roots` also grants the interpreter's own prefix (from the shebang or the virtualenv's `python`) read-only. It refuses `/` and one-level prefixes. Proved with a control in `tests/isolation` (`ToolInterpreterOutsideSystemPaths`). |
+| `test_engine_flare` input-modification test on GitHub runners | With Landlock turned off for this test, the non-root runner's 0400 mode stopped the write before the hash check could act. Locally, root ignores the mode. | The mock tool now does what a hostile tool running as the file's owner can do: `chmod` the copy, then write it. The hash check catches it on any uid. Verified as root and as `nobody`. |
 
 ## What would turn the board green
 
