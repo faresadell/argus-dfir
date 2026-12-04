@@ -77,3 +77,19 @@ No new third-party component is added: `fls` (Sleuth Kit 4.14.0, same build) is 
 | Volatility 3 (2.28.3) | Memory (`volatility.banners`) | Volatility Software License 1.0 (copyleft for Additions / software built with it; not OSI) | REVIEWED - legal review required before redistribution | Separate process, never bundled; operator-installed (ARGUS_VOL3_DIR) |
 | Wireshark/TShark | Network dissection (`tshark.dissect`) | GPL-2.0-or-later | OPEN | Adapter only, tool not installed here; separate process only |
 | ARGUS-authored Windows parsers (EVTX, regf, LNK, Prefetch) | Windows artifacts | Project license | n/a | Written from public format descriptions; no third-party code copied |
+
+## Phase 24 additions (web console, container images)
+
+Read 2026-12-04 from installed package metadata (`importlib.metadata` inside the built `argus:local` image; `package.json` of the installed
+npm packages). Same caveat as above: an engineering record, not legal advice.
+
+| Component | Version checked | Use | License (as stated) | Verdict | Conditions / notes |
+|---|---|---|---|---|---|
+| jsonschema (+ referencing, rpds-py, attrs, jsonschema-specifications) | 4.26.0 (0.37.0, 2026.9.1, 26.1.0, 2025.9.1) | engine contract/result validation | MIT | ALLOWED | was imported but undeclared before Phase 24; now in `requirements/core.txt` |
+| psycopg-binary | 3.3.6 | container image only: psycopg's C implementation with **libpq and its dependencies bundled** in the wheel (`psycopg_binary.libs/`) | LGPL-3.0-only (psycopg) | ALLOWED-WITH-CONDITIONS | **The image redistributes it**, unmodified, as a separate shared library. Distributing the image makes the distributor responsible for the LGPL notice/source offer and for the licences of the bundled libraries (libpq: PostgreSQL License; OpenSSL: Apache-2.0; others listed in the wheel). Must be reviewed before images are published |
+| reportlab | 5.1.3 | PDF reports | BSD (per its `license.txt`) | ALLOWED | |
+| Next.js | 16.5.0 | web console framework (bundled into the console image) | MIT | ALLOWED | |
+| React / React DOM | 19.3.1 | web console | MIT | ALLOWED | |
+| lucide-react | 1.87.0 | icons in the console | ISC | ALLOWED | |
+| Base images `python:3.13-slim`, `node:22-alpine`, `postgres:16` | as pulled 2026-12-04 | container bases | Debian / Alpine packages under their own licences (GPL, LGPL, MIT and others) | ALLOWED-WITH-CONDITIONS | publishing derived images redistributes those packages; keep the base images' notices and provide sources on request. Not audited package by package |
+| Playwright | 1.63.0 | test only (end-to-end) | Apache-2.0 | ALLOWED | not shipped |

@@ -161,3 +161,28 @@ NOT verifiable from the sandbox (they exist only on the owner's machine): commit
 
 ## Phase 23: agent & tool engine (branch `feature/phase23-agent-tool-engine`) - NOT production-ready
 Task/agent/tool contracts, deny-by-default policy, orchestrator (task DAG, capability routing), leased bounded runner (timeouts, cancellation, retries, recovery), unified results, hash-chained task events mirrored into the audit log, migration 0010, `/v1/engine/*` API, CLI runner, Evidence and File Analysis agents over real tools. Engine adapter tools run through the real worker queue in API deployments (authorization re-checked at the worker; cancel/timeout/retry without duplicate or orphan jobs). Spec and honest limits: docs/spec/ENGINE.md. No push, merge or attestation was made.
+
+## Phase 24: web console, deployment, CI (branch `ccr-5959b24e-crrbva`, from `d4ab533`) - NOT production-ready
+**Built:** API additions for the console (case status/rename with an append-only history in `case_events`, migration 0011; case activity from the audit chain;
+admin audit browsing; a dashboard computed from recorded data). The **web console** `apps/web` (Next.js 16, TypeScript, EN/AR with RTL, dark/light, no
+external assets): cases, evidence (upload with progress, SHA-256/integrity, custody chain verification, coverage), investigations (DAG workspace, task
+detail, error explanations), findings with analyst review, timeline (UTC, uncertainty, filters), correlation (facts vs "not established"), reports
+(sandboxed preview, JSON/HTML/PDF), tools and capability registry, system health, account management, audit log with chain verification, own account.
+Browser to console only; the console proxies `/api/v1/*` with the session token in an httpOnly SameSite=Strict cookie; per-request CSP nonce.
+**Docker Compose** stack (PostgreSQL + API + runner + console, internal TLS, production mode) and `backup.sh`; a GitHub Actions workflow.
+**Found and fixed while running for real:** (1) `jsonschema` was imported by the engine but declared nowhere: fresh installs could not start the runner or
+submit investigations (CI failed exactly there); now in `requirements/core.txt`. (2) The runner's documented DB role (`argus_worker`) cannot perform its own
+password login on PostgreSQL; new `argus_runner` group (`grants_runner.sql`). (3) The console forwarded a browser-supplied `X-Forwarded-For` that the API
+accepted: a client could choose the address used for rate limiting and audit; now dropped unless `ARGUS_TRUST_FORWARDED_FOR=1`. (4) Three PostgreSQL tests
+still expected 10 migrations.
+**Tested here (2026-12-04):** browser end-to-end `scripts/e2e_web.sh` (fresh SQLite stack + real runner + Chromium): **30/30 checks pass, no browser console
+errors**; the same suite against the Docker stack (PostgreSQL over TLS, split DB roles, containerised runner): **30/30**. `tests/api/test_api_case_lifecycle.py`
+9/9; `tests/integration/test_postgres_*` 108 run, all pass (3 skipped), including the new `test_postgres_runner_role.py`; security 70/70; isolation, worker,
+graph, e2e suites OK (with skips listed by `run_tests.sh`). `backup.sh` ran and its dump restored into a scratch database.
+**Still failing in this environment, pre-existing and toolchain-dependent (not caused by Phase 24; a clean checkout of `d4ab533` gave integration 10
+failures / 15 errors in the same environment):** integration 10 failures / 14 errors (tests that assume qpdf/Sleuth Kit/exiftool workers or a specific tool inventory, e.g. `KeyError: 'e0.pdf'`, `missing_dependency !=
+unavailable`), api 1 (`test_health_ready_tools_and_openapi_need_no_secrets`, also via the split-roles subclass), unit 6 (tool version probe, release
+attestation/gate on this host). CI therefore gates only on the environment-independent suites and reports the full suite as informational.
+**Not done / limits:** Arabic covers navigation, shell and common labels; most page body text is English. No load or long-running test. Images are not
+published; dependency ranges are not hash-locked. The sandboxed analyzer worker is not containerised (by design). No release attestation was made; Rule 3
+and the release gate were not touched.
