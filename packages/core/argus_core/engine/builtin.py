@@ -570,6 +570,8 @@ def default_engine(svc: Any) -> tuple:
     register_flare_tools(tools, svc)
     from .winagents import register_windows_tools
     register_windows_tools(tools, svc)
+    from .sigma import register_sigma_tool
+    register_sigma_tool(tools, svc)
     from .netanalysis import register_netanalysis_tools
     register_netanalysis_tools(tools, svc)
     from .memanalysis import register_memory_tools

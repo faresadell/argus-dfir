@@ -33,6 +33,8 @@ jobs:
           done
           python3 -I -m unittest discover -s tests/api -p "test_api_case_lifecycle.py"
           python3 -I -m unittest discover -s tests/api -p "test_api_security.py"
+          python3 -I -m unittest discover -s tests/integration -p "test_engine_sigma.py"
+          python3 -I -m unittest discover -s tests/integration -p "test_engine_flare.py"   # fixture parts; real-tool parts run in the flare-tools job
 
   flare-tools:
     # REAL capa and FLOSS (pinned versions, rules and signatures verified by tree hash) over a gcc-built synthetic executable.

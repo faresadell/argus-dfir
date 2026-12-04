@@ -205,3 +205,17 @@ Opt-in per request: `POST /v1/cases/{case}/engine/investigations` with `"preserv
 - Idempotent per (parent, content sha256, derivation key); the check-and-ingest is atomic within a process (`_DERIVED_LOCK`). NOT covered: two separate engine processes ingesting the same file at the same instant (a database uniqueness constraint would be needed).
 - A preserved file is ordinary evidence: it can be investigated in a later request (classification, executable triage, YARA...). Chaining inside one request is not done.
 - Without the flag nothing is ingested (tested). Validation: REAL TSK on an MBR+ext4 image (preserved sha256 == bytes written, custody chain verifies, provenance fields, idempotence, re-investigation classifies the PE) plus service-level tests of authorization, cross-case refusal and idempotence.
+
+## Sigma over EVTX (`windows.sigma`, Phase 25b)
+`engine/sigma.py` is an in-process evaluator of the public Sigma specification over events decoded by `parsers/evtx.py`. The supported
+subset is listed in the module docstring; anything else is refused per rule, with its reason, and counted in the result.
+
+- **Rules:** `deploy/sigma/argus`, ARGUS-authored, plus the optional `ARGUS_SIGMA_RULES` directory. Compiled rules are cached per
+  source tree hash.
+- **Planning:** the planner grants the tool to the `eN.windows` task while it is available.
+- **Agent:** `winagents._sigma` turns each matching rule into one finding.
+  - Severity comes from the rule's level (critical becomes high) and confidence from its status: stable 0.7, test 0.6, experimental 0.5.
+  - The basis is the matched EVTX records (at most 50 per rule), and the rule source is named.
+  - Informational rules become observations.
+  - The first match of each rule becomes a `sigma.match` timeline event.
+

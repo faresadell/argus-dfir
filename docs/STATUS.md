@@ -214,4 +214,21 @@ the evidence read through the analysis gate, and wired into the malware speciali
 **Not done / limits:** capa and FLOSS are not compared with an independent oracle beyond the synthetic sample's source. No real malware corpus was
 used. The tools' Python dependencies are not hash-locked. `ida-settings` has no licence field (OPEN). GitHub security advisories for the evaluated
 projects were not queried. Inside the container, the tools run without a private network namespace (reported as such).
+**Phase 25b: Sigma over EVTX.**
+- `windows.sigma`: an ARGUS-authored Sigma evaluator over ARGUS's own EVTX parser, with 8 baseline rules plus an optional operator directory.
+  Unsupported rule features are refused and counted.
+- Wired into the Windows specialist and the planner. Matches become findings with record-level basis and `sigma.match` timeline events.
+- The console has a Sigma card. PyYAML was added to the core requirements.
+- Found while running the Docker stack: the image did not contain `deploy/sigma` or `deploy/yara`, so Sigma (and YARA rules) reported
+  `missing_dependency` there. Both are now copied in.
+
+**Tested here:**
+- `test_engine_sigma.py` 10/10, now in the gating CI job.
+- `test_engine_windows.py` still OK.
+- SigmaHQ windows rules: 2,343/2,435 compile; about 17 s over 5,001 events.
+- Docker stack investigation (EVTX + ELF + PCAP): 3 Sigma findings on the expected records, 8 capa capabilities and the
+  executable↔capture correlation; 0 browser console errors.
+
+**Not done:** Sigma rules for Linux and other products; aggregation and correlation rules; comparison with Hayabusa or Chainsaw output on
+real logs.
 

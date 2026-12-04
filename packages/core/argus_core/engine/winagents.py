@@ -144,11 +144,56 @@ def run_evtx(self, ctx: ExecutionContext) -> Result:
             n += 1
         except ValidationError:
             pass
+    _sigma(ctx, r, ev, sha, loc)
     if x["errors"]:
         r.warnings.append(f"{len(x['errors'])} structural problem(s), e.g. {x['errors'][0]}")
     r.warnings.append("Event message text is NOT rendered (no provider message DLLs); only raw fields are reported. Events from logs whose chunks failed CRC may be unreliable.")
     r.warnings.append("NOT examined: events this parser could not decode, logs not collected, and events outside this file; absence of an event here is not proof it never happened")
     return r
+
+
+def _sigma(ctx: ExecutionContext, r: Result, ev: str, sha: str, loc) -> None:
+    """Sigma rules over the same log (windows.sigma), when the planner granted the tool. Each matching rule becomes one finding citing the matched
+    records (informational rules become observations); the rule's own level, status, ATT&CK tags and false-positive notes are carried over."""
+    from .sigma import LEVELS, STATUS_CONFIDENCE
+    if "windows.sigma" not in ctx.task.grant.tools:
+        r.warnings.append("Sigma rules not evaluated: windows.sigma was not granted to this task (unavailable when the investigation was planned)")
+        return
+    try:
+        s = ctx.tools.invoke("windows.sigma", {"evidence_id": ev}).output
+    except ToolFailed as e:
+        if e.code in ("evidence_integrity", "evidence_not_found"):
+            raise
+        r.warnings.append(f"Sigma evaluation failed ({e.code}): {str(e)[:160]}")
+        r.status = "partial"
+        return
+    r.output["counts"]["sigma_matches"] = s["matches_total"]
+    srcs = ", ".join(f"{x['source']} ({x['files']} file(s), tree {x['tree_sha256'][:12]}…)" for x in s["sources"])
+    r.observation(f"Sigma: {s['rules_evaluated']} rule(s) evaluated over {s['events_evaluated']} event(s), {s['matches_total']} matched; {s['rules_refused']} refused as unsupported",
+                  basis=[EvidenceRef(ev, sha)], data={"rule": "sigma_summary", "sources": s["sources"], "rules_evaluated": s["rules_evaluated"], "rules_refused": s["rules_refused"],
+                                                      "refused_sample": s.get("refused_sample", []), "rules_not_applicable": s.get("rules_not_applicable", 0)})
+    if s["rules_refused"]:
+        r.warnings.append(f"{s['rules_refused']} Sigma rule(s) use features the ARGUS evaluator does not support and were NOT evaluated (sources: {srcs})")
+    if s["matches_total"] > len(s["matches"]):
+        r.warnings.append(f"{s['matches_total']} Sigma rules matched; the first {len(s['matches'])} are reported")
+    for m in s["matches"]:
+        recs = [x for x in m["records"] if isinstance(x, int)]
+        basis = [EvidenceRef(ev, sha, loc(*recs) if recs else None)]
+        data = {"rule": "sigma", "sigma_id": m["id"], "sigma_title": m["title"], "sigma_level": m["level"], "sigma_status": m["status"], "source": m["source"], "tags": m["tags"],
+                "attack": m["attack"], "count": m["count"], "records": m["records"], "first_ts": m["first_ts"], "last_ts": m["last_ts"]}
+        fp = "; ".join(m["falsepositives"]) or "not stated by the rule"
+        if m["level"] == "informational":
+            r.observation(f"Sigma (informational): {m['title']} - {m['count']} event(s)", basis=basis, data=data)
+            continue
+        r.finding(f"Sigma: {m['title']} ({m['count']} event(s))", basis=basis, severity=LEVELS.get(m["level"], "medium"), confidence=STATUS_CONFIDENCE.get(m["status"], 0.5),
+                  detail=f"{m['description'] or 'Rule matched.'} Known false positives: {fp}. A rule match is an indicator over logged fields, not a verdict. Rule source: {m['source']}.",
+                  data=data)
+        if m["first_ts"] and _iso_ok(m["first_ts"]):
+            try:
+                r.timeline_event("sigma.match", f"Sigma: {m['title']}", m["first_ts"], ts_kind="iso", basis=basis, source_field=f"evtx:record:{recs[0] if recs else '?'}",
+                                 data={"sigma_id": m["id"], "count": m["count"]})
+            except ValidationError:
+                pass
 
 
 def run_registry(self, ctx: ExecutionContext) -> Result:
@@ -247,8 +292,8 @@ _TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_l
 class WindowsArtifactsAgent(Agent):
     spec = AgentSpec("windows.artifacts.agent", "Windows Artifacts Agent", "1.0.0",
                      "Analyses Windows EVTX logs, registry hives (autoruns, Amcache), LNK shortcuts and Prefetch files with deterministic, hedged rules; read-only, nothing is executed.",
-                     (CapabilitySpec("windows.artifacts.analyze", "Normalised observations, timeline and rule-based findings from one Windows artifact", WIN_IN, SUM_OUT, timeout_s=300),),
-                     frozenset({f"tool.invoke:{t}" for t in _TOOL.values()} | {"evidence.open_for_analysis"}))
+                     (CapabilitySpec("windows.artifacts.analyze", "Normalised observations, timeline and rule-based findings from one Windows artifact", WIN_IN, SUM_OUT, timeout_s=600),),
+                     frozenset({f"tool.invoke:{t}" for t in _TOOL.values()} | {"tool.invoke:windows.sigma", "evidence.open_for_analysis"}))
 
     def __init__(self, tools: ToolRegistry) -> None:
         self._tools = tools

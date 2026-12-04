@@ -1,0 +1,20 @@
+# ARGUS baseline Sigma rule. Authored for this project from public Windows event documentation (no third-party rule text); licensed with the repository.
+id: 8f418e8c-4d26-5b9d-acad-e73f51b24f91
+title: Kerberos service ticket requested with RC4 encryption (Security 4769)
+status: test
+description: A service ticket was issued with RC4-HMAC (0x17) for a non-machine account, a pattern used when cracking service account passwords offline (Kerberoasting).
+author: ARGUS
+date: 2026-12-04
+tags: [attack.credential-access, attack.t1558.003]
+logsource: {product: windows, service: security}
+detection:
+  selection:
+    EventID: 4769
+    TicketEncryptionType: '0x17'
+  filter_machine:
+    ServiceName|endswith: '$'
+  filter_krbtgt:
+    ServiceName: krbtgt
+  condition: selection and not 1 of filter_*
+falsepositives: [Legacy systems that only support RC4]
+level: medium

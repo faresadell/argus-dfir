@@ -1,8 +1,8 @@
 "use client";
 
-import { Cpu, Network, Quote } from "lucide-react";
+import { Cpu, Network, Quote, ShieldAlert } from "lucide-react";
 import { BasisList } from "@/components/findings";
-import { Card, Empty, Notice } from "@/components/ui";
+import { Card, Empty, Notice, Sev } from "@/components/ui";
 import type { Evidence, ResultItem } from "@/lib/types";
 
 /* Static-behaviour view of executables: capa capabilities (ATT&CK / MBC), FLOSS strings and embedded network indicators.
@@ -14,7 +14,57 @@ const s = (v: unknown) => (typeof v === "string" ? v : "");
 const arr = <T,>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
 
 export function hasBehavior(obs: ResultItem[]): boolean {
-  return obs.some((o) => ["capa_summary", "floss_summary", "binary_embedded_network_indicators"].includes(s(o.data?.rule)));
+  return obs.some((o) => ["capa_summary", "floss_summary", "binary_embedded_network_indicators", "sigma_summary"].includes(s(o.data?.rule)));
+}
+
+const SEV_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2, info: 3 };
+
+function SigmaCard({ summary, findings, evidence, caseId }: { summary: ResultItem; findings: ResultItem[]; evidence?: Evidence[]; caseId: string }) {
+  const hits = findings
+    .filter((f) => s(f.data?.rule) === "sigma" && f.basis.some((b) => summary.basis.some((x) => x.evidence_id === b.evidence_id)))
+    .sort((a, b) => (SEV_ORDER[a.severity || "info"] ?? 9) - (SEV_ORDER[b.severity || "info"] ?? 9));
+  const sources = arr<{ source: string; files: number; tree_sha256: string }>(summary.data.sources);
+  return (
+    <Card title={<span className="row"><ShieldAlert size={15} /> {summary.title}</span>}
+          hint={<span className="small">{sources.map((x) => `${x.source}: ${x.files} file(s), tree ${x.tree_sha256.slice(0, 12)}…`).join(" · ")}</span>} flush>
+      {hits.length === 0 ? (
+        <p className="muted small" style={{ padding: 16 }}>No rule matched. This covers only the rules listed and the events in this log.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Rule</th>
+                <th>Level</th>
+                <th>ATT&amp;CK</th>
+                <th>Events</th>
+                <th>Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              {hits.map((f) => (
+                <tr key={f.item_id}>
+                  <td>
+                    <div>{s(f.data.sigma_title)}</div>
+                    <div className="small faint mono">{s(f.data.source)}</div>
+                  </td>
+                  <td className="small"><Sev s={f.severity} />{s(f.data.sigma_level) !== f.severity && <span className="faint"> (Sigma: {s(f.data.sigma_level)})</span>}</td>
+                  <td className="small"><Ids ids={arr<string>(f.data.attack)} href={attackUrl} /></td>
+                  <td className="small mono">{String(f.data.count ?? "")}</td>
+                  <td><BasisList item={f} evidence={evidence} caseId={caseId} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {Number(summary.data.rules_refused) > 0 && (
+        <p className="small faint" style={{ padding: "8px 16px" }}>
+          {String(summary.data.rules_refused)} rule(s) use Sigma features the ARGUS evaluator does not support and were not evaluated.
+        </p>
+      )}
+    </Card>
+  );
 }
 
 function Ids({ ids, href }: { ids: string[]; href: (id: string) => string }) {
@@ -33,18 +83,21 @@ function Ids({ ids, href }: { ids: string[]; href: (id: string) => string }) {
 const attackUrl = (id: string) => `https://attack.mitre.org/techniques/${id.replace(".", "/")}/`;
 const mbcUrl = () => "https://github.com/MBCProject/mbc-markdown";
 
-export function BehaviorView({ observations, evidence, caseId }: { observations: ResultItem[]; evidence?: Evidence[]; caseId: string }) {
+export function BehaviorView({ observations, findings, evidence, caseId }: { observations: ResultItem[]; findings: ResultItem[]; evidence?: Evidence[]; caseId: string }) {
+  const sigma = observations.filter((o) => s(o.data?.rule) === "sigma_summary");
   const capa = observations.filter((o) => s(o.data?.rule) === "capa_summary");
   const floss = observations.filter((o) => s(o.data?.rule) === "floss_summary");
   const recovered = observations.filter((o) => s(o.data?.rule) === "floss_recovered_strings");
   const net = observations.filter((o) => s(o.data?.rule) === "binary_embedded_network_indicators");
-  if (!capa.length && !floss.length && !net.length) return <Empty title="No executable behaviour recorded">capa and FLOSS run only on executables, and only where they are installed.</Empty>;
+  if (!capa.length && !floss.length && !net.length && !sigma.length)
+    return <Empty title="No detections or executable behaviour recorded">Sigma runs on Windows event logs; capa and FLOSS on executables where they are installed.</Empty>;
   return (
     <div className="stack">
-      <Notice tone="info" title="Static analysis: nothing was executed">
+      {sigma.map((o) => <SigmaCard key={o.item_id} summary={o} findings={findings} evidence={evidence} caseId={caseId} />)}
+      {(capa.length > 0 || floss.length > 0 || net.length > 0) && <Notice tone="info" title="Static analysis: nothing was executed">
         capa reads the disassembly and reports what the code <i>can</i> do; it does not show that the code ran. FLOSS recovers strings; decoded strings come from
         emulation only when the deployment enables it. Legitimate software has many of these capabilities.
-      </Notice>
+      </Notice>}
       {capa.map((o) => {
         const caps = arr<Capability>(o.data.capabilities);
         return (

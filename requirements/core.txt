@@ -1,3 +1,4 @@
 # Core library and CLI (Python 3.11+, developed on 3.13): the standard library plus the packages below.
 # Engine contract/result validation (argus_core.engine.schema); imported unconditionally by the engine and the runner.
 jsonschema>=4.23,<5
+PyYAML>=6.0,<7          # Sigma rule loading (engine/sigma.py), safe_load only; MIT

@@ -1,0 +1,14 @@
+# ARGUS baseline Sigma rule. Authored for this project from public Windows event documentation (no third-party rule text); licensed with the repository.
+id: c14fec33-8981-5c1f-9605-52cde92deaf3
+title: Microsoft Defender real-time protection disabled (5001)
+status: test
+description: Defender reported that real-time protection was disabled.
+author: ARGUS
+date: 2026-12-04
+tags: [attack.defense-evasion, attack.t1562.001]
+logsource: {product: windows, service: windefend}
+detection:
+  selection: {EventID: 5001}
+  condition: selection
+falsepositives: [Administrators or other security products disabling Defender on purpose]
+level: high

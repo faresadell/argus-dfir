@@ -130,3 +130,12 @@ whole. Legal review is still needed before the first commercial release, as for 
 
 Doing this through an API, a subprocess or a separate service does **not** by itself remove licence obligations (AGPL §13 in particular).
 
+### Phase 25b: Sigma evaluation
+
+| Component | Version | Use | License | Verdict | Notes |
+|---|---|---|---|---|---|
+| PyYAML | 6.0.x | loading Sigma rules (`yaml.safe_load` only) | MIT (dist-info `LICENSE`) | ALLOWED | added to `requirements/core.txt` |
+| ARGUS Sigma evaluator (`engine/sigma.py`) | - | rule evaluation over the ARGUS EVTX parser | project licence | n/a | written from the public Sigma specification (public domain); no code from Hayabusa, Chainsaw, pySigma or any backend |
+| ARGUS baseline rules (`deploy/sigma/argus`, 8 rules) | - | shipped detections | project licence | n/a | authored for ARGUS from public Windows event documentation; no SigmaHQ rule text |
+| SigmaHQ rules | commit `96881343` (2026-12-02), evaluated only | optional operator rule directory (`ARGUS_SIGMA_RULES`) | Detection Rule License 1.1 (`LICENSE` read) | NOT BUNDLED | the operator supplies and licenses their copy; DRL 1.1 requires attribution of rule authors in derived outputs. ARGUS reports the rule source file, title and id for every match. Legal review needed before shipping any SigmaHQ rule. |
+

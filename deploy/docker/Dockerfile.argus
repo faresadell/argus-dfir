@@ -34,6 +34,8 @@ COPY packages/client/argus_client packages/client/argus_client
 COPY services/api services/api
 COPY services/runner services/runner
 COPY capabilities capabilities
+COPY deploy/sigma deploy/sigma
+COPY deploy/yara deploy/yara
 COPY deploy/docker/bootstrap.sh deploy/docker/healthcheck.py /opt/argus/bin/
 COPY --from=flare /opt/argus-tools/flare /opt/argus-tools/flare
 ENV ARGUS_CAPA_PATH=/opt/argus-tools/flare/venv/bin/capa ARGUS_CAPA_RULES=/opt/argus-tools/flare/capa-rules \
