@@ -42,22 +42,22 @@ function CreateForm({ onDone }: { onDone: () => void }) {
       }}
     >
       {err && <Notice tone="danger">{err}</Notice>}
-      <label className="field">
-        <span className="label">Username</span>
-        <input className="input" required maxLength={64} autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
-      </label>
-      <label className="field">
-        <span className="label">Initial password</span>
-        <input className="input" type="password" required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+      <div className="field">
+        <label htmlFor="nu-name">Username</label>
+        <input id="nu-name" className="input" required maxLength={64} autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="nu-pw">Initial password</label>
+        <input id="nu-pw" className="input" type="password" required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         <small className="help">The server enforces the password policy (length, no username, not a common password). Share it out of band; ask the user to change it.</small>
-      </label>
-      <label className="field">
-        <span className="label">Role</span>
-        <select className="select" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+      </div>
+      <div className="field">
+        <label htmlFor="nu-role">Role</label>
+        <select id="nu-role" className="select" value={role} onChange={(e) => setRole(e.target.value as Role)}>
           <option value="examiner">Examiner — works cases</option>
           <option value="admin">Administrator — accounts and audit only</option>
         </select>
-      </label>
+      </div>
       <div className="row" style={{ justifyContent: "flex-end" }}>
         <button className="btn btn-primary" disabled={busy || !username.trim() || !password}>
           <Plus size={14} /> Create account
@@ -92,10 +92,10 @@ function ResetForm({ user, onDone }: { user: User; onDone: () => void }) {
     >
       {err && <Notice tone="danger">{err}</Notice>}
       <p className="small muted">Sets a new password for <b>{user.username}</b>. All of the account&apos;s sessions are revoked.</p>
-      <label className="field">
-        <span className="label">New password</span>
-        <input className="input" type="password" required autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
-      </label>
+      <div className="field">
+        <label htmlFor="rp-pw">New password</label>
+        <input id="rp-pw" className="input" type="password" required autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+      </div>
       <div className="row" style={{ justifyContent: "flex-end" }}>
         <button className="btn btn-primary" disabled={busy || !pw}>
           <KeyRound size={14} /> Reset password

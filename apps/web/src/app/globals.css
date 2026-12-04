@@ -378,3 +378,7 @@ dialog.modal::backdrop { background: rgba(3, 7, 15, 0.6); backdrop-filter: blur(
 .login-card { width: min(380px, 100%); }
 @media (max-width: 900px) { .login-wrap { grid-template-columns: 1fr; } .login-art { display: none; } }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---- bidi: machine values (timestamps, hashes, ids, code) always read left-to-right, also inside Arabic UI -- */
+time, code, .mono, .hash { unicode-bidi: isolate; direction: ltr; }
+@media (max-width: 600px) { .hide-sm { display: none !important; } }

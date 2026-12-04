@@ -123,7 +123,7 @@ export function ReportView({ requestId, finished }: { requestId: string; finishe
             </div>
           </div>
           <p className="small faint">
-            <Download size={12} /> Downloads carry the report hash in the <code>X-Report-SHA256</code> response header. Each rendering is recorded in the audit chain.
+            <Download size={12} /> The JSON report contains its own <code>sha256</code>; HTML and PDF downloads carry it in the <code>X-Report-SHA256</code> response header. Each rendering is recorded in the audit chain.
           </p>
         </div>
       )}

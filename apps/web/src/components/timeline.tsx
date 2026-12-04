@@ -192,7 +192,7 @@ export function TimelineView({ result, evidence, caseId, findingsHref }: { resul
                   <td>
                     <div>{e.description}</div>
                     <div className="small faint"><code>{e.kind}</code></div>
-                    {citedBy[e.event_id] && <div className="small" style={{ color: "var(--accent-text)" }}>Cited by: {citedBy[e.event_id]!.join("; ")}</div>}
+                    {citedBy[e.event_id] && <div className="small" style={{ color: "var(--accent-text)" }}>Cited by: {Array.from(new Set(citedBy[e.event_id])).join("; ")}</div>}
                   </td>
                   <td className="small">
                     <span className="row nowrap" style={{ gap: 6 }}>

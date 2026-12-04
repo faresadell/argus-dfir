@@ -108,7 +108,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <div className="nav-section" key={s.section}>
               <div className="nav-label">{s.section}</div>
               {items.map((i) => (
-                <Link key={i.href} href={i.href} className="nav-item" aria-current={active(i.href) ? "page" : undefined}>
+                <Link key={i.href} href={i.href} className="nav-item" aria-current={active(i.href) ? "page" : undefined} onClick={() => setOpen(false)}>
                   {i.icon}
                   {i.label}
                 </Link>
@@ -138,7 +138,7 @@ export function Shell({ children }: { children: ReactNode }) {
             aria-label="Switch language"
             title="English / العربية"
           >
-            <Globe size={15} /> {lang === "en" ? "العربية" : "English"}
+            <Globe size={15} /> <span className="hide-sm">{lang === "en" ? "العربية" : "English"}</span>
           </button>
           <button
             className="btn btn-ghost btn-sm btn-icon"
@@ -149,7 +149,7 @@ export function Shell({ children }: { children: ReactNode }) {
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
           <div className="row" style={{ gap: 10, paddingInlineStart: 8, borderInlineStart: "1px solid var(--border)" }}>
-            <div style={{ textAlign: "end", lineHeight: 1.2 }}>
+            <div className="hide-sm" style={{ textAlign: "end", lineHeight: 1.2 }}>
               <div style={{ fontWeight: 600, fontSize: 13 }}>{me.username}</div>
               <div className="faint" style={{ fontSize: 11.5, textTransform: "capitalize" }}>{me.roles.join(", ")}</div>
             </div>

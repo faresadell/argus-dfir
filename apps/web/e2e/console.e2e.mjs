@@ -1,0 +1,357 @@
+// End-to-end test of the ARGUS web console against a REAL stack (see scripts/e2e_web.sh, which starts it).
+// Plain Node + the `playwright` library so it runs wherever a Chromium is available. Every check talks to the real API
+// through the console; nothing is mocked. Evidence is SYNTHETIC. Passwords come from 0600 files and are never printed.
+import { createRequire } from "node:module";
+import { readFileSync, mkdirSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
+
+const require = createRequire(import.meta.url);
+let playwright;
+try {
+  playwright = require("playwright");
+} catch {
+  playwright = require(path.join(process.env.E2E_PLAYWRIGHT_DIR || "/opt/node-tools/node_modules", "playwright"));
+}
+
+const BASE = process.env.E2E_BASE || "http://127.0.0.1:13000";
+const ADMIN_PW = readFileSync(process.env.E2E_ADMIN_PW_FILE, "utf8").trim();
+const EXAMINER_PW = readFileSync(process.env.E2E_EXAMINER_PW_FILE, "utf8").trim();
+const EVIDENCE = process.env.E2E_EVIDENCE_DIR;
+const SHOTS = process.env.E2E_SHOTS || "";
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+
+const results = [];
+let failed = 0;
+async function step(name, fn) {
+  const t0 = Date.now();
+  try {
+    await fn();
+    results.push(`PASS  ${name} (${Date.now() - t0} ms)`);
+  } catch (e) {
+    failed++;
+    results.push(`FAIL  ${name}: ${String(e?.message || e).split("\n")[0]}`);
+    throw e;
+  }
+}
+function expect(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+async function shot(page, name) {
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
+}
+
+const launch = process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {};
+const browser = await playwright.chromium.launch(launch);
+const consoleErrors = [];
+
+async function newPage() {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  page.on("console", (m) => m.type() === "error" && consoleErrors.push(`${page.url()}: ${m.text()}`));
+  page.on("pageerror", (e) => consoleErrors.push(`${page.url()}: ${e.message}`));
+  page.on("response", (r) => {
+    // 401/403/404 from deliberate negative checks are made with page.request, not by the page itself.
+    if (r.status() >= 400 && !r.url().includes("/api/auth/login")) consoleErrors.push(`${page.url()}: HTTP ${r.status()} ${r.url()}`);
+  });
+  return { ctx, page };
+}
+
+async function login(page, user, pw) {
+  await page.goto(`${BASE}/login`);
+  await page.getByLabel("Username").fill(user);
+  await page.getByLabel("Password").fill(pw);
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 15000 });
+}
+
+const reviewerPw = `Rv-${randomBytes(12).toString("base64url")}-7!`;
+const reviewerPw2 = `Rv2-${randomBytes(12).toString("base64url")}-7!`;
+let caseUrl = "";
+let invUrl = "";
+
+try {
+  // ---------------------------------------------------------------- unauthenticated & BFF security
+  await step("unauthenticated console redirects to /login", async () => {
+    const { ctx, page } = await newPage();
+    await page.goto(`${BASE}/cases`);
+    expect(new URL(page.url()).pathname === "/login", `expected /login, got ${page.url()}`);
+    await ctx.close();
+  });
+
+  await step("BFF: API proxy refuses requests without a session (401)", async () => {
+    const r = await fetch(`${BASE}/api/v1/cases`);
+    expect(r.status === 401, `status ${r.status}`);
+  });
+
+  await step("BFF: cross-origin POST is refused (403)", async () => {
+    const r = await fetch(`${BASE}/api/auth/login`, { method: "POST", headers: { Origin: "https://evil.example", "Content-Type": "application/json" }, body: "{}" });
+    expect(r.status === 403, `status ${r.status}`);
+  });
+
+  await step("security headers present (CSP with nonce, frame-ancestors none)", async () => {
+    const r = await fetch(`${BASE}/login`);
+    const csp = r.headers.get("content-security-policy") || "";
+    expect(/script-src[^;]*'nonce-/.test(csp), `CSP: ${csp}`);
+    expect(/frame-ancestors 'none'/.test(csp), "frame-ancestors");
+    expect(r.headers.get("x-content-type-options") === "nosniff", "nosniff");
+  });
+
+  await step("wrong password shows an error and no session", async () => {
+    const { ctx, page } = await newPage();
+    await page.goto(`${BASE}/login`);
+    await page.getByLabel("Username").fill("e2e-admin");
+    await page.getByLabel("Password").fill("definitely-wrong");
+    await page.getByRole("button", { name: /sign in/i }).click();
+    await page.getByRole("alert").waitFor({ timeout: 10000 });
+    expect((await ctx.cookies()).every((c) => c.name !== "argus_session"), "session cookie set after failed login");
+    await ctx.close();
+  });
+
+  // ---------------------------------------------------------------- administrator
+  {
+    const { ctx, page } = await newPage();
+    await step("admin signs in; session cookie is httpOnly + SameSite=Strict", async () => {
+      await login(page, "e2e-admin", ADMIN_PW);
+      const c = (await ctx.cookies()).find((x) => x.name === "argus_session");
+      expect(c && c.httpOnly && c.sameSite === "Strict", `cookie ${JSON.stringify(c && { httpOnly: c.httpOnly, sameSite: c.sameSite })}`);
+      expect(await page.evaluate(() => !document.cookie.includes("argus_session")), "token readable from JS");
+      await shot(page, "01-admin-dashboard");
+    });
+
+    await step("admin navigation is role-aware (no case content)", async () => {
+      const nav = page.getByRole("complementary", { name: "Main navigation" });
+      await nav.getByRole("link", { name: "Users" }).waitFor();
+      expect((await nav.getByRole("link", { name: "Cases" }).count()) === 0, "admin sees Cases");
+    });
+
+    await step("admin creates an examiner account", async () => {
+      await page.goto(`${BASE}/admin/users`);
+      await page.getByRole("button", { name: "New account" }).click();
+      const dlg = page.getByRole("dialog");
+      await dlg.getByLabel("Username").fill("e2e-reviewer");
+      await dlg.getByLabel("Initial password").fill(reviewerPw);
+      await dlg.getByRole("button", { name: "Create account" }).click();
+      await page.getByRole("cell", { name: /e2e-reviewer/ }).waitFor({ timeout: 10000 });
+      await shot(page, "02-admin-users");
+    });
+
+    await step("admin verifies the audit chain and filters entries", async () => {
+      await page.goto(`${BASE}/admin/audit`);
+      await page.getByRole("button", { name: /Verify chain integrity/ }).click();
+      await page.getByText("Audit chain verified").waitFor({ timeout: 15000 });
+      await page.getByLabel("Action").fill("user_created");
+      await page.getByRole("button", { name: "Apply filters" }).click();
+      await page.getByRole("cell", { name: "user_created" }).first().waitFor({ timeout: 10000 });
+      await shot(page, "03-admin-audit");
+    });
+
+    await step("system page shows live API probes", async () => {
+      await page.goto(`${BASE}/system`);
+      await page.getByText(/ok · \d+ ms/).first().waitFor({ timeout: 15000 });
+      await shot(page, "04-system");
+    });
+
+    await step("admin is refused case content by the API (separation of duties)", async () => {
+      const r = await page.request.get(`${BASE}/api/v1/engine/agents`);
+      expect(r.status() === 403, `status ${r.status()}`);
+    });
+    await ctx.close();
+  }
+
+  // ---------------------------------------------------------------- examiner casework
+  {
+    const { ctx, page } = await newPage();
+    await step("examiner signs in and sees the dashboard", async () => {
+      await login(page, "e2e-examiner", EXAMINER_PW);
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      await shot(page, "05-examiner-dashboard");
+    });
+
+    await step("create a case", async () => {
+      await page.goto(`${BASE}/cases`);
+      await page.getByRole("button", { name: "New case" }).first().click();
+      await page.getByLabel("Case name").fill("E2E-0001 Synthetic SSH intrusion");
+      await page.getByLabel("Description").fill("Synthetic end-to-end test case. Not real evidence.");
+      await page.getByRole("button", { name: "Create case" }).click();
+      await page.waitForURL(/\/cases\/[^/]+$/, { timeout: 15000 });
+      caseUrl = page.url();
+    });
+
+    await step("change case status with a note (recorded in history)", async () => {
+      await page.getByRole("group", { name: "New status" }).getByRole("button", { name: "In progress" }).click();
+      await page.getByLabel("Reason / note").fill("Evidence received from client");
+      await page.getByRole("button", { name: "Update status" }).click();
+      await page.getByText("Evidence received from client").first().waitFor({ timeout: 10000 });
+      await shot(page, "06-case-overview");
+    });
+
+    for (const f of ["synthetic-auth.log", "synthetic-capture.pcap"]) {
+      await step(`ingest evidence ${f} (SHA-256 computed server-side)`, async () => {
+        await page.goto(`${caseUrl}/evidence`);
+        const input = page.getByLabel("Evidence file");
+        if ((await input.count()) === 0) await page.getByRole("button", { name: "Add evidence" }).click();
+        await page.getByLabel("Evidence file").setInputFiles(path.join(EVIDENCE, f));
+        await page.getByRole("button", { name: "Ingest evidence" }).click();
+        await page.getByRole("link", { name: f }).first().waitFor({ timeout: 20000 });
+      });
+    }
+    await shot(page, "07-evidence");
+
+    await step("evidence detail: integrity re-verification and custody chain", async () => {
+      await page.getByRole("link", { name: "synthetic-auth.log" }).first().click();
+      await page.waitForURL(/\/evidence\/[^/]+$/);
+      await page.getByRole("button", { name: /Re-verify|Verify integrity/ }).first().click();
+      await page.getByText(/intact|verified|match/i).first().waitFor({ timeout: 15000 });
+      await shot(page, "08-evidence-detail");
+    });
+
+    await step("launch an investigation over both items", async () => {
+      await page.goto(`${caseUrl}/investigations`);
+      for (const f of ["synthetic-auth.log", "synthetic-capture.pcap"]) await page.getByRole("checkbox", { name: f }).check();
+      await page.getByRole("button", { name: "Run investigation" }).click();
+      await page.waitForURL(/\/investigations\/[^/]+$/, { timeout: 15000 });
+      invUrl = page.url();
+    });
+
+    await step("engine runner completes the investigation (real execution)", async () => {
+      await page.getByRole("tab", { name: /Report/ }).waitFor();
+      const deadline = Date.now() + 180000;
+      for (;;) {
+        const id = invUrl.split("/").pop();
+        const r = await page.request.get(`${BASE}/api/v1/engine/requests/${id}`);
+        const j = await r.json();
+        if (["completed", "failed", "cancelled"].includes(j.status)) {
+          expect(j.status === "completed", `request ${j.status}`);
+          expect((j.result?.findings || []).length > 0, "no findings");
+          break;
+        }
+        expect(Date.now() < deadline, "timed out waiting for the runner");
+        await page.waitForTimeout(1500);
+      }
+      await page.reload();
+      await page.getByText("completed").first().waitFor();
+      await shot(page, "09-investigation");
+    });
+
+    await step("findings: evidence references and analyst review", async () => {
+      await page.getByRole("tab", { name: /Findings/ }).click();
+      const first = page.locator(".card button[aria-expanded]").first();
+      await first.click();
+      await page.getByRole("group", { name: "Review decision" }).first().getByRole("button", { name: "Confirmed" }).click();
+      await page.getByLabel("Review comment").first().fill("Matches the client's own log export");
+      await page.getByRole("button", { name: "Record review" }).first().click();
+      await page.getByText("Review recorded in the audit chain").waitFor({ timeout: 10000 });
+      await shot(page, "10-findings");
+    });
+
+    await step("timeline renders normalised UTC events with sources", async () => {
+      await page.getByRole("tab", { name: /Timeline/ }).click();
+      await page.getByRole("img", { name: /Timeline of \d+ events/ }).waitFor({ timeout: 10000 });
+      await page.getByText("2025-11-28").first().waitFor();
+      await shot(page, "11-timeline");
+    });
+
+    await step("correlation separates facts from what is not established", async () => {
+      await page.getByRole("tab", { name: /Correlation/ }).click();
+      const none = await page.getByText("No correlations").count();
+      if (!none) await page.getByText("Not established").first().waitFor({ timeout: 10000 });
+      await shot(page, "12-correlation");
+    });
+
+    await step("report: summary, hash and downloads (JSON/HTML/PDF)", async () => {
+      await page.getByRole("tab", { name: /Report/ }).click();
+      await page.getByText("Report SHA-256").waitFor({ timeout: 15000 });
+      const id = invUrl.split("/").pop();
+      for (const [fmt, type] of [["json", "application/json"], ["html", "text/html"], ["pdf", "application/pdf"]]) {
+        const r = await page.request.get(`${BASE}/api/v1/engine/requests/${id}/report?format=${fmt}`);
+        expect(r.status() === 200, `${fmt}: ${r.status()}`);
+        expect((r.headers()["content-type"] || "").startsWith(type), `${fmt} type ${r.headers()["content-type"]}`);
+        const sha = fmt === "json" ? (await r.json()).sha256 : r.headers()["x-report-sha256"];
+        expect(/^[0-9a-f]{64}$/.test(sha || ""), `${fmt}: no report SHA-256`);
+      }
+      await page.getByRole("button", { name: "Preview" }).click();
+      await page.locator("iframe.report-frame").waitFor();
+      const frame = page.frameLocator("iframe.report-frame");
+      await frame.locator("body").getByText(/Synthetic SSH intrusion/).first().waitFor({ timeout: 10000 });
+      await shot(page, "13-report");
+    });
+
+    await step("case activity lists audit entries for the case", async () => {
+      await page.goto(`${caseUrl}/activity`);
+      await page.getByText(/evidence_ingested|engine_finding_reviewed|case_updated/).first().waitFor({ timeout: 10000 });
+    });
+
+    await step("tools page lists specialists and tools with real availability", async () => {
+      await page.goto(`${BASE}/tools`);
+      await page.getByRole("tab", { name: /Engine tools/ }).click();
+      await page.getByRole("table").waitFor();
+      await shot(page, "14-tools");
+    });
+
+    await step("Arabic UI switches the document to RTL; light theme toggles", async () => {
+      await page.goto(`${BASE}/cases`);
+      await page.getByRole("button", { name: "Switch language" }).click();
+      await page.waitForFunction(() => document.documentElement.dir === "rtl", null, { timeout: 10000 });
+      await shot(page, "15-rtl");
+      await page.getByRole("button", { name: "Switch language" }).click();
+      await page.waitForFunction(() => document.documentElement.dir === "ltr", null, { timeout: 10000 });
+      const before = await page.evaluate(() => document.documentElement.dataset.theme);
+      await page.locator('button[aria-label*="theme" i], button[aria-label*="Light" i], button[aria-label*="Dark" i]').first().click();
+      await page.waitForFunction((b) => document.documentElement.dataset.theme !== b, before, { timeout: 10000 });
+      await shot(page, "16-light");
+    });
+
+    await step("mobile viewport renders the navigation drawer", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${BASE}/cases`);
+      await page.getByRole("button", { name: "Open navigation" }).click();
+      const nav = page.getByRole("complementary", { name: "Main navigation" });
+      await page.waitForFunction(() => { const r = document.querySelector("aside.sidebar")?.getBoundingClientRect(); return !!r && r.left >= 0 && r.right > 100; }, null, { timeout: 5000 });
+      await nav.getByRole("link", { name: "Cases" }).click();
+      await page.waitForFunction(() => { const r = document.querySelector("aside.sidebar")?.getBoundingClientRect(); return !!r && r.right <= 0; }, null, { timeout: 5000 });
+      await shot(page, "17-mobile");
+      await page.setViewportSize({ width: 1440, height: 900 });
+    });
+
+    await step("sign out ends the session", async () => {
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await page.waitForURL(/\/login/, { timeout: 10000 });
+      const r = await page.request.get(`${BASE}/api/v1/cases`);
+      expect(r.status() === 401, `after logout ${r.status()}`);
+    });
+    await ctx.close();
+  }
+
+  // ---------------------------------------------------------------- account: password change revokes sessions
+  {
+    const { ctx, page } = await newPage();
+    await step("new account changes its password and must sign in again", async () => {
+      await login(page, "e2e-reviewer", reviewerPw);
+      await page.goto(`${BASE}/account`);
+      await page.getByLabel("Current password").fill(reviewerPw);
+      await page.getByLabel("New password", { exact: true }).fill(reviewerPw2);
+      await page.getByLabel("Repeat new password").fill(reviewerPw2);
+      await page.getByRole("button", { name: "Change password" }).click();
+      await page.waitForURL(/\/login\?changed=1/, { timeout: 15000 });
+      await page.getByText("Password changed").waitFor();
+      await login(page, "e2e-reviewer", reviewerPw2);
+    });
+
+    await step("a non-member cannot open another examiner's case", async () => {
+      const caseId = caseUrl.split("/").pop();
+      const r = await page.request.get(`${BASE}/api/v1/cases/${caseId}`);
+      expect(r.status() === 404 || r.status() === 403, `status ${r.status()}`);
+    });
+    await ctx.close();
+  }
+} catch {
+  /* the failing step is already recorded */
+} finally {
+  await browser.close();
+  console.log(results.join("\n"));
+  if (consoleErrors.length) console.log(`\nBrowser console errors (${consoleErrors.length}):\n` + consoleErrors.slice(0, 20).join("\n"));
+  const passed = results.filter((r) => r.startsWith("PASS")).length;
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exitCode = failed || consoleErrors.length ? 1 : 0;
+}
