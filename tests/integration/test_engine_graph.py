@@ -40,7 +40,8 @@ class GraphTask(tp.PartitionEngine):
         return [r[0] for r in self.svc.repo._fetchall("SELECT id FROM graph_requests WHERE case_id=?", (case or self.case,))]
 
     def stale_worker(self):
-        self.stale_worker_report()                               # a worker reported (so the tool is 'available') and then stopped: nothing computes
+        self.stale_worker_report(tool=None)                      # a worker reported (graph computation is 'available') and then stopped: nothing
+                                                                 # computes. No PDF adapter is involved, so qpdf's presence is irrelevant here.
         self.assertEqual(self.svc.engine_graph_state()[0], "available")
 
     # -- contract ----------------------------------------------------------------------------------------------------------------------

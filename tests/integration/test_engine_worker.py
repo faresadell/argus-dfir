@@ -92,12 +92,14 @@ class WorkerBackedEngine(ApiTestCase):
     def events(self, task):
         return [e["event"] for e in self.svc.repo.engine_task_events(task["id"])]
 
-    def stale_worker_report(self):
+    def stale_worker_report(self, tool: "str | None" = "qpdf"):
         """A worker that reported and then stopped: the status stays fresh for the report TTL, so the engine dispatches while nothing runs the
-        job (a real crash window). Used for timeout/cancel tests."""
+        job (a real crash window). Used for timeout/cancel tests. `tool`: the adapter the caller's test needs to be reported available; callers
+        that need no adapter (graph computation) pass None and assert their own precondition."""
         self.start()
         self.stop_worker()
-        self.assertEqual(self.svc.engine_tool_state("qpdf")[0], "available")
+        if tool:
+            self.assertEqual(self.svc.engine_tool_state(tool)[0], "available")
 
     # -- availability -------------------------------------------------------------------------------------------------------------------
     def test_worker_unavailable_is_reported_and_nothing_is_queued(self):

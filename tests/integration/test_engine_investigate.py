@@ -94,6 +94,16 @@ class Investigate(tp.PartitionEngine):
         self.assertEqual(len(ids), len(set(ids)), "same instant/field/evidence must be one event")
         self.assertEqual(res["findings"] and all(f["basis"] for f in res["findings"]), True)
 
+    def assert_pdf_branch_skipped(self, ts, node="e0.pdf", out=None):
+        """The PDF branch must not run on non-PDF evidence. Where qpdf is usable it is planned and then skipped by its condition; where it is
+        not, it is never planned and the plan says why (the same rule the TSK branches follow). Either way it never executes."""
+        if tw.QPDF:
+            self.assertEqual((ts[node]["state"], ts[node]["error_code"]), ("cancelled", "condition_not_met"), node)
+        else:
+            self.assertNotIn(node, ts)
+            if out is not None:
+                self.assertIn("pdf.triage", [u["capability"] for u in out["plan"]["unplanned"]])
+
     def admin_principal(self):
         return self.svc.authenticator.login("root.admin", PW).principal
 
@@ -105,8 +115,7 @@ class Investigate(tp.PartitionEngine):
         out, done, ts = self.run_investigation(ev)
         self.assertEqual(done["status"], "completed", done)
         self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "unknown")
-        self.assertEqual(ts["e0.pdf"]["state"], "cancelled")
-        self.assertEqual(ts["e0.pdf"]["error_code"], "condition_not_met")                    # skipped, never run
+        self.assert_pdf_branch_skipped(ts, out=out)                                         # skipped or never planned; never run
         self.assertEqual(self.jobs_for(ev), [])
         self.assertTrue(ts["e0.classify"]["result"]["result"]["warnings"])
 
@@ -118,7 +127,7 @@ class Investigate(tp.PartitionEngine):
         self.assertEqual(done["status"], "completed", done)
         c = ts["e0.classify"]["result"]["result"]["output"]
         self.assertEqual((c["evidence_type"], c["signature"]), ("disk_image", "mbr_partition_table"))
-        self.assertEqual((ts["e0.pdf"]["state"], ts["e0.pdf"]["error_code"]), ("cancelled", "condition_not_met"))
+        self.assert_pdf_branch_skipped(ts, out=out)
         self.assertNotIn("qpdf", [j.job.tool for j in self.jobs_for(ev)])                      # a disk image never reaches the PDF tool
         if tp.HAVE_TSK:
             self.assertEqual(ts["e0.mmls"]["state"], "completed")                              # REAL mmls ran on it

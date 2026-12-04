@@ -49,8 +49,10 @@ class Forensics(_Base):
         self.assertEqual(done["status"], "completed", done.get("result", {}).get("errors"))
         self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "linux_auth_log")
         self.assertEqual(ts["e1.classify"]["result"]["result"]["output"]["evidence_type"], "pcap")
-        for n in ("e0.pdf", "e0.pcap", "e1.pdf", "e1.authlog"):                # inapplicable branches never ran
+        for n in ("e0.pcap", "e1.authlog"):                                   # inapplicable branches never ran
             self.assertEqual(ts[n]["state"], "cancelled", n)
+        for n in ("e0.pdf", "e1.pdf"):
+            self.assert_pdf_branch_skipped(ts, n, out=out)
         a = ts["e0.authlog"]["result"]["result"]
         rules = {f["data"]["rule"] for f in a["items"] if f["kind"] == "finding"}
         self.assertEqual(rules, {"ssh_failed_burst", "ssh_success_after_failures", "user_created"})
@@ -232,7 +234,7 @@ class Forensics(_Base):
         ob = next(i for i in r["items"] if i["kind"] == "observation")
         self.assertEqual((ob["data"]["label"], ob["data"]["fs_type_guess"]), ("CASEFS", "ext4"))
         self.assertIn("fs.created", {e["kind"] for e in r["timeline"]})
-        self.assertEqual(ts["e0.pdf"]["state"], "cancelled")                 # branches for other evidence types do not apply
+        self.assert_pdf_branch_skipped(ts)                                   # branches for other evidence types do not apply
 
     @unittest.skipUnless(shutil.which("qpdf"), "qpdf not installed: NOT run")
     def test_end_to_end_three_evidence_types_with_honest_partial_analysis(self):
