@@ -72,6 +72,7 @@ JOB_TABLES = ("analysis_jobs", "analysis_job_events", "analysis_run_provenance",
 GRAPH_TABLES = ("graph_requests", "graph_runs", "artifacts", "artifact_sources", "entities", "entity_artifacts", "relationships",
                 "relationship_support")
 ENGINE_TABLES = ("engine_requests", "engine_tasks", "engine_task_events")
+CASE_TABLES = ("case_events",)  # migration 0011
 PHASE3_TABLES = ("case_access_events", "analysis_runs", "observations", "findings", "finding_observations",
                  "finding_reviews", "reports")
 
@@ -143,16 +144,16 @@ class SchemaObjectsTests(PgBase):
     def test_tables_triggers_and_indexes_exist(self):
         tables = set(self.ok("SELECT tablename FROM pg_tables WHERE schemaname='public'").split())
         self.assertEqual(tables, {"cases", "evidence_items", "integrity_checks", "custody_events", "audit_log",
-                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES))
+                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES) | set(CASE_TABLES))
         triggers = set(self.ok("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal").split())
         for t in ("custody_events_append_only", "custody_events_no_truncate", "audit_log_append_only",
                   "audit_log_no_truncate", "integrity_checks_append_only", "integrity_checks_no_truncate",
                   "evidence_items_no_delete", "evidence_items_no_truncate", "evidence_items_update_guard",
-                  "custody_events_link_guard", "audit_log_link_guard"):
+                  "custody_events_link_guard", "audit_log_link_guard", "case_events_append_only", "case_events_no_truncate"):
             self.assertIn(t, triggers)
         indexes = set(self.ok("SELECT indexname FROM pg_indexes WHERE schemaname='public'").split())
         for i in ("evidence_items_case_idx", "evidence_items_sha256_idx", "integrity_checks_evidence_idx",
-                  "audit_log_object_idx"):
+                  "audit_log_object_idx", "case_events_case"):
             self.assertIn(i, indexes)
 
 

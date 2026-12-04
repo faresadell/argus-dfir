@@ -68,7 +68,7 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.versions(), "1,2,3,4,5,6,7,8")
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.versions(), "1,2,3,4,5,6,7,8,9,10")
+        self.assertEqual(self.versions(), "1,2,3,4,5,6,7,8,9,10,11")
         self.assertEqual(digest(self.pg, self.db), self.before)                         # not one pre-existing row changed
         self.assertEqual(self.sql("INSERT INTO run_raw_outputs VALUES ('run-p12','stdout_crosscheck','run-p12/stdout_crosscheck.bin',3,'" + H + "',0);").returncode, 0)
         for bad in ("stdout2", "STDOUT", "stdout_crosscheck ", "", "stdin"):
@@ -76,7 +76,7 @@ class Upgrade(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0, repr(bad))
         self.assertNotEqual(self.sql("INSERT INTO run_raw_outputs VALUES ('run-p12','stdout_crosscheck','../x',3,'" + H + "',0);").returncode, 0)   # other CHECKs intact
         self.assertEqual(self.pg.migrate(self.db).returncode, 0)
-        self.assertEqual(self.versions(), "1,2,3,4,5,6,7,8,9,10")
+        self.assertEqual(self.versions(), "1,2,3,4,5,6,7,8,9,10,11")
         self.assertEqual(self.sql("SELECT count(*) FROM run_raw_outputs").stdout.strip(), "3")
 
     def test_the_table_stays_append_only(self):
