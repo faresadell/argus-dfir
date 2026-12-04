@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python — security, isolation, worker, graph, e2e, API lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt
+      - name: Environment-independent suites (must pass)
+        run: |
+          set -e
+          for d in security isolation worker graph e2e; do
+            echo "=== tests/$d"; python3 -I -m unittest discover -s "tests/$d" -p "test_*.py"
+          done
+          python3 -I -m unittest discover -s tests/api -p "test_api_case_lifecycle.py"
+          python3 -I -m unittest discover -s tests/api -p "test_api_security.py"
+
+  python-full:
+    # The complete suite. Some integration/unit tests assert the exact analyzer toolchain of the reference lab
+    # (qpdf, The Sleuth Kit, exiftool, tshark, a signing key for release attestation). On a stock runner those are
+    # absent, so this job reports results without gating merges. Its output lists every failure and skip.
+    name: Python — full suite (informational; toolchain-dependent)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt -r requirements/postgres.txt
+      - run: scripts/run_tests.sh
+
+  web:
+    name: Web console — typecheck, build, end-to-end against a real stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install Python dependencies
+        run: pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Typecheck
+        working-directory: apps/web
+        run: npm run typecheck
+      - name: Production build
+        working-directory: apps/web
+        run: npm run build
+      - name: Install Playwright + Chromium
+        working-directory: apps/web
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: End-to-end
+        run: scripts/e2e_web.sh
