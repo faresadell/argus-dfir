@@ -196,6 +196,25 @@ class ExtFs(unittest.TestCase):
         local = datetime.fromtimestamp(datetime.fromisoformat(sb["times"]["mkfs"].replace("Z", "+00:00")).timestamp())
         self.assertEqual(local.replace(microsecond=0), mk)
 
+    def test_every_feature_name_and_bit_matches_dumpe2fs(self):
+        """Regression: 0x10000/0x20000 were swapped (encrypt/casefold), and 0x2000 (metadata_csum_seed) and RO 0x10 (uninit_bg) used names
+        dumpe2fs does not print. Each image sets features explicitly, so the check does not depend on mke2fs defaults."""
+        from argus_core.engine.parsers import extfs as XF
+        known = set(XF.COMPAT.values()) | set(XF.INCOMPAT.values()) | set(XF.RO_COMPAT.values())
+        for opts in ("metadata_csum,metadata_csum_seed", "encrypt", "casefold", "^metadata_csum,uninit_bg"):
+            with self.subTest(features=opts):
+                img = Path(self.d) / "f.img"
+                r = subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-O", opts, str(img), "16M"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                dump = subprocess.run(["dumpe2fs", "-h", str(img)], capture_output=True, text=True,
+                                      env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}).stdout
+                real = next(ln.split(":", 1)[1].split() for ln in dump.splitlines() if ln.startswith("Filesystem features:"))
+                parsed = set(XF.parse(img.read_bytes()[:4096])["features"])
+                self.assertEqual(parsed, set(real) & known)
+                for f in opts.split(","):
+                    if not f.startswith("^"):
+                        self.assertIn(f, parsed)
+
     def test_non_ext_data_is_rejected(self):
         from argus_core.engine.parsers import extfs as XF
         with self.assertRaises(ValueError):

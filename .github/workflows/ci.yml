@@ -169,9 +169,8 @@ jobs:
           ! grep -E " \.\.\. skipped " ref.log
 
   python-full:
-    # The complete suite. Some integration/unit tests assert the exact analyzer toolchain of the reference lab
-    # (qpdf, The Sleuth Kit, exiftool, tshark, a signing key for release attestation). On a stock runner those are
-    # absent, so this job reports results without gating merges. Its output lists every failure and skip.
+    # The complete suite, with TSK, qpdf and ExifTool at the pinned versions (same build and cache as the forensic-tools job).
+    # It reports results without gating merges. Its output lists every failure with its traceback, and every skip.
     name: Python — full suite (informational; toolchain-dependent)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -182,8 +181,20 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-      - run: pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt -r requirements/postgres.txt
-      - run: scripts/run_tests.sh
+      - run: |
+          pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt -r requirements/postgres.txt
+          sudo apt-get update -q && sudo apt-get install -y -q cmake libjpeg-dev zlib1g-dev e2fsprogs
+      - name: Cache the pinned builds
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/argus-tools
+          key: forensic-tools-${{ runner.os }}-${{ hashFiles('scripts/build_forensic_tools.sh') }}
+      - if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: PREFIX_ROOT="$RUNNER_TEMP/argus-tools" TOOLS="tsk qpdf exiftool" scripts/build_forensic_tools.sh
+      - run: |
+          T="$RUNNER_TEMP/argus-tools"
+          PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH" scripts/run_tests.sh
 
   web:
     name: Web console — typecheck, build, end-to-end against a real stack

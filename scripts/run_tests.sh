@@ -14,7 +14,10 @@ for d in unit integration security isolation worker graph e2e api; do
   python3 -I -m unittest discover -s "tests/$d" -p "test_*.py" -v >"$log.$d" 2>&1 || rc=1
   grep -E "^(Ran |OK|FAILED|FAIL:|ERROR:)" "$log.$d"
   grep -E " \.\.\. skipped " "$log.$d" >>"$log" || true
-  [ $rc -ne 0 ] && grep -E "^(FAIL|ERROR):" "$log.$d" >/dev/null && sed -n '1,80p' "$log.$d" | tail -40
+  # Every failure's traceback: unittest prints them from the first "=====" line up to "Ran N tests". Capped per directory.
+  if grep -qE "^(FAIL|ERROR):" "$log.$d"; then
+    awk '/^=+$/ && length($0)>=20 {p=1} /^Ran [0-9]+ tests? in/ {p=0} p' "$log.$d" | head -n 400
+  fi
   rm -f "$log.$d"
 done
 if [ -s "$log" ]; then

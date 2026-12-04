@@ -6,10 +6,11 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+# Names are the ones dumpe2fs prints (e2fsprogs lib/e2p/feature.c); bits as in the kernel's ext4.h. Checked against real images in tests/unit.
 COMPAT = {0x1: "dir_prealloc", 0x2: "imagic_inodes", 0x4: "has_journal", 0x8: "ext_attr", 0x10: "resize_inode", 0x20: "dir_index"}
 INCOMPAT = {0x2: "filetype", 0x4: "needs_recovery", 0x8: "journal_dev", 0x10: "meta_bg", 0x40: "extent", 0x80: "64bit", 0x200: "flex_bg", 0x400: "ea_inode",
-            0x2000: "csum_seed", 0x10000: "casefold", 0x20000: "encrypt"}
-RO_COMPAT = {0x1: "sparse_super", 0x2: "large_file", 0x4: "btree_dir", 0x8: "huge_file", 0x10: "gdt_csum", 0x20: "dir_nlink", 0x40: "extra_isize", 0x100: "quota",
+            0x2000: "metadata_csum_seed", 0x10000: "encrypt", 0x20000: "casefold"}
+RO_COMPAT = {0x1: "sparse_super", 0x2: "large_file", 0x4: "btree_dir", 0x8: "huge_file", 0x10: "uninit_bg", 0x20: "dir_nlink", 0x40: "extra_isize", 0x100: "quota",
              0x400: "metadata_csum"}
 
 

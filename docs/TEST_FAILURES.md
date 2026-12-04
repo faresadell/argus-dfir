@@ -85,7 +85,20 @@ is a resource policy and was **not** raised.
 CI: the new job `forensic-tools` builds the tools and runs the first three rows, failing on any skip except the one fixture hand-over, matched
 by its exact text. The job `image` builds the production image with the same tools and checks them, and the isolation probe, inside it.
 
+## Found when GitHub's `ubuntu-latest` moved to Ubuntu 26.04 (gcc 15, e2fsprogs 1.47.2, systemd 259)
+
+| Defect | Found by | Fix and regression test |
+|---|---|---|
+| **Product bug: the engine's ext superblock parser reported encryption as casefolding and vice versa.** Incompat bits 0x10000 and 0x20000 were swapped. Bit 0x2000 and RO-compat 0x10 also had names dumpe2fs does not print (`csum_seed`, `gdt_csum` instead of `metadata_csum_seed`, `uninit_bg`). | `test_superblock_matches_dumpe2fs` failed on the full suite: mke2fs 1.47.2 enables `metadata_csum_seed` by default. Reproduced in an `ubuntu:26.04` container. The swap was found by reviewing the table against the kernel's bit values. | `engine/parsers/extfs.py` uses the kernel bits and e2fsprogs' print names. New test `test_every_feature_name_and_bit_matches_dumpe2fs`: four real images with features set explicitly (it does not depend on mke2fs defaults), each compared with dumpe2fs. It failed 4 / 4 before the fix and passes now. `analysis/sleuthkit.py` has the right bits but also says `csum_seed`. It is digested by the Capability Registry, so renaming it would invalidate the recorded fls evidence. It is left for the next attested release (a name in a quality note, not a wrong bit). |
+| TSK 4.14.0 did not compile: `crc.h` declares `typedef unsigned bool`, an error in C23, gcc 15's default. | the new `forensic-tools` job | The build pins `-std=gnu17`, the dialect the code was written for. Verified with gcc 15.3 (`gcc:15` image) and gcc 13. |
+| The full suite's output did not show tracebacks. `scripts/run_tests.sh` printed the first 80 lines of a failing directory, so the cause of a CI failure was invisible. | the two failures above | Every FAIL/ERROR block is printed, from the first `=====` line to `Ran N tests`, capped at 400 lines per directory. Checked with a deliberate failure. |
+| `SystemdAnalyze.test_verify_reports_nothing` fails on the runner. | full suite on Ubuntu 26.04 | **Open.** `systemd-analyze verify` on the same unit is clean in an `ubuntu:26.04` container with systemd 259 (exposure 1.3), so the cause is specific to the runner host. The next full-suite run prints its traceback. |
+
+The production image job passed on the 26.04 runner. Its isolation probe reported Landlock ABI 8, the filesystem confined, TCP denied by
+Landlock and IPv4/IPv6 sockets denied by seccomp. Verdict: "filesystem confinement and socket filter in force".
+
 **Still open:**
 - Item 7, a Debian setuptools quirk outside CI.
+- `SystemdAnalyze.test_verify_reports_nothing` on the 26.04 runner (above).
 - A release. It needs the owner key and the lock machine's binaries, or a lock regenerated from this build and reviewed by the owner.
   Building from verified sources does not make these binaries the locked ones.

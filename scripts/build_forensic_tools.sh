@@ -21,7 +21,8 @@ if want tsk; then
   curl -fsSL -o "$WORK/tsk.tgz" "https://github.com/sleuthkit/sleuthkit/releases/download/sleuthkit-$TSK_VER/sleuthkit-$TSK_VER.tar.gz"
   echo "$TSK_SHA256  $WORK/tsk.tgz" | sha256sum -c -
   tar -C "$WORK" -xzf "$WORK/tsk.tgz"
-  ( cd "$WORK/sleuthkit-$TSK_VER" && ./configure --prefix="$ROOT/tsk-$TSK_VER" --disable-java --disable-shared --enable-static \
+  # TSK 4.14.0 predates C23 (crc.h declares `typedef unsigned bool`), and gcc >= 15 defaults to C23: pin the dialect it was written for.
+  ( cd "$WORK/sleuthkit-$TSK_VER" && CFLAGS="${CFLAGS:--O2} -std=gnu17" ./configure --prefix="$ROOT/tsk-$TSK_VER" --disable-java --disable-shared --enable-static \
       --without-libewf --without-libvhdi --without-libvmdk --without-afflib --without-zlib >/dev/null && make -j"$(nproc)" >/dev/null && make install >/dev/null )
   "$ROOT/tsk-$TSK_VER/bin/mmls" -V
   paths+=("$ROOT/tsk-$TSK_VER/bin")
