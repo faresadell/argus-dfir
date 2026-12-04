@@ -54,7 +54,7 @@ class DiscoveryAndRbac(EngineServiceBase):
         self.assertIn("evidence.verify", tools)
         self.assertEqual(tools["evidence.describe"]["availability"], "available")
         self.assertEqual({t["id"] for t in self.svc.engine_list_tools(self.examiner, "pdf.structure.inspect")}, {"analysis.qpdf"})
-        self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.qpdf")["status"], "available" if QPDF else "unavailable")
+        self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.qpdf")["status"], "available" if QPDF else "missing_dependency")
         self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.exiftool")["status"],
                          "available" if shutil.which("exiftool") else "missing_dependency")
         # partition adapters are reported by their real probe: available only where mmls is actually installed

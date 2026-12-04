@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "core"
 from argus_core.engine import sandboxed as SB  # noqa: E402
 
 PY = os.path.realpath(sys.executable)
+# the probe interpreter's own tree, granted read-only like a real tool's tree (flare._tool_root); on CI it lives outside /usr
+PY_TREE = [os.path.realpath(sys.base_prefix)]
 ABI = SB.landlock_abi()
 
 PROBE = r'''
@@ -49,7 +51,7 @@ def probe(confined: bool):
     try:
         with SB.private_run(b"sample bytes", "argus-probe-") as pr:
             r = SB.run_bounded([PY, "-I", "-c", PROBE, pr.input, outside], env_extra=pr.env, fsize_mb=1, timeout_s=60,
-                               confine=pr.confinement() if confined else None)
+                               confine=pr.confinement(PY_TREE) if confined else None)
             assert r["exit_code"] == 0, r["stderr"][-400:]
             return json.loads(r["stdout"]), r["isolation"], pr.input_unchanged()
     finally:
@@ -96,7 +98,7 @@ class Filesystem(unittest.TestCase):
             raise OSError(1, "landlock_restrict_self")
         with mock.patch.object(SB, "_landlock_apply", boom), SB.private_run(b"x", "argus-probe-") as pr:
             with self.assertRaises(Exception):
-                SB.run_bounded([PY, "-c", "print('ran')"], env_extra=pr.env, confine=pr.confinement())
+                SB.run_bounded([PY, "-c", "print('ran')"], env_extra=pr.env, confine=pr.confinement(PY_TREE))
 
 
 class Network(unittest.TestCase):
@@ -125,7 +127,7 @@ class Network(unittest.TestCase):
     @unittest.skipUnless(ABI >= 4, "Landlock ABI < 4: TCP restriction NOT verified")
     def test_landlock_denies_tcp_even_without_a_network_namespace(self):
         with SB.private_run(b"x", "argus-probe-") as pr:
-            r = self._connect(want_net_isolation=False, env_extra=pr.env, confine=pr.confinement())
+            r = self._connect(want_net_isolation=False, env_extra=pr.env, confine=pr.confinement(PY_TREE))
         self.assertNotEqual(r["stdout"].strip(), b"connected")
         self.assertIn(b"PermissionError", r["stderr"])
         self.assertTrue(r["isolation"]["tcp_denied_by_landlock"])

@@ -1,0 +1,45 @@
+# Test failure review (2026-12-04)
+
+Every failing test from a full local run, with its root cause and the remediation path. **No test was skipped, disabled or loosened to get
+green.** A test that needs a tool this host does not have stays red here until it runs where the tool is present.
+
+Host: development container, Ubuntu 24.04, Python 3.13, kernel 6.18 (Landlock ABI 7), running as root. Not installed: The Sleuth Kit (fls, mmls),
+exiftool, qpdf. Installed for verification: capa 10.0.0, FLOSS 3.2.0, yara, tshark.
+
+## Runs
+
+| Suite | Command | Result |
+|---|---|---|
+| isolation | `python3 -I -m unittest discover -s tests/isolation -p "test_run_bounded*.py"` | 13 / 13 OK |
+| capa/FLOSS (real tools) | `python3 -I -m unittest discover -s tests/integration -p test_engine_flare.py` | OK, 0 skipped |
+| engine service | `... -p test_engine_service.py` | 13 OK, 2 skipped (tools absent) |
+| integration (all) | `python3 -I -m unittest discover -s tests/integration` | 443 run: 10 failures, 14 errors, 94 skipped |
+| API | `python3 -I -m unittest discover -s tests/api` | 117 run: 2 failures, 1 error, 25 skipped |
+| web e2e | `scripts/e2e_web.sh` (real API, runner, production build, Chromium) | 30 / 30 passed |
+| unit, tool probe | `tests/unit/test_tool_version_probe.py` | 25 / 26: the real-environment check fails (tools absent) |
+
+## Failures and remediation
+
+| # | Tests | Root cause | Category | Remediation |
+|---|---|---|---|---|
+| 1 | `test_engine_documents` ×2, `test_engine_forensics` ×3, `test_engine_investigate` ×2, `test_engine_linux` ×2, `test_engine_malware` ×1: `KeyError: 'e0.pdf'` | The planner adds a PDF branch only when qpdf is available. Without qpdf the branch is correctly not planned, and these tests index it unconditionally. | environment | Run where qpdf 11.9.0 is installed (CI release image, `scripts/build_forensic_tools.sh`). Follow-up: make these tests assert the "not planned: tool unavailable" path when qpdf is absent, instead of crashing. |
+| 2 | `test_capability_dependency_trace` ×6 (exiftool, fls, fls_partition, mmls, qpdf, untracked dependency) | The trace runs the real-tool tests to record the files each tool touches. Those tests skip without the tools, so the trace correctly refuses to call an incomplete trace a pass. | environment | Run on the lock machine or an identical image (`docs/RELEASE_ENVIRONMENT.md`). |
+| 3 | `test_capability_tool_trace` setUpClass | Same as 2 (`test_sleuthkit_real` skipped). | environment | Same as 2. |
+| 4 | `test_engine_graph` ×3 (cancellation, failure, timeout) | The shared helper `stale_worker_report` asserts that qpdf is `available` in a worker report; the worker probes the real qpdf. | environment | qpdf installed. Follow-up: use a tool every host has for this helper, so graph semantics are tested independently of qpdf. |
+| 5 | `test_engine_service.test_discovery` | **Stale test.** It expected `unavailable` for a missing qpdf. Since the finer statuses were added the service reports `missing_dependency`, as the test's own exiftool line already expects. | test bug | **Fixed** in this batch: the expectation now matches the documented status. The status is unchanged and stays the more specific one. |
+| 6 | `test_api_workflow`, `test_api_postgres_split_roles`: `test_health_ready_tools_and_openapi_need_no_secrets` | Both assert exiftool is reported `available` by the worker. exiftool is absent here. | environment | exiftool 13.59 installed. |
+| 7 | `test_cli_engine.InstalledClient` setUpClass | `pip install` of `argus-client` with Debian's system setuptools fails (`AttributeError: install_layout`). This is a Debian-patched setuptools issue, not ARGUS code. | environment | Run in a virtualenv with upstream setuptools (CI does). Not reproduced in CI. |
+| 8 | `test_release_attestation` ×2, `test_tool_drift_closure` (unit) | The release gate refuses because fls, mmls, exiftool and qpdf are missing, and it also checks binary hashes against the lock machine. | environment, **by design** | Run the release on the lock machine or an identical image. Ubuntu 24.04 apt has TSK 4.12.1 and exiftool 12.76, not the pinned 4.14.0 and 13.59, so apt alone cannot satisfy it. **The gate must not be bypassed or loosened.** |
+| 9 | `test_tool_version_probe.test_the_real_environment_detects_every_tracked_tool` | Checks the real host; tools absent. | environment | As 8. The other 25 tests in the file were made hermetic in this batch. |
+| 10 | `test_engine_malware` yara test | It is in the same `KeyError: 'e0.pdf'` path as 1, so the engine-level yara test cannot run here. | environment | As 1. yara itself was checked directly: identical output confined and unconfined, and the EICAR rule matches. |
+
+## Found and fixed in CI (not environment)
+
+| Test | Cause | Fix |
+|---|---|---|
+| `tests/isolation` ×3 on GitHub runners (`PermissionError` executing `/opt/hostedtoolcache/.../python3.13`) | Landlock **correctly** denied the probe interpreter: on runners Python lives outside the system read paths. The confinement worked. The test forgot to grant the probe the read access a real tool gets for its own tree (`flare._tool_root`). | The test now grants the interpreter's prefix (`sys.base_prefix`) read-only. The confinement policy is unchanged. |
+
+## What would turn the board green
+
+A runner built from the release image, with TSK 4.14.0, exiftool 13.59 and qpdf 11.9.0 at the locked hashes. Items 1–4 and 6–10 depend only on
+that. Two follow-ups would make items 1 and 4 independent of qpdf without weakening them; they are listed above.
