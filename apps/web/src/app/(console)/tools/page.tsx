@@ -71,7 +71,7 @@ function EngineTools() {
                     <th>Tool</th>
                     <th>Availability</th>
                     <th>Capabilities</th>
-                    <th>Limits</th>
+                    <th>Limits &amp; licence</th>
                     <th>Validation</th>
                   </tr>
                 </thead>
@@ -88,7 +88,14 @@ function EngineTools() {
                         {t.availability !== "available" && <div className="small faint" style={{ maxWidth: 260 }}>{t.availability_detail}</div>}
                       </td>
                       <td className="small">{t.capabilities.map(capLabel).join(", ")}</td>
-                      <td className="small muted nowrap">{t.timeout_s}s timeout</td>
+                      <td className="small muted" style={{ maxWidth: 240 }}>
+                        <div className="nowrap">{t.timeout_s}s timeout</div>
+                        {typeof t.restrictions?.execution === "string" && <div>Execution: {t.restrictions.execution}</div>}
+                        {(() => {
+                          const tp = t.restrictions?.third_party as { program?: string; license?: string } | undefined;
+                          return tp?.program ? <div>Third-party: {tp.program} · {tp.license}</div> : null;
+                        })()}
+                      </td>
                       <td className="small"><StatusBadge value={t.validation_status} pulse={false} /></td>
                     </tr>
                   ))}

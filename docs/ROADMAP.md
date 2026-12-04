@@ -57,10 +57,12 @@ entry must be verified the same way [LICENSE_MATRIX.md](LICENSE_MATRIX.md) does 
 | Autopsy | GUI case browser on top of TSK | Apache-2.0 | optional companion app; import/export of ARGUS cases is a separate feature |
 | Wireshark / tshark | protocol dissection | GPL-2.0 | separate executable plus source offer; the tshark adapter exists and reports unavailable when tshark is absent |
 | YARA | rule matching | BSD-3-Clause | adapter exists; ship vetted rule sets only |
+| capa, FLOSS (Mandiant FLARE) | capabilities (ATT&CK/MBC), obfuscated strings | Apache-2.0 (verified) | **integrated** (Phase 25), in the Docker image; see [TOOL_ECOSYSTEM.md](TOOL_ECOSYSTEM.md) |
 | Volatility 3 | memory analysis | Volatility Software License | review whether its licence allows commercial redistribution, otherwise make it an operator-installed tool |
 | ExifTool | metadata | Artistic / GPL | already integrated |
 | qpdf | PDF structure | Apache-2.0 | already integrated |
-| plaso (log2timeline) | super-timeline | Apache-2.0 | candidate |
+| plaso (log2timeline) | super-timeline | Apache-2.0 (libyal: LGPL-3.0) | next candidate (optional specialist service) |
+| Timesketch | collaborative timeline analysis | Apache-2.0 | interoperability: ARGUS exports Timesketch JSONL (Phase 25) |
 | bulk_extractor | carving / feature extraction | MIT-style / public domain parts | candidate |
 
 A lawyer must review the distribution obligations (source offers, notices) before the first commercial release.

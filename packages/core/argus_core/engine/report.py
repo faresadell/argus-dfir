@@ -7,7 +7,9 @@ from __future__ import annotations
 import hashlib
 import html
 import io
+import json
 import re
+from datetime import datetime
 from typing import Any, Optional
 
 from ..errors import ToolUnavailableError
@@ -88,6 +90,24 @@ def build_report(*, case: dict, evidence: list, request: dict, tasks: list, cons
     }
     body["sha256"] = hashlib.sha256(canonical(body).encode()).hexdigest()
     return body
+
+
+def render_timesketch(r: dict) -> str:
+    """The report's PLACED timeline as Timesketch JSONL (one event per line: `message`, `datetime`, `timestamp_desc` are the fields Timesketch's
+    importer requires; the rest are ARGUS provenance attributes). Unplaced events are omitted: Timesketch needs a time and ARGUS never assumes one.
+    Every line carries the report hash, so an imported sketch can be traced back to the exact report it came from."""
+    out = []
+    for t in r["timeline"]:
+        try:
+            us = int(datetime.fromisoformat(t["when_utc"].replace("Z", "+00:00")).timestamp() * 1_000_000)
+        except (ValueError, AttributeError, TypeError):
+            continue
+        out.append(json.dumps({"message": t["description"], "datetime": t["when_utc"], "timestamp": us, "timestamp_desc": t["kind"], "data_type": "argus:timeline",
+                               "argus_source_timestamp": t["source_timestamp"], "argus_timezone_basis": t["timezone_basis"], "argus_precision": t["precision"],
+                               "argus_uncertain": bool(t["uncertain"]), "argus_evidence_ids": ",".join(t["evidence"]), "argus_locator": t["locator"],
+                               "argus_case_id": r["case"]["id"], "argus_request_id": r["request_id"], "argus_report_sha256": r["sha256"]},
+                              ensure_ascii=False, sort_keys=True))
+    return "\n".join(out) + ("\n" if out else "")
 
 
 def verify_report(rep: dict) -> bool:

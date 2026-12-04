@@ -76,4 +76,6 @@ def run_bounded(argv: list, *, timeout_s: float = 60.0, max_out: int = MAX_OUT, 
         p.wait()
     for t in ts:
         t.join(2)
+    for s_ in (p.stdout, p.stderr):
+        s_.close()
     return {"exit_code": p.returncode, "stdout": b"".join(out), "stderr": b"".join(err), "timed_out": timed_out, "truncated": trunc["v"], "isolation": iso}

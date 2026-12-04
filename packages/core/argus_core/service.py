@@ -1120,11 +1120,11 @@ class EvidenceService:
 
     @requires(Permission.ENGINE_READ, "engine_request", "request_id")
     def engine_report(self, principal: Principal, request_id: str, fmt: str = "json") -> Any:  # json: dict; html/pdf: (content, report sha256)
-        """Investigation report of a FINISHED request (see engine/report.py): built only from recorded data. fmt: json (dict), html (str) or pdf (bytes).
+        """Investigation report of a FINISHED request (see engine/report.py): built only from recorded data. fmt: json (dict), html (str), pdf (bytes) or timesketch (JSONL str of the placed timeline).
         `generated_at` is the request's own finish time, so the same finished request always yields the same report (and hash)."""
         from .engine import report as R
-        if fmt not in ("json", "html", "pdf"):
-            raise ValidationError("format must be json, html or pdf")
+        if fmt not in ("json", "html", "pdf", "timesketch"):
+            raise ValidationError("format must be json, html, pdf or timesketch")
         req = self.repo.get_engine_request(request_id)
         if req["status"] not in ("completed", "partial", "failed") or not req.get("result"):
             raise ValidationError("the request has not finished: there is no result to report yet")
@@ -1136,7 +1136,9 @@ class EvidenceService:
                              tools=[tools.describe(t) for t in tools.all()], generated_at=req.get("finished_at") or self.clock(),
                              reviews=self._engine_finding_history(request_id))
         self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_report_rendered", "engine_request", request_id, {"format": fmt, "sha256": rep["sha256"]}))
-        return rep if fmt == "json" else (R.render_html(rep) if fmt == "html" else R.render_pdf(rep), rep["sha256"])
+        if fmt == "json":
+            return rep
+        return {"html": R.render_html, "pdf": R.render_pdf, "timesketch": R.render_timesketch}[fmt](rep), rep["sha256"]
 
     @requires(Permission.ENGINE_SUBMIT)
     def engine_run_pending(self, principal: Principal, max_requests: int = 1) -> list:

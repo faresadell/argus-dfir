@@ -566,6 +566,8 @@ def default_engine(svc: Any) -> tuple:
     register_forensic_tools(tools, svc)
     from .malware import register_malware_tools
     register_malware_tools(tools, svc)
+    from .flare import register_flare_tools
+    register_flare_tools(tools, svc)
     from .winagents import register_windows_tools
     register_windows_tools(tools, svc)
     from .netanalysis import register_netanalysis_tools

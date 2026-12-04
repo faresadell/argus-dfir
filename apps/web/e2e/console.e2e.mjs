@@ -66,7 +66,7 @@ async function inPage(page, url, { expectFailure = false } = {}) {
     const h = {};
     r.headers.forEach((v, k) => (h[k] = v));
     const ct = r.headers.get("content-type") || "";
-    return { status: r.status, headers: h, json: ct.includes("json") ? await r.json() : null };
+    return { status: r.status, headers: h, json: ct.includes("application/json") ? await r.json() : null };
   }, url);
 }
 
@@ -272,17 +272,18 @@ try {
       await shot(page, "12-correlation");
     });
 
-    await step("report: summary, hash and downloads (JSON/HTML/PDF)", async () => {
+    await step("report: summary, hash and downloads (JSON/HTML/PDF/Timesketch)", async () => {
       await page.getByRole("tab", { name: /Report/ }).click();
       await page.getByText("Report SHA-256").waitFor({ timeout: 15000 });
       const id = invUrl.split("/").pop();
-      for (const [fmt, type] of [["json", "application/json"], ["html", "text/html"], ["pdf", "application/pdf"]]) {
+      for (const [fmt, type] of [["json", "application/json"], ["html", "text/html"], ["pdf", "application/pdf"], ["timesketch", "application/x-ndjson"]]) {
         const r = await inPage(page, `${BASE}/api/v1/engine/requests/${id}/report?format=${fmt}`);
         expect(r.status === 200, `${fmt}: ${r.status}`);
         expect((r.headers["content-type"] || "").startsWith(type), `${fmt} type ${r.headers["content-type"]}`);
         const sha = fmt === "json" ? r.json?.sha256 : r.headers["x-report-sha256"];
         expect(/^[0-9a-f]{64}$/.test(sha || ""), `${fmt}: no report SHA-256`);
       }
+      await page.getByRole("link", { name: "Timesketch" }).waitFor();
       await page.getByRole("button", { name: "Preview" }).click();
       await page.locator("iframe.report-frame").waitFor();
       const frame = page.frameLocator("iframe.report-frame");

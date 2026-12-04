@@ -186,3 +186,32 @@ attestation/gate on this host). CI therefore gates only on the environment-indep
 **Not done / limits:** Arabic covers navigation, shell and common labels; most page body text is English. No load or long-running test. Images are not
 published; dependency ranges are not hash-locked. The sandboxed analyzer worker is not containerised (by design). No release attestation was made; Rule 3
 and the release gate were not touched.
+
+## Phase 25: tool ecosystem: capa, FLOSS, Timesketch export (branch `ccr-5959b24e-crrbva`) - NOT production-ready
+**Evaluated** 14 open-source projects (licence read from each LICENSE file, maintenance from git): see [TOOL_ECOSYSTEM.md](TOOL_ECOSYSTEM.md).
+Refused for the commercial product: Atlas-Community (PolyForm Noncommercial), dissect / Hayabusa / Velociraptor (AGPL-3.0). Agent frameworks
+(LangGraph, CrewAI, OpenAI Agents SDK, MIT) are ideas only; the ARGUS engine and policy stay authoritative.
+**Built:** `capa.analyze` and `floss.strings` (engine/flare.py). Both are separate programs in their own virtualenv, run through `run_bounded` with
+the evidence read through the analysis gate, and wired into the malware specialist and the planner (granted only while available).
+- capa capabilities come with ATT&CK/MBC ids; only a fixed namespace table becomes findings.
+- FLOSS runs static strings by default; emulated decoding only with `ARGUS_FLOSS_EMULATION=1`, and the mode is recorded.
+- New correlation rules: `binary_address_in_capture` and `binary_host_in_dns`.
+- Timesketch JSONL export of the report timeline (`format=timesketch`).
+- `scripts/install_flare_tools.sh`: pinned versions; rules and signatures pinned by commit and verified by tree hash.
+- Docker image stage `flare`.
+- Console: an "Executable behaviour" tab, a Timesketch download, and tool licence and execution mode on the Tools page.
+- A gating CI job that installs the real tools and fails if their tests skip.
+
+**Fixed on the way:** `run_bounded` left its pipes open (ResourceWarning; this affected the yara adapter too).
+**Tested here (2026-12-04):**
+- `tests/integration/test_engine_flare.py`: 12/12 with the real tools installed (capa 10.0.0, FLOSS 3.2.0, gcc). Without them, 9 pass and 3 are
+  skipped, and the skips are listed.
+- Browser end-to-end: 30/30, now including the Timesketch download.
+- Docker image built with the tools; an investigation through the console BFF in production mode found 8 capa capabilities, FLOSS strings and the
+  executable↔capture correlation.
+- Unit 6 / integration 10F+14E / api failures are unchanged from Phase 24 (same tests, pre-existing).
+
+**Not done / limits:** capa and FLOSS are not compared with an independent oracle beyond the synthetic sample's source. No real malware corpus was
+used. The tools' Python dependencies are not hash-locked. `ida-settings` has no licence field (OPEN). GitHub security advisories for the evaluated
+projects were not queried. Inside the container, the tools run without a private network namespace (reported as such).
+

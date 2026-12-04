@@ -34,6 +34,29 @@ jobs:
           python3 -I -m unittest discover -s tests/api -p "test_api_case_lifecycle.py"
           python3 -I -m unittest discover -s tests/api -p "test_api_security.py"
 
+  flare-tools:
+    # REAL capa and FLOSS (pinned versions, rules and signatures verified by tree hash) over a gcc-built synthetic executable.
+    # Gating: these tests must RUN here; a skip would mean the tools were not installed, so the job fails on any skip.
+    name: Malware tools — real capa and FLOSS through the engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt
+      - name: Install capa and FLOSS (own virtualenv, pinned)
+        run: scripts/install_flare_tools.sh "$RUNNER_TEMP/flare"
+      - name: Engine tests with the real tools
+        run: |
+          set -a; . "$RUNNER_TEMP/flare/argus-flare.env"; set +a
+          python3 scripts/check_tool_environment.py --require capa,floss
+          python3 -I -m unittest discover -s tests/integration -p "test_engine_flare.py" -v 2>&1 | tee flare.log
+          ! grep -E " \.\.\. skipped " flare.log
+
   python-full:
     # The complete suite. Some integration/unit tests assert the exact analyzer toolchain of the reference lab
     # (qpdf, The Sleuth Kit, exiftool, tshark, a signing key for release attestation). On a stock runner those are

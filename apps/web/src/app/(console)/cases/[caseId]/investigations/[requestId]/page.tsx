@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Ban, CheckCircle2, CircleSlash, Clock, Layers, ListTree, XCircle } from "lucide-react";
 import { useCase } from "@/components/case-context";
+import { BehaviorView, hasBehavior } from "@/components/behavior";
 import { CorrelationView } from "@/components/correlation";
 import { BasisList, evidenceName, FindingsView } from "@/components/findings";
 import { ReportView } from "@/components/report";
@@ -16,7 +17,7 @@ import { actor, capLabel, duration, evidenceTypeLabel, explainError, TASK_STATE_
 import { useMe } from "@/lib/session";
 import type { EngineRequest, EngineTask, InvestigationPlan, TaskSummary } from "@/lib/types";
 
-type Tab = "tasks" | "findings" | "correlation" | "timeline" | "observations" | "issues" | "report";
+type Tab = "tasks" | "findings" | "correlation" | "timeline" | "behavior" | "observations" | "issues" | "report";
 
 function TaskDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useApi<EngineTask>(`/engine/tasks/${id}`);
@@ -305,6 +306,7 @@ export default function InvestigationWorkspace() {
           { k: "findings", label: "Findings", n: r?.findings.length },
           { k: "correlation", label: "Correlation", n: r?.correlations.length },
           { k: "timeline", label: "Timeline", n: r ? r.timeline.length + r.timeline_unplaced.length : undefined },
+          ...(r && hasBehavior(r.observations) ? [{ k: "behavior" as Tab, label: "Executable behaviour" }] : []),
           { k: "observations", label: "Observations", n: r?.observations.length },
           { k: "issues", label: "Warnings & errors", n: r ? r.warnings.length + r.errors.length + cov.failed.length : undefined },
           { k: "report", label: "Report" },
@@ -385,6 +387,7 @@ export default function InvestigationWorkspace() {
             {tab === "findings" && <FindingsView req={req} evidence={evidence.data} caseId={caseId} />}
             {tab === "correlation" && (r ? <CorrelationView result={r} evidence={evidence.data} caseId={caseId} /> : <Empty title="Not finished yet" />)}
             {tab === "timeline" && (r ? <TimelineView result={r} evidence={evidence.data} caseId={caseId} /> : <Empty title="Not finished yet" />)}
+            {tab === "behavior" && r && <BehaviorView observations={r.observations} evidence={evidence.data} caseId={caseId} />}
             {tab === "observations" && <Observations req={req} />}
             {tab === "issues" && <Issues req={req} />}
             {tab === "report" && <ReportView requestId={req.id} finished={finished && !!r} />}

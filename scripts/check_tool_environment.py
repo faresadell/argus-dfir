@@ -3,6 +3,7 @@
 never treats a manifest entry as availability. Exit 0 normally; with --require ID[,ID] exit 1 if any named tool is not present at its pinned version."""
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -12,9 +13,10 @@ MANIFEST = Path(__file__).resolve().parents[1] / "deploy" / "tools" / "manifest.
 
 
 def probe(t: dict) -> dict:
-    exe = shutil.which(t["binary"])
-    if not exe:
-        return {"id": t["id"], "status": "missing", "detail": f"{t['binary']} not on PATH"}
+    env = t.get("binary_env")                                    # a tool installed outside PATH (e.g. its own virtualenv) is located by its ARGUS_* variable
+    exe = os.environ.get(env) if env and os.environ.get(env) else shutil.which(t["binary"])
+    if not exe or not os.access(exe, os.X_OK):
+        return {"id": t["id"], "status": "missing", "detail": f"{t['binary']} not on PATH" + (f" and {env} not set" if env else "")}
     try:
         p = subprocess.run([exe, *t["version_cmd"]], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
         out = (p.stdout + p.stderr).strip().splitlines()

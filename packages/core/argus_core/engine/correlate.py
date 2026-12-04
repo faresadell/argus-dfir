@@ -217,7 +217,37 @@ def _dns_browser_visit(cons: dict) -> list:
     return out
 
 
-RULES = (_shared_address, _persistence, _win_service_after_logon, _amcache_hash_match, _deleted_hash_match, _download_then_deleted, _dns_browser_visit)
+def _binary_indicator_in_capture(cons: dict) -> list:
+    """An IPv4 address or host name embedded in an executable (FLOSS strings) is the peer of a captured flow, or the name of a captured DNS query,
+    in OTHER evidence."""
+    out = []
+    flows = [o for o in cons["observations"] if o.get("data", {}).get("proto") and o["data"].get("src")]
+    dns = [o for o in cons["observations"] if o.get("data", {}).get("qname")]
+    for b in (o for o in cons["observations"] if o.get("data", {}).get("rule") == "binary_embedded_network_indicators"):
+        bev = {x["evidence_id"] for x in b.get("basis", [])}
+        other = lambda o: {x["evidence_id"] for x in o.get("basis", [])}.isdisjoint(bev)      # noqa: E731
+        for ip in b["data"].get("ips", []):
+            hits = [o for o in flows if ip in (o["data"]["src"], o["data"]["dst"]) and other(o)]
+            if hits:
+                pk = sum(h["data"].get("packets", 0) for h in hits)
+                out.append({"rule": "binary_address_in_capture", "members": [b["item_id"]] + [h["item_id"] for h in hits], "items": [b] + hits, "confidence": 0.6,
+                            "title": f"Address {ip} embedded in an executable appears in the network capture",
+                            "explanation": f"The string {ip} is present in the executable; {len(hits)} capture flow observation(s) with {pk} packet(s) involve the same address.",
+                            "not_established": "The capture does not show which program produced the traffic, and an embedded string is not proof the program uses it.",
+                            "severity": "medium", "window": None})
+        for h in b["data"].get("hosts", []):
+            qs = [q for q in dns if q["data"]["qname"].lower().rstrip(".") == h and other(q)]
+            if qs:
+                out.append({"rule": "binary_host_in_dns", "members": [b["item_id"]] + [q["item_id"] for q in qs], "items": [b] + qs, "confidence": 0.6,
+                            "title": f"Host {h} embedded in an executable was looked up in the network capture",
+                            "explanation": f"The host name {h} is present in the executable; the capture contains {len(qs)} DNS quer{'y' if len(qs) == 1 else 'ies'} for it.",
+                            "not_established": "The capture does not show which process issued the lookup, and an embedded string is not proof the program uses it.",
+                            "severity": "medium", "window": None})
+    return out
+
+
+RULES = (_shared_address, _persistence, _win_service_after_logon, _amcache_hash_match, _deleted_hash_match, _download_then_deleted, _dns_browser_visit,
+         _binary_indicator_in_capture)
 
 
 def correlate(cons: dict) -> list:

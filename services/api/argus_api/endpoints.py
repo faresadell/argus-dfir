@@ -560,9 +560,10 @@ def h_engine_report(c: Ctx):
     if fmt == "json":
         return data
     data, sha = data
-    mime, ext = ("text/html; charset=utf-8", "html") if fmt == "html" else ("application/pdf", "pdf")
+    mime, ext, stem = {"html": ("text/html; charset=utf-8", "html", "investigation"), "pdf": ("application/pdf", "pdf", "investigation"),
+                       "timesketch": ("application/x-ndjson; charset=utf-8", "jsonl", "timeline-timesketch")}[fmt]
     return Response(content=data if fmt == "pdf" else data.encode("utf-8"), media_type=mime, headers={
-        "Content-Disposition": f'attachment; filename="argus-investigation-{c.params["request_id"]}.{ext}"', "X-Report-SHA256": sha})
+        "Content-Disposition": f'attachment; filename="argus-{stem}-{c.params["request_id"]}.{ext}"', "X-Report-SHA256": sha})
 
 
 def h_engine_finding_review(c: Ctx):
@@ -763,8 +764,9 @@ ENDPOINTS: list[Endpoint] = [
       precheck=(P.ENGINE_SUBMIT, "case", "case_id")),
     E("GET", "/v1/cases/{case_id}/engine/requests", "engine_requests", "Execution history of the case (newest first)", "engine",
       h_engine_requests, response=S.EngineRequestListItemOut, is_list=True, query=(("limit", "1-200, default 50"),)),
-    E("GET", "/v1/engine/requests/{request_id}/report", "engine_report", "Investigation report of a finished request (json, html or pdf), built only from recorded results", "engine",
-      h_engine_report, rate="sensitive", query=(("format", "json (default), html or pdf"),), download={"text/html": "HTML report", "application/pdf": "PDF report"}),
+    E("GET", "/v1/engine/requests/{request_id}/report", "engine_report", "Investigation report of a finished request (json, html, pdf, or its placed timeline as Timesketch JSONL), built only from recorded results", "engine",
+      h_engine_report, rate="sensitive", query=(("format", "json (default), html, pdf or timesketch"),),
+      download={"text/html": "HTML report", "application/pdf": "PDF report", "application/x-ndjson": "Timesketch JSONL timeline"}),
     E("GET", "/v1/engine/requests/{request_id}", "engine_request_get", "Status of a request, its tasks and, when finished, the consolidated result", "engine",
       h_engine_request_get, response=S.EngineRequestOut),
     E("POST", "/v1/engine/requests/{request_id}/cancel", "engine_cancel", "Ask for cancellation; the runner stops running tasks and cancels the rest", "engine",

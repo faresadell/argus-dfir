@@ -1,0 +1,605 @@
+{
+ "meta": {
+  "analysis": {
+   "arch": "amd64",
+   "base_address": {
+    "type": "absolute",
+    "value": 33554432
+   },
+   "extractor": "VivisectFeatureExtractor",
+   "feature_counts": {
+    "file": 183,
+    "functions": [
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558528
+      },
+      "count": 18
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558720
+      },
+      "count": 8
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558736
+      },
+      "count": 9
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558752
+      },
+      "count": 9
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558768
+      },
+      "count": 9
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558784
+      },
+      "count": 9
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558800
+      },
+      "count": 9
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558816
+      },
+      "count": 9
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558832
+      },
+      "count": 9
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558848
+      },
+      "count": 9
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558864
+      },
+      "count": 9
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558880
+      },
+      "count": 20
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558928
+      },
+      "count": 13
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33558976
+      },
+      "count": 23
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33559040
+      },
+      "count": 25
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33559104
+      },
+      "count": 23
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33559113
+      },
+      "count": 17
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33559144
+      },
+      "count": 91
+     },
+     {
+      "address": {
+       "type": "absolute",
+       "value": 33559464
+      },
+      "count": 11
+     }
+    ]
+   },
+   "format": "elf",
+   "library_functions": [],
+   "os": "linux",
+   "rules": [
+    "<rules>"
+   ]
+  },
+  "argv": [
+   "-j",
+   "-q",
+   "-r",
+   "<rules>",
+   "-s",
+   "<sigs>",
+   "--",
+   "sample.bin"
+  ],
+  "flavor": "static",
+  "sample": {
+   "md5": "a15b948439a3d4db574aa54ed25143fc",
+   "path": "sample.bin",
+   "sha1": "01cb15d677c23e1453635f5dd42311aedbf9ccee",
+   "sha256": "cd63609a8ee9558c825dcb4e2b76bccf4b079a98544b1f4caedd2d10a1e24788"
+  },
+  "timestamp": "2026-12-04T15:05:07.838552",
+  "version": "10.0.0"
+ },
+ "rules": {
+  "act as TCP client": {
+   "matches": [
+    [
+     {
+      "type": "absolute",
+      "value": 33559144
+     },
+     {
+      "captures": {},
+      "children": [],
+      "locations": [],
+      "node": {
+       "statement": {
+        "type": "and"
+       },
+       "type": "statement"
+      },
+      "success": true
+     }
+    ]
+   ],
+   "meta": {
+    "attack": [],
+    "description": "",
+    "examples": [
+     "Practical Malware Analysis Lab 01-01.dll_:0x10001010"
+    ],
+    "is_subscope_rule": false,
+    "lib": false,
+    "maec": {},
+    "mbc": [
+     {
+      "behavior": "Socket Communication",
+      "id": "C0001.008",
+      "method": "TCP Client",
+      "objective": "Communication",
+      "parts": [
+       "Communication",
+       "Socket Communication",
+       "TCP Client"
+      ]
+     }
+    ],
+    "name": "act as TCP client",
+    "namespace": "communication/tcp/client",
+    "references": [],
+    "scopes": {
+     "dynamic": "span of calls",
+     "static": "function"
+    }
+   },
+   "source": "rule:\n  meta:\n    name: act as TCP client\n    namespace: communication/tcp/client\n    authors:\n      - william.ballenthin@mandiant.com\n      - michael.hunhoff@mandiant.com\n    scopes:\n      static: function\n      dynamic: span of calls\n    mbc:\n      - Communication::Socket Communication::TCP Client [C0001.008]\n    examples:\n      - Practical Malware Analysis Lab 01-01.dll_:0x10001010\n  features:\n    - or:\n      - match: connect TCP socket\n      - api: System.Net.Sockets.TcpClient::ctor\n"
+  },
+  "communicate with kernel module via Netlink socket on Linux": {
+   "matches": [
+    [
+     {
+      "type": "absolute",
+      "value": 33559144
+     },
+     {
+      "captures": {},
+      "children": [],
+      "locations": [],
+      "node": {
+       "statement": {
+        "type": "and"
+       },
+       "type": "statement"
+      },
+      "success": true
+     }
+    ]
+   ],
+   "meta": {
+    "attack": [],
+    "description": "Netlink is used to transfer information between the kernel and user-space processes (https://man7.org/linux/man-pages/man7/netlink.7.html)",
+    "examples": [],
+    "is_subscope_rule": false,
+    "lib": false,
+    "maec": {},
+    "mbc": [],
+    "name": "communicate with kernel module via Netlink socket on Linux",
+    "namespace": "host-interaction/kernel",
+    "references": [],
+    "scopes": {
+     "dynamic": "call",
+     "static": "basic block"
+    }
+   },
+   "source": "rule:\n  meta:\n    name: communicate with kernel module via Netlink socket on Linux\n    namespace: host-interaction/kernel\n    authors:\n      - michael.hunhoff@mandiant.com\n    description: Netlink is used to transfer information between the kernel and user-space processes (https://man7.org/linux/man-pages/man7/netlink.7.html)\n    scopes:\n      static: basic block\n      dynamic: call\n  features:\n    - and:\n      - os: linux\n      - api: socket\n      - number: 0x10 = AF_NETLINK\n"
+  },
+  "connect TCP socket": {
+   "matches": [
+    [
+     {
+      "type": "absolute",
+      "value": 33559144
+     },
+     {
+      "captures": {},
+      "children": [],
+      "locations": [],
+      "node": {
+       "statement": {
+        "type": "and"
+       },
+       "type": "statement"
+      },
+      "success": true
+     }
+    ]
+   ],
+   "meta": {
+    "attack": [],
+    "description": "",
+    "examples": [
+     "Practical Malware Analysis Lab 01-01.dll_:0x10001010"
+    ],
+    "is_subscope_rule": false,
+    "lib": false,
+    "maec": {},
+    "mbc": [
+     {
+      "behavior": "Socket Communication",
+      "id": "C0001.004",
+      "method": "Connect Socket",
+      "objective": "Communication",
+      "parts": [
+       "Communication",
+       "Socket Communication",
+       "Connect Socket"
+      ]
+     }
+    ],
+    "name": "connect TCP socket",
+    "namespace": "communication/socket/tcp",
+    "references": [],
+    "scopes": {
+     "dynamic": "span of calls",
+     "static": "function"
+    }
+   },
+   "source": "rule:\n  meta:\n    name: connect TCP socket\n    namespace: communication/socket/tcp\n    authors:\n      - moritz.raabe@mandiant.com\n      - joakim@intezer.com\n      - mrhafizfarhad@gmail.com\n    scopes:\n      static: function\n      dynamic: span of calls\n    mbc:\n      - Communication::Socket Communication::Connect Socket [C0001.004]\n    examples:\n      - Practical Malware Analysis Lab 01-01.dll_:0x10001010\n  features:\n    - and:\n      - match: create TCP socket\n      - match: connect socket\n"
+  },
+  "connect socket": {
+   "matches": [
+    [
+     {
+      "type": "absolute",
+      "value": 33559280
+     },
+     {
+      "captures": {},
+      "children": [],
+      "locations": [],
+      "node": {
+       "statement": {
+        "type": "and"
+       },
+       "type": "statement"
+      },
+      "success": true
+     }
+    ]
+   ],
+   "meta": {
+    "attack": [],
+    "description": "Detects socket connection attempts using common APIs or ConnectEx setup.",
+    "examples": [
+     "Practical Malware Analysis Lab 01-01.dll_:0x10001010"
+    ],
+    "is_subscope_rule": false,
+    "lib": false,
+    "maec": {},
+    "mbc": [],
+    "name": "connect socket",
+    "namespace": "communication/socket",
+    "references": [],
+    "scopes": {
+     "dynamic": "span of calls",
+     "static": "basic block"
+    }
+   },
+   "source": "rule:\n  meta:\n    name: connect socket\n    namespace: communication/socket\n    authors:\n      - moritz.raabe@mandiant.com\n      - joakim@intezer.com\n      - mrhafizfarhad@gmail.com\n    description: Detects socket connection attempts using common APIs or ConnectEx setup.\n    scopes:\n      static: basic block\n      dynamic: span of calls\n    examples:\n      - Practical Malware Analysis Lab 01-01.dll_:0x10001010\n  features:\n    - or:\n      - api: connect\n      - api: ws2_32.connect\n      - api: ws2_32.#4 = connect\n      - api: ws2_32.WSAConnect\n      - api: ws2_32.#33 = WSAConnect\n      - api: ConnectEx\n      - or:\n        - and:\n          # static\n          - basic block:\n            # candidate for GUID: WSAID_CONNECTEX/25a207b9-ddf3-4660-8ee9-76e58c74063e\n            - and:\n              - number: 0x25A207B9\n              - number: 0x4660DDF3\n              - number: 0xE576E98E\n              - number: 0x3E06748C\n          - basic block:\n            - and:\n              - or:\n                - api: ws2_32.WSAIoctl\n                - api: ws2_32.#60 = WSAIoctl\n              - number: 0xC8000006 = SIO_GET_EXTENSION_FUNCTION_POINTER\n          - basic block:\n            - and:\n              - or:\n                - api: setsockopt\n                - api: ws2_32.#21 = setsockopt\n              - number: 0xFFFF = SOL_SOCKET\n              - number: 0x7010 = SO_UPDATE_CONNECT_CONTEXT\n          # socket must be bound to ConnectEx\n          # https://gist.github.com/joeyadams/4158972\n          - or:\n            - api: bind\n            - api: ws2_32.#2 = bind\n        - and:\n          # dynamic\n          - call:\n            - and:\n              - or:\n                - api: ws2_32.WSAIoctl\n                - api: ws2_32.#60 = WSAIoctl\n              - number: 0xC8000006 = SIO_GET_EXTENSION_FUNCTION_POINTER\n          - call:\n            - and:\n              - or:\n                - api: setsockopt\n                - api: ws2_32.#21 = setsockopt\n              - number: 0xFFFF = SOL_SOCKET\n              - number: 0x7010 = SO_UPDATE_CONNECT_CONTEXT\n          # socket must be bound to ConnectEx\n          # https://gist.github.com/joeyadams/4158972\n          - or:\n            - api: bind\n            - api: ws2_32.#2 = bind\n"
+  },
+  "contain loop": {
+   "matches": [
+    [
+     {
+      "type": "absolute",
+      "value": 33559144
+     },
+     {
+      "captures": {},
+      "children": [],
+      "locations": [],
+      "node": {
+       "statement": {
+        "type": "and"
+       },
+       "type": "statement"
+      },
+      "success": true
+     }
+    ]
+   ],
+   "meta": {
+    "attack": [],
+    "description": "",
+    "examples": [
+     "08AC667C65D36D6542917655571E61C8:0x406EAA"
+    ],
+    "is_subscope_rule": false,
+    "lib": true,
+    "maec": {},
+    "mbc": [],
+    "name": "contain loop",
+    "references": [],
+    "scopes": {
+     "static": "function"
+    }
+   },
+   "source": "rule:\n  meta:\n    name: contain loop\n    authors:\n      - moritz.raabe@mandiant.com\n    lib: true\n    scopes:\n      static: function\n      dynamic: unsupported  # requires characteristic features\n    examples:\n      - 08AC667C65D36D6542917655571E61C8:0x406EAA\n  features:\n    - or:\n      - characteristic: loop\n      - characteristic: tight loop\n      - characteristic: recursive call\n"
+  },
+  "convert IP address from string": {
+   "matches": [
+    [
+     {
+      "type": "absolute",
+      "value": 33559144
+     },
+     {
+      "captures": {},
+      "children": [],
+      "locations": [],
+      "node": {
+       "statement": {
+        "type": "and"
+       },
+       "type": "statement"
+      },
+      "success": true
+     }
+    ]
+   ],
+   "meta": {
+    "attack": [],
+    "description": "",
+    "examples": [
+     "0796F1C1EA0A142FC1EB7109A44C86CB:0x405D20"
+    ],
+    "is_subscope_rule": false,
+    "lib": false,
+    "maec": {},
+    "mbc": [],
+    "name": "convert IP address from string",
+    "namespace": "communication/ip",
+    "references": [],
+    "scopes": {
+     "dynamic": "call",
+     "static": "basic block"
+    }
+   },
+   "source": "# generated using capa explorer for IDA Pro\nrule:\n  meta:\n    name: convert IP address from string\n    namespace: communication/ip\n    authors:\n      - \"@mr-tz\"\n    scopes:\n      static: basic block\n      dynamic: call\n    examples:\n      - 0796F1C1EA0A142FC1EB7109A44C86CB:0x405D20\n  features:\n    - and:\n      - api: inet_pton\n      - optional:\n        - or:\n          - number: 2 = AF_INET\n          - number: 23 = AF_INET6\n"
+  },
+  "create TCP socket": {
+   "matches": [
+    [
+     {
+      "type": "absolute",
+      "value": 33559144
+     },
+     {
+      "captures": {},
+      "children": [],
+      "locations": [],
+      "node": {
+       "statement": {
+        "type": "and"
+       },
+       "type": "statement"
+      },
+      "success": true
+     }
+    ]
+   ],
+   "meta": {
+    "attack": [],
+    "description": "",
+    "examples": [
+     "Practical Malware Analysis Lab 01-01.dll_:0x10001010"
+    ],
+    "is_subscope_rule": false,
+    "lib": false,
+    "maec": {},
+    "mbc": [
+     {
+      "behavior": "Socket Communication",
+      "id": "C0001.011",
+      "method": "Create TCP Socket",
+      "objective": "Communication",
+      "parts": [
+       "Communication",
+       "Socket Communication",
+       "Create TCP Socket"
+      ]
+     }
+    ],
+    "name": "create TCP socket",
+    "namespace": "communication/socket/tcp",
+    "references": [
+     "https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-socket",
+     "https://man7.org/linux/man-pages/man2/socket.2.html"
+    ],
+    "scopes": {
+     "dynamic": "call",
+     "static": "basic block"
+    }
+   },
+   "source": "rule:\n  meta:\n    name: create TCP socket\n    namespace: communication/socket/tcp\n    authors:\n      - william.ballenthin@mandiant.com\n      - joakim@intezer.com\n      - anushka.virgaonkar@mandiant.com\n      - michael.hunhoff@mandiant.com\n    scopes:\n      static: basic block\n      dynamic: call\n    mbc:\n      - Communication::Socket Communication::Create TCP Socket [C0001.011]\n    references:\n      - https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-socket\n      - https://man7.org/linux/man-pages/man2/socket.2.html\n    examples:\n      - Practical Malware Analysis Lab 01-01.dll_:0x10001010\n  features:\n    - or:\n      - and:\n        - or:\n          - number: 0 = protocol (default)\n          - number: 6 = IPPROTO_TCP\n        - number: 1 = SOCK_STREAM\n        - number: 2 = AF_INET\n        - or:\n          - api: socket\n          - api: ws2_32.socket\n          - api: ws2_32.#23 = socket\n          - api: ws2_32.WSASocket\n          - api: ws2_32.#82 = WSASocketA\n          - api: ws2_32.#83 = WSASocketW\n          - api: System.Net.Sockets.Socket::ctor\n      - property/read: System.Net.Sockets.TcpClient::Client\n"
+  },
+  "send data": {
+   "matches": [
+    [
+     {
+      "type": "absolute",
+      "value": 33559144
+     },
+     {
+      "captures": {},
+      "children": [],
+      "locations": [],
+      "node": {
+       "statement": {
+        "type": "and"
+       },
+       "type": "statement"
+      },
+      "success": true
+     }
+    ]
+   ],
+   "meta": {
+    "attack": [],
+    "description": "all known techniques for sending data to a potential C2 server",
+    "examples": [
+     "BFB9B5391A13D0AFD787E87AB90F14F5:0x13145D60"
+    ],
+    "is_subscope_rule": false,
+    "lib": false,
+    "maec": {},
+    "mbc": [
+     {
+      "behavior": "C2 Communication",
+      "id": "B0030.001",
+      "method": "Send Data",
+      "objective": "Command and Control",
+      "parts": [
+       "Command and Control",
+       "C2 Communication",
+       "Send Data"
+      ]
+     }
+    ],
+    "name": "send data",
+    "namespace": "communication",
+    "references": [],
+    "scopes": {
+     "dynamic": "span of calls",
+     "static": "function"
+    }
+   },
+   "source": "rule:\n  meta:\n    name: send data\n    namespace: communication\n    authors:\n      - william.ballenthin@mandiant.com\n      - joakim@intezer.com\n    description: all known techniques for sending data to a potential C2 server\n    scopes:\n      static: function\n      dynamic: span of calls\n    mbc:\n      - Command and Control::C2 Communication::Send Data [B0030.001]\n    examples:\n      - BFB9B5391A13D0AFD787E87AB90F14F5:0x13145D60\n  features:\n    - or:\n      - and:\n        - os: windows\n        - or:\n          - match: send HTTP request\n          - match: send data on socket\n          - match: send file via HTTP\n          - match: send data to Internet\n      - and:\n        - os: linux\n        - or: # Require network bound socket.\n          - match: create TCP socket\n          - match: create UDP socket\n        - or:\n          - match: send HTTP request\n          - match: send data on socket\n          - match: send file via HTTP\n"
+  },
+  "send data on socket": {
+   "matches": [
+    [
+     {
+      "type": "absolute",
+      "value": 33559144
+     },
+     {
+      "captures": {},
+      "children": [],
+      "locations": [],
+      "node": {
+       "statement": {
+        "type": "and"
+       },
+       "type": "statement"
+      },
+      "success": true
+     }
+    ]
+   ],
+   "meta": {
+    "attack": [],
+    "description": "",
+    "examples": [
+     "Practical Malware Analysis Lab 01-01.dll_:0x10001010"
+    ],
+    "is_subscope_rule": false,
+    "lib": false,
+    "maec": {},
+    "mbc": [
+     {
+      "behavior": "Socket Communication",
+      "id": "C0001.007",
+      "method": "Send Data",
+      "objective": "Communication",
+      "parts": [
+       "Communication",
+       "Socket Communication",
+       "Send Data"
+      ]
+     }
+    ],
+    "name": "send data on socket",
+    "namespace": "communication/socket/send",
+    "references": [],
+    "scopes": {
+     "dynamic": "call",
+     "static": "function"
+    }
+   },
+   "source": "rule:\n  meta:\n    name: send data on socket\n    namespace: communication/socket/send\n    authors:\n      - moritz.raabe@mandiant.com\n      - joakim@intezer.com\n      - anushka.virgaonkar@mandiant.com\n    scopes:\n      static: function\n      dynamic: call\n    mbc:\n      - Communication::Socket Communication::Send Data [C0001.007]\n    examples:\n      - Practical Malware Analysis Lab 01-01.dll_:0x10001010\n  features:\n    - or:\n      - api: send\n      - api: ws2_32.send\n      - api: ws2_32.#19 = send\n      - api: ws2_32.sendto\n      - api: ws2_32.#20 = sendto\n      - api: ws2_32.WSASend\n      - api: ws2_32.#76 = WSASend\n      - api: ws2_32.WSASendMsg\n      - api: ws2_32.WSASendTo\n      - api: ws2_32.#78 = WSASendTo\n      - api: System.Net.Sockets.Socket::Send\n      - api: System.Net.Sockets.Socket::SendAsync\n      - api: System.Net.Sockets.Socket::SendTo\n      - api: System.Net.Sockets.Socket::SendToAsync\n      - api: System.Net.Sockets.UdpClient::Send\n"
+  }
+ }
+}

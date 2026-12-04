@@ -63,6 +63,10 @@ in front of it and set:
 
 - `deploy/docker/Dockerfile.argus`: `python:3.13-slim` with `requirements/{core,api,auth,postgres,reporting}.txt` and `psycopg-binary` at the same version as the
   `psycopg` pin (the psycopg project's wheel with libpq bundled). One image, two commands: the API (`python -m argus_api`) and the runner (`python -m argus_runner serve`).
+- The `flare` build stage installs **capa 10.0.0 and FLOSS 3.2.0** (Apache-2.0) in their own virtualenv at `/opt/argus-tools/flare`. It uses
+  `scripts/install_flare_tools.sh`, which pins the rules and signatures by commit and verifies them by tree hash. The image sets
+  `ARGUS_CAPA_*` / `ARGUS_FLOSS_PATH`. Build with `--build-arg ARGUS_WITH_FLARE=0` to leave them out; the tools then show as unavailable.
+  FLOSS emulation stays off unless you set `ARGUS_FLOSS_EMULATION=1` on the `runner` service. See [TOOL_ECOSYSTEM.md](TOOL_ECOSYSTEM.md).
 - `deploy/docker/Dockerfile.web`: multi-stage `node:22-alpine` build of `apps/web`; the runtime holds only the standalone server and static assets.
 - Building behind a TLS-intercepting proxy: pass its CA as a BuildKit secret. It is used only in the install steps and is never stored in a layer:
   `docker build --secret id=build_ca,src=/path/proxy-ca.pem -f deploy/docker/Dockerfile.argus -t argus:local .`

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, Eye, FileJson, FileText, FileType2 } from "lucide-react";
+import { Clock, Download, Eye, FileJson, FileText, FileType2 } from "lucide-react";
 import { Async, Card, Empty, Hash, KV, Notice, Sev, StatusBadge, Time } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 import { capLabel } from "@/lib/format";
@@ -48,6 +48,9 @@ export function ReportView({ requestId, finished }: { requestId: string; finishe
                 </a>
                 <a className="btn btn-sm" href={href("json")} download={`argus-investigation-${requestId}.json`}>
                   <FileJson size={14} /> JSON
+                </a>
+                <a className="btn btn-sm" href={href("timesketch")} download title="Placed timeline events as JSONL for Timesketch import (each line carries the report hash)">
+                  <Clock size={14} /> Timesketch
                 </a>
                 <button className="btn btn-primary btn-sm" onClick={() => setPreview((p) => !p)}>
                   <Eye size={14} /> {preview ? "Hide preview" : "Preview"}
