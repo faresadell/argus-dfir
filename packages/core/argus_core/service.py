@@ -529,11 +529,13 @@ class EvidenceService:
         return self.get_case_state(principal, case_id)
 
     @requires(Permission.CASE_READ, "case", "case_id")
-    def case_activity(self, principal: Principal, case_id: str, limit: int = 100, before_seq: Optional[int] = None) -> list[dict]:
-        """Audit-chain entries concerning this case (members only). Read-only; the chain itself is verified by an admin (audit.verify)."""
+    def case_activity(self, principal: Principal, case_id: str, limit: int = 100, before_seq: Optional[int] = None,
+                      hide_engine_steps: bool = False) -> list[dict]:
+        """Audit-chain entries concerning this case (members only). Read-only; the chain itself is verified by an admin (audit.verify).
+        hide_engine_steps filters per-task/per-tool engine entries in the query (paging stays correct)."""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
             raise ValidationError("limit must be 1..500")
-        return self.repo.case_audit_events(case_id, limit=limit, before_seq=before_seq)
+        return self.repo.case_audit_events(case_id, limit=limit, before_seq=before_seq, hide_engine_steps=bool(hide_engine_steps))
 
     @requires(Permission.AUDIT_READ, "audit")
     def list_audit_events(self, principal: Principal, limit: int = 100, before_seq: Optional[int] = None, action: Optional[str] = None,

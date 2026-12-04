@@ -192,7 +192,10 @@ def _seq_q(q: dict):
 
 def h_case_activity(c: Ctx):
     lim = _int_q(c.query, "limit", 100)
-    return _list(S.AuditEventOut, c.svc.case_activity(c.principal, c.params["case_id"], lim, _seq_q(c.query)))
+    steps = c.query.get("engine_steps", "show")
+    if steps not in ("show", "hide"):
+        raise ValidationError("engine_steps must be show or hide")
+    return _list(S.AuditEventOut, c.svc.case_activity(c.principal, c.params["case_id"], lim, _seq_q(c.query), hide_engine_steps=steps == "hide"))
 
 
 def h_audit_events(c: Ctx):
@@ -638,7 +641,8 @@ ENDPOINTS: list[Endpoint] = [
       body=S.CaseUpdateIn, response=S.CaseDetailOut, rate="sensitive"),
     E("GET", "/v1/cases/{case_id}/activity", "cases_activity", "Audit-chain entries concerning this case (members)", "cases",
       h_case_activity, response=S.AuditEventOut, is_list=True,
-      query=(("limit", "1..500, default 100"), ("before_seq", "keyset cursor: only entries older than this audit seq"))),
+      query=(("limit", "1..500, default 100"), ("before_seq", "keyset cursor: only entries older than this audit seq"),
+             ("engine_steps", "show (default) | hide: leave out per-task/per-tool engine entries, filtered in the query so paging stays correct"))),
     E("GET", "/v1/dashboard", "dashboard", "Operational summary over the caller's own cases (recorded data only)", "cases", h_dashboard,
       response=S.DashboardOut),
     E("GET", "/v1/cases/{case_id}/members", "members_list", "List case members", "cases", h_members,

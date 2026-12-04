@@ -47,6 +47,26 @@ exiftool, qpdf. Installed for verification: capa 10.0.0, FLOSS 3.2.0, yara, tsha
 | `test_engine_flare.FailureHandling` ×6 on GitHub runners (`PermissionError`) | The same cause in the **product**: the mock tools' shebang names the runner's Python, outside the granted paths. A real capa/FLOSS virtualenv built on such a Python (pyenv, `/opt`) would fail the same way. | `flare._tool_read_roots` also grants the interpreter's own prefix (from the shebang or the virtualenv's `python`) read-only. It refuses `/` and one-level prefixes. Proved with a control in `tests/isolation` (`ToolInterpreterOutsideSystemPaths`). |
 | `test_engine_flare` input-modification test on GitHub runners | With Landlock turned off for this test, the non-root runner's 0400 mode stopped the write before the hash check could act. Locally, root ignores the mode. | The mock tool now does what a hostile tool running as the file's owner can do: `chmod` the copy, then write it. The hash check catches it on any uid. Verified as root and as `nobody`. |
 
+## Second pass: TSK, qpdf and exiftool installed locally (apt), Volatility test-only checkout
+
+Installing the tools (Ubuntu 24.04 apt: TSK 4.12.1, qpdf 11.9.0, exiftool 12.76, which are **not** the release pins) let tests run that had
+been skipped. They exposed these defects, now fixed:
+
+| Defect | Found by | Fix and regression test |
+|---|---|---|
+| A tool installed as `/bin/<tool>` got `/` as its Landlock read root, so the whole filesystem was readable. | review while extending confinement | Roots of `/` or one level are never granted. `ReadRootsNeverWiden` (tests/isolation) |
+| fls/icat (deleted-file recovery) and Volatility ran without the private run directory or Landlock. | planned gap (`ISOLATION.md`) | Both now run on a 0400 copy, confined. The record is asserted in `test_engine_deleted` and in the real-Volatility test. |
+| Confined Volatility failed: Python's `urllib` reads `/etc/mime.types`. | real Volatility 3 under Landlock | `/etc/mime.types` added to the system read paths (non-sensitive). |
+| UDP was not restricted where `unshare --net` is refused (Landlock covers TCP only). | ISOLATION.md "not covered" | A seccomp socket filter denies IPv4/IPv6/packet sockets, io_uring and non-native ABIs. Proved by a real UDP listener plus a control (`Udp`, 3 tests). |
+| Case activity page looked empty after a second investigation: engine steps were hidden on the **client** from a fetched page of 100. | new e2e detections step | Filter moved into the query (`engine_steps=hide`). API regression test with 150 engine entries and keyset paging. |
+| The e2e harness left its engine runner running after cleanup: `$!` was a subshell, because the runner was started through a shell function. | an orphan `engine-serve` found in the process list | The interpreter is now started directly, and cleanup reports any survivor. Verified: no process left after the 33-step run. |
+| The detections tab showed nothing for an executable when capa/FLOSS were absent, so "not run" looked like "nothing found". | new e2e detections step | The tab lists the tools that did not run, with the recorded reason. Covered by the e2e step in both branches (tool present or absent). |
+
+**Known limit (by design, not a defect).** With every optional tool configured, Volatility included, a plan needs 22 tasks per evidence item.
+The request cap is 64 tasks, so one request holds at most 2 items. The API refuses a third item explicitly, with the computed bound.
+`test_end_to_end_disk_executable_and_log_in_one_request` uses 3 items and passes in configurations without Volatility (21 × 3 = 63). The cap
+is a resource policy and was **not** raised.
+
 ## What would turn the board green
 
 A runner built from the release image, with TSK 4.14.0, exiftool 13.59 and qpdf 11.9.0 at the locked hashes. Items 1–4 and 6–10 depend only on

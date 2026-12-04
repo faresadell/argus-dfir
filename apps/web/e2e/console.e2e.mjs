@@ -298,6 +298,57 @@ try {
       await shot(page, "13-report");
     });
 
+    // ---- Detections & behaviour: Sigma over a Windows event log and static analysis of an executable (SYNTHETIC evidence, real engine) ----
+    for (const f of ["synthetic-sysmon.evtx", "synthetic-injector.exe"]) {
+      await step(`ingest evidence ${f}`, async () => {
+        await page.goto(`${caseUrl}/evidence`);
+        const input = page.getByLabel("Evidence file");
+        if ((await input.count()) === 0) await page.getByRole("button", { name: "Add evidence" }).click();
+        await page.getByLabel("Evidence file").setInputFiles(path.join(EVIDENCE, f));
+        await page.getByRole("button", { name: "Ingest evidence" }).click();
+        await page.getByRole("link", { name: f }).first().waitFor({ timeout: 20000 });
+      });
+    }
+
+    await step("detections: Sigma match and executable tools are shown exactly as the engine recorded them", async () => {
+      await page.goto(`${caseUrl}/investigations`);
+      for (const f of ["synthetic-sysmon.evtx", "synthetic-injector.exe"]) await page.getByRole("checkbox", { name: f }).check();
+      await page.getByRole("button", { name: "Run investigation" }).click();
+      await page.waitForURL(/\/investigations\/[^/]+$/, { timeout: 15000 });
+      const id = page.url().split("/").pop();
+      const deadline = Date.now() + 240000;
+      let j;
+      for (;;) {
+        j = (await inPage(page, `${BASE}/api/v1/engine/requests/${id}`)).json;
+        if (["completed", "failed", "cancelled"].includes(j.status)) break;
+        expect(Date.now() < deadline, "timed out waiting for the runner");
+        await page.waitForTimeout(1500);
+      }
+      expect(j.status === "completed", `request ${j.status}`);
+      const res = j.result;
+      // ground truth of the synthetic log: exactly one baseline rule matches (record 301); the notepad start matches none
+      const sigma = res.findings.filter((f) => f.data?.rule === "sigma");
+      expect(sigma.length === 1, `expected 1 Sigma finding, got ${sigma.length}`);
+      expect(sigma[0].data.sigma_title === "PowerShell started with an encoded command", `Sigma rule ${sigma[0].data.sigma_title}`);
+      expect(res.observations.some((o) => o.data?.rule === "sigma_summary"), "no Sigma summary");
+      // the executable's import table names the injection API set: the static parser reports it whatever tools are installed
+      expect(res.findings.some((f) => f.data?.rule === "injection_imports"), "no injection_imports finding");
+      const capaRan = res.observations.some((o) => o.data?.rule === "capa_summary");
+      const capaGap = res.warnings.find((w) => /^capa analysis (not performed|failed)/.test(w.warning));
+      expect(capaRan || capaGap, "capa neither ran nor said why not");
+
+      await page.reload();
+      await page.getByRole("tab", { name: /Detections/ }).click();
+      await page.getByText("PowerShell started with an encoded command").first().waitFor({ timeout: 10000 });
+      if (capaRan) {
+        await page.getByText(/^capa \d/).first().waitFor({ timeout: 10000 });       // version from the recorded run, not a placeholder
+      } else {
+        await page.getByText("Executable analysis that did not run").waitFor({ timeout: 10000 });
+        await page.getByText(capaGap.warning.slice(0, 40)).first().waitFor({ timeout: 10000 });
+      }
+      await shot(page, "14-detections");
+    });
+
     await step("case activity lists audit entries for the case", async () => {
       await page.goto(`${caseUrl}/activity`);
       await page.getByText(/evidence_ingested|engine_finding_reviewed|case_updated/).first().waitFor({ timeout: 10000 });

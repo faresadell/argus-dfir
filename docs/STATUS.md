@@ -286,3 +286,22 @@ did not show the defect. Every earlier claim of EVTX analysis applied to synthet
   - The report shows the Timesketch export status. The web e2e checks it against the real download (30/30).
   - The detections view has no e2e coverage yet: the e2e evidence set has no EVTX file and no executable.
 
+
+## Phase 25e: confinement for every evidence-reading tool, UDP filter, production-container check, detections e2e (branch `ccr-5959b24e-crrbva`) - NOT production-ready
+- **Confinement** now covers fls/icat (deleted-file recovery) and Volatility, alongside capa, FLOSS, yara and tshark. Each runs on a private 0400 copy,
+  under Landlock, with a seccomp filter that denies IPv4/IPv6/packet sockets (UDP included).
+  - Verified with real tools: TSK 4.12.1 (apt) and Volatility 3 2.29.0 (test-only checkout, never bundled).
+- **Read roots** of `/` or a top-level directory are never granted (bug fixed: a tool at `/bin/<tool>` used to get `/`).
+- **Production container** (`argus:local`, Docker 29.9.3, default seccomp, non-root uid 10001) enforces:
+  - Landlock ABI 7;
+  - the socket filter;
+  - no network namespace (none available without privileges).
+  
+  Operators check their own deployment with `/opt/argus/bin/isolation_probe.py` ([ISOLATION.md](ISOLATION.md)).
+- **Tests** for the PDF branch and graph no longer need qpdf. 10 tests that crashed with `KeyError: 'e0.pdf'` now assert the right behaviour
+  for each environment.
+- **Console.**
+  - The detections tab says which executable tools did not run, and why.
+  - Case activity filters engine steps on the server (bug fixed: the page looked empty after a second investigation).
+  - The e2e covers the detections page with a synthetic EVTX file and executable, 33/33 passing.
+- Details and the remaining environment-only failures: [TEST_FAILURES.md](TEST_FAILURES.md).

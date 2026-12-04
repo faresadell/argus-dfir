@@ -26,7 +26,8 @@ export default function CaseActivity() {
   const me = useMe();
   const [before, setBefore] = useState<number | undefined>(undefined);
   const [hideEngine, setHideEngine] = useState(true);
-  const q = useApi<AuditEvent[]>(`/cases/${caseId}/activity`, { limit: PAGE, before_seq: before });
+  // the engine-step filter runs in the API query, so each page holds PAGE entries of what is shown (never an empty page with older entries)
+  const q = useApi<AuditEvent[]>(`/cases/${caseId}/activity`, { limit: PAGE, before_seq: before, engine_steps: hideEngine ? "hide" : "show" });
   return (
     <Card
       title={<span className="row"><ScrollText size={15} /> Case activity</span>}
@@ -34,13 +35,13 @@ export default function CaseActivity() {
       flush
       actions={
         <label className="checkbox small">
-          <input type="checkbox" checked={hideEngine} onChange={(e) => setHideEngine(e.target.checked)} /> Hide per-task engine events
+          <input type="checkbox" checked={hideEngine} onChange={(e) => { setHideEngine(e.target.checked); setBefore(undefined); }} /> Hide per-task engine events
         </label>
       }
     >
       <Async q={q}>
         {(ev) => {
-          const rows = hideEngine ? ev.filter((e) => !e.action.startsWith("engine.task.") && !e.action.startsWith("engine.tool.")) : ev;
+          const rows = ev;
           return ev.length === 0 ? (
             <Empty title="No activity" />
           ) : (

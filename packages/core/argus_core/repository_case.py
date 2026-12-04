@@ -119,8 +119,10 @@ class CaseRepositoryMixin:
                               (object_type, object_id, action))
         return [_audit_row(r) for r in rows]
 
-    def case_audit_events(self, case_id: str, *, limit: int, before_seq: Optional[int] = None) -> list:
-        """Audit entries that concern ONE case: the case itself, its evidence and engine requests, and entries whose details name the case."""
+    def case_audit_events(self, case_id: str, *, limit: int, before_seq: Optional[int] = None, hide_engine_steps: bool = False) -> list:
+        """Audit entries that concern ONE case: the case itself, its evidence and engine requests, and entries whose details name the case.
+        hide_engine_steps: leave out per-task / per-tool engine entries (engine.task.*, engine.tool.*) IN THE QUERY, so a page of `limit` rows is
+        a page of the remaining entries (filtering a fetched page instead could return an empty page while older entries exist)."""
         ev = [r[0] for r in self._fetchall("SELECT id FROM evidence_items WHERE case_id=?", (case_id,))]
         rq = [r[0] for r in self._fetchall("SELECT id FROM engine_requests WHERE case_id=?", (case_id,))]
         objs = ev + rq
@@ -130,6 +132,8 @@ class CaseRepositoryMixin:
             cond.append("object_id IN (" + ",".join("?" * len(objs)) + ")")
             params.extend(objs)
         sql = f"SELECT {_AUDIT_COLS} FROM audit_log WHERE (" + " OR ".join(cond) + ")"
+        if hide_engine_steps:
+            sql += " AND action NOT LIKE 'engine.task.%' AND action NOT LIKE 'engine.tool.%'"
         if before_seq is not None:
             sql += " AND seq < ?"
             params.append(before_seq)

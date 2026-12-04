@@ -16,6 +16,8 @@ PIDS=()
 cleanup() {
   for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  # nothing started here may outlive the run (regression: an orphaned engine runner survived earlier runs)
+  for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && { echo "e2e: process $p survived cleanup" >&2; kill -9 "$p" 2>/dev/null; }; done
   # Evidence originals are stored read-only (immutability); restore write permission on the temp tree only, then delete it.
   if [ "${E2E_KEEP:-0}" = "1" ]; then echo "e2e: kept $WORK"; else chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"; fi
 }
@@ -38,7 +40,9 @@ ARGUS_SESSION_FILE="$WORK/runner.session" ARGUS_PASSWORD_FILE="$WORK/examiner.pw
 python3 "$ROOT/scripts/synthetic_evidence.py" "$WORK/evidence" > /dev/null
 
 ARGUS_API_PORT="$API_PORT" python3 -m argus_api > "$WORK/api.log" 2>&1 & PIDS+=($!)
-ARGUS_SESSION_FILE="$WORK/runner.session" cli engine-serve --max-requests 2 --idle-poll 0.5 > "$WORK/runner.log" 2>&1 & PIDS+=($!)
+# exec the interpreter directly (not the cli() function): backgrounding a function forks a subshell, $! would be that subshell, and cleanup
+# would leave the real runner orphaned with a database handle into the deleted temp dir.
+ARGUS_SESSION_FILE="$WORK/runner.session" python3 -m argus_core.cli engine-serve --max-requests 2 --idle-poll 0.5 > "$WORK/runner.log" 2>&1 & PIDS+=($!)
 # The console is built with output: "standalone"; run that server exactly as the container does.
 SA="$ROOT/apps/web/.next/standalone"
 [ -f "$SA/server.js" ] || { echo "e2e: build the console first (cd apps/web && npm ci && npm run build)"; exit 1; }

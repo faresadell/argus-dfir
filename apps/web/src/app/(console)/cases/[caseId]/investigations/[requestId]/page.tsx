@@ -306,7 +306,7 @@ export default function InvestigationWorkspace() {
           { k: "findings", label: "Findings", n: r?.findings.length },
           { k: "correlation", label: "Correlation", n: r?.correlations.length },
           { k: "timeline", label: "Timeline", n: r ? r.timeline.length + r.timeline_unplaced.length : undefined },
-          ...(r && hasBehavior(r.observations) ? [{ k: "behavior" as Tab, label: "Detections & behaviour" }] : []),
+          ...(r && hasBehavior(r.observations, r.warnings) ? [{ k: "behavior" as Tab, label: "Detections & behaviour" }] : []),
           { k: "observations", label: "Observations", n: r?.observations.length },
           { k: "issues", label: "Warnings & errors", n: r ? r.warnings.length + r.errors.length + cov.failed.length : undefined },
           { k: "report", label: "Report" },
@@ -387,7 +387,7 @@ export default function InvestigationWorkspace() {
             {tab === "findings" && <FindingsView req={req} evidence={evidence.data} caseId={caseId} />}
             {tab === "correlation" && (r ? <CorrelationView result={r} evidence={evidence.data} caseId={caseId} /> : <Empty title="Not finished yet" />)}
             {tab === "timeline" && (r ? <TimelineView result={r} evidence={evidence.data} caseId={caseId} /> : <Empty title="Not finished yet" />)}
-            {tab === "behavior" && r && <BehaviorView observations={r.observations} findings={r.findings} evidence={evidence.data} caseId={caseId} />}
+            {tab === "behavior" && r && <BehaviorView observations={r.observations} findings={r.findings} evidence={evidence.data} caseId={caseId} warnings={r.warnings} />}
             {tab === "observations" && <Observations req={req} />}
             {tab === "issues" && <Issues req={req} />}
             {tab === "report" && <ReportView requestId={req.id} finished={finished && !!r} />}

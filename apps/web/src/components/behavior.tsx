@@ -13,11 +13,17 @@ type Capability = { name: string; namespace: string; attack: string[]; mbc: stri
 const s = (v: unknown) => (typeof v === "string" ? v : "");
 const arr = <T,>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
 
-export function hasBehavior(obs: ResultItem[]): boolean {
-  return obs.some((o) => ["capa_summary", "floss_summary", "binary_embedded_network_indicators", "sigma_summary"].includes(s(o.data?.rule)));
+type Warning = { node: string; warning: string };
+// Recorded by the malware specialist when an executable tool did not run or failed: shown here so "not run" is never mistaken for "nothing found".
+const TOOL_GAP = /^(capa analysis|FLOSS string extraction|YARA scan) (not performed|failed)/;
+
+export function hasBehavior(obs: ResultItem[], warnings: Warning[] = []): boolean {
+  return obs.some((o) => ["capa_summary", "floss_summary", "binary_embedded_network_indicators", "sigma_summary"].includes(s(o.data?.rule)))
+    || warnings.some((w) => TOOL_GAP.test(w.warning));
 }
 
 type Iso = { filesystem?: { confined?: boolean; mechanism?: string; reason?: string }; tcp_denied_by_landlock?: boolean; network_namespace?: boolean;
+  inet_sockets_denied_by_seccomp?: boolean;
   input_copy_unchanged?: boolean; signals_and_abstract_sockets_scoped?: boolean; timeout_s?: number };
 
 /* How the external tool actually ran, straight from the recorded isolation profile: a mechanism that was not in force is shown as absent,
@@ -28,6 +34,7 @@ function ToolRun({ tool, version, mode, iso }: { tool: string; version: string; 
   const items: [string, boolean | undefined, string?][] = [
     ["filesystem confined", fs?.confined, fs?.confined ? fs.mechanism : fs?.reason],
     ["TCP denied", i.tcp_denied_by_landlock],
+    ["UDP/IP sockets denied", i.inet_sockets_denied_by_seccomp],
     ["network namespace", i.network_namespace],
     ["signals scoped", i.signals_and_abstract_sockets_scoped],
     ["input copy unchanged", i.input_copy_unchanged],
@@ -129,16 +136,25 @@ function Ids({ ids, href }: { ids: string[]; href: (id: string) => string }) {
 const attackUrl = (id: string) => `https://attack.mitre.org/techniques/${id.replace(".", "/")}/`;
 const mbcUrl = () => "https://github.com/MBCProject/mbc-markdown";
 
-export function BehaviorView({ observations, findings, evidence, caseId }: { observations: ResultItem[]; findings: ResultItem[]; evidence?: Evidence[]; caseId: string }) {
+export function BehaviorView({ observations, findings, evidence, caseId, warnings = [] }: { observations: ResultItem[]; findings: ResultItem[]; evidence?: Evidence[]; caseId: string; warnings?: Warning[] }) {
+  const gaps = warnings.filter((w) => TOOL_GAP.test(w.warning));
   const sigma = observations.filter((o) => s(o.data?.rule) === "sigma_summary");
   const capa = observations.filter((o) => s(o.data?.rule) === "capa_summary");
   const floss = observations.filter((o) => s(o.data?.rule) === "floss_summary");
   const recovered = observations.filter((o) => s(o.data?.rule) === "floss_recovered_strings");
   const net = observations.filter((o) => s(o.data?.rule) === "binary_embedded_network_indicators");
-  if (!capa.length && !floss.length && !net.length && !sigma.length)
+  if (!capa.length && !floss.length && !net.length && !sigma.length && !gaps.length)
     return <Empty title="No detections or executable behaviour recorded">Sigma runs on Windows event logs; capa and FLOSS on executables where they are installed.</Empty>;
   return (
     <div className="stack">
+      {gaps.length > 0 && (
+        <Notice tone="warn" title="Executable analysis that did not run">
+          <ul style={{ margin: 0, paddingInlineStart: 18 }}>
+            {gaps.map((w, i) => <li key={i}><code className="faint">{w.node}</code> {w.warning}</li>)}
+          </ul>
+          No result from these tools is shown below; their absence is not evidence that the file is benign.
+        </Notice>
+      )}
       {sigma.map((o) => <SigmaCard key={o.item_id} summary={o} findings={findings} evidence={evidence} caseId={caseId} />)}
       {(capa.length > 0 || floss.length > 0 || net.length > 0) && <Notice tone="info" title="Static analysis: nothing was executed">
         capa reads the disassembly and reports what the code <i>can</i> do; it does not show that the code ran. FLOSS recovers strings; decoded strings come from

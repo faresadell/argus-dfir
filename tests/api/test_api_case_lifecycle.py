@@ -87,6 +87,24 @@ class CaseLifecycle(ApiTestCase):
         self.assertEqual(self.call("GET", f"/v1/cases/{self.case}/activity", "alice", params={"before_seq": "x"}).status_code, 422)
         self.assertEqual(self.call("GET", "/v1/audit/verification", "root.admin").json()["ok"], True)
 
+    def test_hiding_engine_steps_is_done_in_the_query_so_a_page_is_never_falsely_empty(self):
+        """Regression: the console fetched the newest 100 entries and hid engine.task.* / engine.tool.* on the client; after one more
+        investigation the first page held only engine steps and the case's own history looked empty."""
+        self.assertEqual(self.update(status="on_hold", note="before the flood").status_code, 200)
+        for i in range(150):                                                    # more per-task entries than one page holds
+            self.svc.repo.append_audit(self.svc.clock(), "engine-runner", "engine.task.completed" if i % 2 else "engine.tool.invoked", "case", self.case, {"i": i})
+        raw = self.call("GET", f"/v1/cases/{self.case}/activity", "alice", params={"limit": "100"}).json()
+        self.assertTrue(all(e["action"].startswith("engine.") for e in raw))  # the unfiltered page is all engine steps (the failure condition)
+        hidden = self.call("GET", f"/v1/cases/{self.case}/activity", "alice", params={"limit": "100", "engine_steps": "hide"}).json()
+        actions = [e["action"] for e in hidden]
+        self.assertEqual(actions[0], "case_updated")                            # the human history is on the first page
+        self.assertIn("case_created", actions)
+        self.assertFalse([a for a in actions if a.startswith(("engine.task.", "engine.tool."))])
+        first = self.call("GET", f"/v1/cases/{self.case}/activity", "alice", params={"limit": "1", "engine_steps": "hide"}).json()
+        nxt = self.call("GET", f"/v1/cases/{self.case}/activity", "alice", params={"limit": "1", "engine_steps": "hide", "before_seq": str(first[0]["seq"])}).json()
+        self.assertEqual([first[0]["action"], nxt[0]["action"]], actions[:2])   # keyset paging works on the filtered stream
+        self.assertEqual(self.call("GET", f"/v1/cases/{self.case}/activity", "alice", params={"engine_steps": "maybe"}).status_code, 422)
+
     def test_activity_of_one_case_never_contains_another_cases_entries(self):
         other = self.call("POST", "/v1/cases", "alice", json={"name": "Other", "description": ""}).json()["id"]
         up = self.call("POST", f"/v1/cases/{other}/evidence", "alice", data=b"other case bytes", headers=H, params={"filename": "o.bin"})
