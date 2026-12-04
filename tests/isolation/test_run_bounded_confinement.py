@@ -170,5 +170,43 @@ class Limits(unittest.TestCase):
         self.assertTrue(r["isolation"]["env_scrubbed"])
 
 
+class ToolInterpreterOutsideSystemPaths(unittest.TestCase):
+    """A Python tool whose interpreter lives outside /usr (pyenv, /opt, CI tool caches): the confinement must grant that interpreter's tree, and
+    only that, or the tool cannot start. Reproduces the GitHub-runner failure with a copied interpreter in a temporary prefix."""
+
+    @unittest.skipUnless(ABI >= 1, "Landlock not available: NOT verified")
+    def test_shebang_interpreter_tree_is_granted_read_only(self):
+        import shutil
+        from argus_core.engine import flare
+        with tempfile.TemporaryDirectory(prefix="argus-pfx-", dir=os.path.expanduser("~")) as d:
+            pybin = Path(d) / "opt" / "py" / "bin"
+            pybin.mkdir(parents=True)
+            interp = pybin / "python3"
+            shutil.copy2(PY, interp)
+            tool_bin = Path(d) / "venv" / "bin"
+            tool_bin.mkdir(parents=True)
+            tool = tool_bin / "faketool"
+            tool.write_text(f"#!{interp}\nprint('started')\n")
+            tool.chmod(0o755)
+            roots = flare._tool_read_roots(str(tool))
+            self.assertIn(str(Path(d) / "opt" / "py"), roots)
+            self.assertNotIn(d, roots)                                # the grant is the interpreter's prefix, not its parent directories
+            stdlib = [os.path.realpath(sys.base_prefix)]               # the copied binary still loads its standard library from the original prefix
+            with SB.private_run(b"x", "argus-probe-") as pr:
+                env = {**pr.env, "PYTHONHOME": stdlib[0]}
+                ok = SB.run_bounded([str(tool)], env_extra=env, timeout_s=30, confine=pr.confinement([*roots, *stdlib]))
+                ctl = SB.run_bounded([str(tool)], env_extra=env, timeout_s=30, confine=pr.confinement([flare._tool_root(str(tool)), *stdlib]))
+            self.assertEqual(ok["stdout"].strip(), b"started", ok["stderr"][-300:])
+            self.assertNotEqual(ctl["stdout"].strip(), b"started")     # control: without the interpreter's tree Landlock refuses to execute it
+
+    def test_a_grant_never_widens_to_the_root_or_a_top_level_directory(self):
+        from argus_core.engine import flare
+        env = Path("/usr/bin/env")                                     # prefix /usr: one level, refused (system paths are granted separately)
+        if env.resolve().parent.parent == Path("/usr"):
+            self.assertIsNone(flare._prefix_of(env))
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(flare._prefix_of(Path(d) / "missing"))   # a missing interpreter grants nothing
+
+
 if __name__ == "__main__":
     unittest.main()

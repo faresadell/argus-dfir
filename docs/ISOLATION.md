@@ -16,7 +16,7 @@ this host cannot provide is reported as absent, never claimed.
 | Output cap | bytes beyond the cap are dropped; JSON tools then fail closed ("not parsed") | all | `truncated` |
 | Private run directory | a 0700 directory per run containing `input/` (a **0400 copy**: the evidence file itself is never exposed), `home/`, `tmp/`, `out/`; deleted afterwards | capa, FLOSS, yara, tshark | `private_dirs` |
 | Input integrity | the copy's SHA-256 is checked after the run; if the tool changed it, the result is **discarded** | capa, FLOSS, yara, tshark | `input_copy_unchanged` |
-| Filesystem | **Landlock**: read-only access to system paths, the tool's own tree and its rule sets; write access **only** to `home/` `tmp/` `out/`; `input/` is read-only even for root | capa, FLOSS, yara, tshark | `filesystem: {confined, mechanism, read_only, read_write}` |
+| Filesystem | **Landlock**: read-only access to system paths, the tool's own tree, the tree of the interpreter that runs it (shebang or virtualenv `python`; never `/` or a top-level directory) and its rule sets; write access **only** to `home/` `tmp/` `out/`; `input/` is read-only even for root | capa, FLOSS, yara, tshark | `filesystem: {confined, mechanism, read_only, read_write}` |
 | TCP | Landlock ABI ≥ 4: connect and bind denied (UDP is **not** covered by Landlock) | as above | `tcp_denied_by_landlock` |
 | Network namespace | `unshare --net` when permitted: no interfaces except a down loopback | all | `network_namespace` |
 | Signals and abstract sockets | Landlock ABI ≥ 6: no signals to, and no abstract-socket connections with, processes outside the sandbox | as above | `signals_and_abstract_sockets_scoped` |
@@ -32,7 +32,9 @@ the restriction shows the probe would have noticed. On this development host (ke
 - denied: writing or deleting the input copy, reading a file outside the sandbox, writing `/tmp`, listing `/root`, reading the parent's
   `/proc/<pid>/environ`, signalling the parent, TCP to a local listener (with Landlock alone, and separately with the network namespace alone);
 - enforced: memory, file-size and output caps, and the process-group kill on timeout, which also kills a grandchild;
-- allowed: the private `HOME` and `TMPDIR`.
+- allowed: the private `HOME` and `TMPDIR`;
+- a Python tool whose interpreter lives outside `/usr` (pyenv, `/opt`, CI tool caches) starts only because that interpreter's tree is
+  granted; the control without it is refused by Landlock. This reproduces a failure first seen on GitHub runners.
 
 As root, the 0400 mode alone does **not** stop a write. The control run shows the write succeeding and the hash check catching it. That is
 why the input directory is protected by Landlock and the hash check stays in place.

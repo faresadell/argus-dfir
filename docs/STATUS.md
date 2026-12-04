@@ -270,7 +270,7 @@ did not show the defect. Every earlier claim of EVTX analysis applied to synthet
   re-checked after the run. Where the kernel allows, they are Landlock-confined: read-only system/tool paths, writes only to the run's
   home/tmp/out, TCP denied, signals and abstract sockets scoped. Confinement fails closed.
   - Applied to capa, FLOSS, yara and tshark. TSK and Volatility are not yet covered (their records say so).
-  - Proved by probe tests with controls (`tests/isolation/test_run_bounded_confinement.py`, 13/13 here).
+  - Proved by probe tests with controls (`tests/isolation/test_run_bounded_confinement.py`, 15/15 here).
 - **capa/FLOSS.**
   - Every item carries provenance: tool, version, mode, rule and signature hashes, evidence hash.
   - Failure modes are tested through the full API path (MOCK tools): exit codes, malformed or oversized output, timeout, input modification,

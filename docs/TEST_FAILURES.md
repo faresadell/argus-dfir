@@ -10,8 +10,8 @@ exiftool, qpdf. Installed for verification: capa 10.0.0, FLOSS 3.2.0, yara, tsha
 
 | Suite | Command | Result |
 |---|---|---|
-| isolation | `python3 -I -m unittest discover -s tests/isolation -p "test_run_bounded*.py"` | 13 / 13 OK |
-| capa/FLOSS (real tools) | `python3 -I -m unittest discover -s tests/integration -p test_engine_flare.py` | OK, 0 skipped |
+| isolation | `python3 -I -m unittest discover -s tests/isolation -p "test_run_bounded*.py"` | 15 / 15 OK |
+| capa/FLOSS (real tools) | `python3 -I -m unittest discover -s tests/integration -p test_engine_flare.py` | 31 OK, 0 skipped |
 | engine service | `... -p test_engine_service.py` | 13 OK, 2 skipped (tools absent) |
 | integration (all) | `python3 -I -m unittest discover -s tests/integration` | 443 run: 10 failures, 14 errors, 94 skipped |
 | API | `python3 -I -m unittest discover -s tests/api` | 117 run: 2 failures, 1 error, 25 skipped |
@@ -38,6 +38,7 @@ exiftool, qpdf. Installed for verification: capa 10.0.0, FLOSS 3.2.0, yara, tsha
 | Test | Cause | Fix |
 |---|---|---|
 | `tests/isolation` ×3 on GitHub runners (`PermissionError` executing `/opt/hostedtoolcache/.../python3.13`) | Landlock **correctly** denied the probe interpreter: on runners Python lives outside the system read paths. The confinement worked. The test forgot to grant the probe the read access a real tool gets for its own tree (`flare._tool_root`). | The test now grants the interpreter's prefix (`sys.base_prefix`) read-only. The confinement policy is unchanged. |
+| `test_engine_flare.FailureHandling` ×6 on GitHub runners (`PermissionError`) | The same cause in the **product**: the mock tools' shebang names the runner's Python, outside the granted paths. A real capa/FLOSS virtualenv built on such a Python (pyenv, `/opt`) would fail the same way. | `flare._tool_read_roots` also grants the interpreter's own prefix (from the shebang or the virtualenv's `python`) read-only. It refuses `/` and one-level prefixes. Proved with a control in `tests/isolation` (`ToolInterpreterOutsideSystemPaths`). |
 
 ## What would turn the board green
 
