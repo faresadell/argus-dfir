@@ -14,6 +14,7 @@ import support_mmls_fixtures as fx  # noqa: E402
 import test_engine_investigate as _ti  # noqa: E402
 import test_engine_malware as _tm  # noqa: E402
 import test_engine_partition as _tp  # noqa: E402
+from argus_core.engine import sandboxed as SB  # noqa: E402
 from argus_core.engine.report import verify_report  # noqa: E402
 
 HAVE_EXT = shutil.which("mke2fs") is not None and shutil.which("debugfs") is not None
@@ -72,6 +73,11 @@ class Deleted(_ti.Investigate):
         self.assertEqual(got["tools/payload.jpg"]["sha256"], hashlib.sha256(payload).hexdigest())
         self.assertEqual(got["tools/payload.jpg"]["evidence_type"], "unknown")                               # a bare 'MZ' is not a valid PE: reported honestly, not guessed
         self.assertTrue(any("NOT preserved" in w for w in ex["warnings"]))
+        # fls/icat ran on a private 0400 copy, Landlock-confined where the kernel allows it, and the record says exactly that
+        iso = next(i for i in ex["items"] if i["kind"] == "observation" and "isolation" in i["data"])["data"]["isolation"]
+        self.assertIs(iso["input_copy_unchanged"], True)
+        self.assertIn("0400 copy", iso["private_dirs"])
+        self.assertEqual(iso["filesystem"]["confined"], SB.landlock_abi() > 0)
 
     @unittest.skipUnless(_tp.HAVE_TSK and HAVE_EXT, "needs real TSK (fls/icat) and mke2fs/debugfs: NOT run")
     def test_deleted_pe_browser_download_and_executable_evidence_are_correlated(self):

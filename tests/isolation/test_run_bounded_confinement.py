@@ -133,6 +133,53 @@ class Network(unittest.TestCase):
         self.assertTrue(r["isolation"]["tcp_denied_by_landlock"])
 
 
+class Udp(unittest.TestCase):
+    """UDP is not covered by Landlock. The seccomp filter denies IPv4/IPv6/packet sockets in confined runs, without needing a network namespace."""
+
+    def setUp(self):
+        self.rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.rx.bind(("127.0.0.1", 0))
+        self.rx.settimeout(3)
+        self.port = self.rx.getsockname()[1]
+        self.addCleanup(self.rx.close)
+
+    def _send(self, **kw):
+        code = f"import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b'leak', ('127.0.0.1', {self.port})); print('sent')"
+        with SB.private_run(b"x", "argus-probe-") as pr:
+            return SB.run_bounded([PY, "-I", "-c", code], timeout_s=20, want_net_isolation=False, env_extra=pr.env, **kw)
+
+    def _received(self):
+        try:
+            return self.rx.recv(16)
+        except socket.timeout:
+            return None
+
+    def test_control_unconfined_udp_reaches_the_listener(self):
+        r = self._send()
+        self.assertEqual(r["stdout"].strip(), b"sent")
+        self.assertEqual(self._received(), b"leak")                    # the probe can leak data when nothing restricts it
+
+    @unittest.skipUnless(SB.seccomp_inet_supported(), "seccomp filter not supported on this architecture: UDP restriction NOT verified")
+    def test_seccomp_denies_udp_without_a_network_namespace(self):
+        with SB.private_run(b"x", "argus-probe-") as pr:
+            r = self._send(confine=pr.confinement(PY_TREE))
+        self.assertNotEqual(r["stdout"].strip(), b"sent")
+        self.assertIn(b"PermissionError", r["stderr"])
+        self.assertIsNone(self._received())                             # nothing left the sandbox
+        self.assertIs(r["isolation"]["inet_sockets_denied_by_seccomp"], True)
+
+    @unittest.skipUnless(SB.seccomp_inet_supported(), "seccomp filter not supported on this architecture: NOT verified")
+    def test_unix_sockets_still_work_and_a_filter_failure_never_runs_the_tool(self):
+        with SB.private_run(b"x", "argus-probe-") as pr:
+            r = SB.run_bounded([PY, "-I", "-c", "import socket; a, b = socket.socketpair(); a.send(b'ok'); print(b.recv(2).decode())"],
+                               timeout_s=20, want_net_isolation=False, env_extra=pr.env, confine=pr.confinement(PY_TREE))
+            self.assertEqual(r["stdout"].strip(), b"ok")
+            def boom():
+                raise OSError(1, "prctl(PR_SET_SECCOMP)")
+            with mock.patch.object(SB, "_seccomp_deny_inet", boom), self.assertRaises(Exception):
+                SB.run_bounded([PY, "-c", "print('ran')"], env_extra=pr.env, confine=pr.confinement(PY_TREE))
+
+
 class Limits(unittest.TestCase):
     def test_timeout_kills_the_whole_process_group(self):
         with tempfile.TemporaryDirectory() as d:
@@ -210,6 +257,33 @@ class ToolInterpreterOutsideSystemPaths(unittest.TestCase):
             self.assertIsNone(flare._prefix_of(env))
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(flare._prefix_of(Path(d) / "missing"))   # a missing interpreter grants nothing
+
+
+class ReadRootsNeverWiden(unittest.TestCase):
+    """Regression: a tool installed directly under /bin had parent.parent == '/', which would have granted read access to the whole filesystem."""
+
+    def test_tool_roots_of_slash_or_one_level_are_not_granted(self):
+        self.assertNotIn("/", SB.tool_read_roots("/bin/sh"))
+        for b in ("/bin/fls", "/usr/bin/fls", "/sbin/x"):
+            for r in SB.tool_read_roots(b):
+                self.assertGreaterEqual(len(Path(r).parts), 3, (b, r))
+        self.assertNotIn("/", SB.tool_read_roots("/bin/anything"))
+
+    def test_a_tool_in_its_own_prefix_gets_that_prefix(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = Path(d) / "tsk" / "bin" / "fls"
+            b.parent.mkdir(parents=True)
+            b.write_bytes(b"\x7fELF")
+            self.assertEqual(SB.tool_read_roots(str(b))[0], str(Path(d) / "tsk"))
+
+    def test_volatility_roots_refuse_top_level_directories(self):
+        from argus_core.engine import memanalysis as M
+        roots = M.vol_read_roots(("/opt/vol.py", "/srv"))                # a mis-set ARGUS_VOL3_DIR=/opt and deps=/srv
+        self.assertNotIn("/opt", roots)
+        self.assertNotIn("/srv", roots)
+        self.assertNotIn("/", roots)
+        for r in roots:
+            self.assertGreaterEqual(len(Path(r).parts), 3, r)
 
 
 if __name__ == "__main__":

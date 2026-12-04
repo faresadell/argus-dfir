@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from .agents import Agent, AgentSpec, CapabilitySpec
@@ -18,7 +19,7 @@ from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
 from .contracts import ExecutionContext, Task, TaskRejected, ToolFailed
 from .forensics import _ANY, _IN, SUM_OUT
 from .results import EvidenceRef, Result
-from .sandboxed import run_bounded
+from .sandboxed import private_run, run_bounded
 from .tools import AVAILABLE, DEGRADED, UNAVAILABLE, ToolRegistry, ToolSpec
 
 MAX_IMAGE = 64 * 1024 * 1024               # the analysis gate caps in-process reads at 64 MiB: a larger image is scanned only in its first 64 MiB and flagged partial
@@ -55,6 +56,17 @@ def vol_version() -> Optional[str]:
     return m.group(1) if r["exit_code"] == 0 and m else None
 
 
+def vol_read_roots(vp: tuple) -> list:
+    """Read-only trees Volatility needs besides the system paths: its own checkout (framework, plugins, symbol tables), the operator's
+    dependency directory, and the interpreter it runs under (this service's Python, which may live outside /usr)."""
+    roots = [os.path.dirname(os.path.realpath(vp[0]))]
+    if vp[1]:
+        roots += [os.path.realpath(x) for x in vp[1].split(os.pathsep) if x]
+    roots += [os.path.realpath(sys.base_prefix), os.path.realpath(sys.prefix)]
+    # never '/' or a top-level directory such as /opt or /home (system paths already cover /usr): a mis-set ARGUS_VOL3_DIR cannot widen the grant
+    return [r for r in dict.fromkeys(roots) if len(Path(r).parts) >= 3]
+
+
 def argv(vol: str, image: str, cache: str) -> list:
     """The ONLY command line this tool runs: fixed plugin, JSON output, private cache dir, no caller-controlled argument."""
     return [sys.executable, vol, "-q", "-r", "json", "--cache-path", cache, "-f", image, "banners.Banners"]
@@ -81,16 +93,15 @@ def register_memory_tools(tools: ToolRegistry, svc: Any) -> None:
             raise ToolFailed("volatility 3 is not installed", code="tool_unavailable")
         _in_case(svc, call, p["evidence_id"])
         r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "volatility.banners", MAX_IMAGE)
-        d = tempfile.mkdtemp(prefix="argus-vol-")
-        try:
-            os.chmod(d, 0o700)
-            img, cache = os.path.join(d, "image.bin"), os.path.join(d, "cache")
+        with private_run(r["data"], "argus-vol-", "image.bin") as pr:        # 0400 copy, own HOME/TMPDIR; Landlock-confined where available
+            cache = os.path.join(pr.dir, "out", "cache")
             os.mkdir(cache, 0o700)
-            with open(img, "wb") as f:
-                f.write(r["data"])
-            res = run_bounded(argv(vp[0], img, cache), timeout_s=240, max_out=2 * 1024 * 1024, mem_mb=3072, cpu_s=200, nproc=32, env_extra=_env(vp[1], d), fsize_mb=64)
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
+            res = run_bounded(argv(vp[0], pr.input, cache), timeout_s=240, max_out=2 * 1024 * 1024, mem_mb=3072, cpu_s=200, nproc=32,
+                              env_extra={**_env(vp[1], pr.env["HOME"]), **pr.env}, fsize_mb=64, confine=pr.confinement(vol_read_roots(vp)))
+            res["isolation"]["input_copy_unchanged"] = pr.input_unchanged()
+            res["isolation"]["private_dirs"] = "per-run 0700 directory with its own HOME and TMPDIR; input is a 0400 copy (the evidence itself is never exposed)"
+        if not res["isolation"]["input_copy_unchanged"]:
+            raise ToolFailed("volatility modified its input copy: result discarded (the evidence itself was never exposed)", code="tool_error")
         if res["timed_out"] or res["exit_code"] != 0:
             raise ToolFailed(f"volatility failed (exit {res['exit_code']}, timed_out={res['timed_out']})", code="tool_error")
         return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": r["truncated"], "volatility_version": ver, "plugin": "banners.Banners",

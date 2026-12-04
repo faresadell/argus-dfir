@@ -24,7 +24,7 @@ from typing import Any, Mapping, Optional
 from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
 from .contracts import ToolFailed
 from .forensics import _ANY, _IN
-from .sandboxed import private_run, run_bounded
+from .sandboxed import private_run, run_bounded, prefix_of, tool_read_roots, tool_root
 from .tools import AVAILABLE, MISSING_DEPENDENCY, UNAVAILABLE, ToolSpec
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -172,47 +172,7 @@ def summarise_floss(doc: Mapping[str, Any]) -> dict:
     return {"counts": counts, "recovered": rec, "indicators": _indicators(every), "language": md.get("language") or None}
 
 
-def _tool_root(binary: str) -> str:
-    """Directory tree the tool needs to read: the virtualenv (or prefix) holding bin/<tool>."""
-    return str(Path(binary).absolute().parent.parent)
-
-
-def _prefix_of(exe: Path) -> "str | None":
-    """Installation prefix of an executable (<prefix>/bin/<exe>, symlinks resolved). Refuses '/' and one-level prefixes, so a grant can never widen
-    to the whole filesystem or a top-level directory such as /home."""
-    try:
-        real = exe.resolve(strict=True)
-    except OSError:
-        return None
-    pre = real.parent.parent
-    return str(pre) if len(pre.parts) >= 3 else None
-
-
-def _tool_read_roots(binary: str) -> list:
-    """Read-only roots a tool needs besides the system paths: its own tree, plus the tree of the interpreter that runs it. A Python entry point
-    names its interpreter in the shebang, and a virtualenv's bin/python links to a base installation that may live outside /usr (pyenv, /opt,
-    CI tool caches). Without it Landlock (correctly) refuses to execute the interpreter and the tool cannot start."""
-    roots = [_tool_root(binary)]
-    cands = [Path(binary).absolute().parent / "python3", Path(binary).absolute().parent / "python"]
-    try:
-        with open(binary, "rb") as f:
-            head = f.read(256)
-        if head.startswith(b"#!"):
-            first = head[2:].split(b"\n", 1)[0].strip().split()
-            if first and os.path.basename(first[0]) == b"env" and len(first) > 1:
-                found = shutil.which(os.fsdecode(first[1]))
-                if found:
-                    cands.insert(0, Path(found))
-            elif first:
-                cands.insert(0, Path(os.fsdecode(first[0])))
-    except OSError:
-        pass
-    for c in cands:
-        if c.is_absolute() and c.exists():
-            pre = _prefix_of(c)
-            if pre and pre not in roots:
-                roots.append(pre)
-    return roots
+_tool_root, _prefix_of, _tool_read_roots = tool_root, prefix_of, tool_read_roots     # shared with the other adapters (engine/sandboxed.py)
 
 
 def _run_on_copy(data: bytes, prefix: str, argv_for, binary: str, extra_read: list, **kw) -> dict:

@@ -8,14 +8,13 @@ import hashlib
 import os
 import re
 import shutil
-import tempfile
 from typing import Any, Mapping, Optional
 
 from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
 from .classify import classify_head
 from .contracts import ToolFailed
 from .forensics import _ANY
-from .sandboxed import run_bounded
+from .sandboxed import private_run, run_bounded, tool_read_roots
 from .tools import AVAILABLE, UNAVAILABLE, ToolRegistry, ToolSpec
 
 MAX_IMAGE = 64 * 1024 * 1024
@@ -77,13 +76,10 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
         r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "disk.recover_deleted", MAX_IMAGE)
         if r["truncated"]:
             raise ToolFailed("image larger than the 64 MiB analysis limit: not analysed", code="input_too_large")
-        d = tempfile.mkdtemp(prefix="argus-recover-")
-        try:
-            os.chmod(d, 0o700)
-            img = os.path.join(d, "image.bin")
-            with open(img, "wb") as f:
-                f.write(r["data"])
-            ls = run_bounded([fls, "-r", "-d", "-p", *oa, img], timeout_s=60)
+        roots = sorted({*tool_read_roots(fls), *tool_read_roots(icat)})
+        with private_run(r["data"], "argus-recover-", "image.bin") as pr:    # 0400 copy, own HOME/TMPDIR; Landlock-confined where available
+            img, conf = pr.input, pr.confinement(roots)
+            ls = run_bounded([fls, "-r", "-d", "-p", *oa, img], timeout_s=60, env_extra=pr.env, confine=conf)
             if ls["timed_out"] or ls["exit_code"] != 0:
                 raise ToolFailed("fls could not read the filesystem at this offset: "
                                  + ls["stderr"].decode("utf-8", "replace")[:120], code="unsupported_input")
@@ -98,7 +94,7 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
                 if len(files) >= MAX_FILES:
                     skipped.append({"inode": c["inode"], "path": c["path"], "reason": f"more than {MAX_FILES} deleted files: not read"})
                     continue
-                ic = run_bounded([icat, "-r", *oa, img, str(c["inode"])], timeout_s=30, max_out=MAX_FILE_BYTES)
+                ic = run_bounded([icat, "-r", *oa, img, str(c["inode"])], timeout_s=30, max_out=MAX_FILE_BYTES, env_extra=pr.env, confine=conf)
                 if ic["timed_out"] or ic["exit_code"] != 0:
                     skipped.append({"inode": c["inode"], "path": c["path"], "reason": "icat failed: " + ic["stderr"].decode("utf-8", "replace")[:80]})
                     continue
@@ -109,8 +105,10 @@ def register_recovery_tools(tools: ToolRegistry, svc: Any) -> None:
                 if preserve:
                     rec_f.update(_preserve(svc, call, parent, b, rec_f, off, ver, sum(1 for f in files if f.get("derived_evidence_id"))))
                 files.append(rec_f)
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
+            iso["input_copy_unchanged"] = pr.input_unchanged()
+            iso["private_dirs"] = "per-run 0700 directory with its own HOME and TMPDIR; input is a 0400 copy (the evidence itself is never exposed)"
+        if not iso["input_copy_unchanged"]:
+            raise ToolFailed("The Sleuth Kit modified its input copy: result discarded (the evidence itself was never exposed)", code="tool_error")
         return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": False, "tsk_version": ver, "files": files, "skipped": skipped,
                 "deleted_total": len(cands), "isolation": iso, "offset_sectors": off}
 
