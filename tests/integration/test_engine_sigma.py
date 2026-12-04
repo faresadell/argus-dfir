@@ -40,6 +40,49 @@ class Semantics(unittest.TestCase):
         for sel, want in cases:
             self.assertEqual(rule({"s": sel, "condition": "s"})["match"](e), want, sel)
 
+    def test_trailing_backslash_with_modifier_stays_literal(self):
+        """Regression (found by the pySigma differential): contains on a value ending in a backslash must not turn the added wildcard into an escaped '*'."""
+        r = rule({"s": {"LocalName|contains": "\\Desktop\\"}, "condition": "s"})
+        self.assertTrue(r["match"](ev(16403, LocalName="C:\\Users\\bob\\Desktop\\x.exe")))
+        self.assertFalse(r["match"](ev(16403, LocalName="C:\\Users\\bob\\Desktop*")))
+
+    def test_windash_covers_all_dash_forms(self):
+        r = rule({"s": {"CommandLine|windash|contains": " -enc "}, "condition": "s"})
+        for dash in ("-", "/", "\u2013", "\u2014", "\u2015"):
+            self.assertTrue(r["match"](ev(1, CommandLine=f"powershell {dash}enc AAA")), repr(dash))
+        self.assertFalse(r["match"](ev(1, CommandLine="powershell +enc AAA")))
+
+    def test_windash_expands_slash_switches_and_only_switch_dashes(self):
+        # found on REAL data (SigmaHQ proc_creation_win_renamed_sysinternals_procdump vs an Atomic Red Team log): ' /accepteula' must match ' -accepteula'
+        r = rule({"s": {"CommandLine|windash|contains": " /accepteula"}, "condition": "s"})
+        self.assertTrue(r["match"](ev(1, CommandLine="cmd /c procdump.exe -accepteula -ma lsass.exe")))
+        # a dash inside a word is not a switch and is not expanded (pySigma: \B[-/]\b)
+        r2 = rule({"s": {"CommandLine|windash|contains": "lsass-dump"}, "condition": "s"})
+        self.assertFalse(r2["match"](ev(1, CommandLine="x lsass/dump")))
+        self.assertTrue(r2["match"](ev(1, CommandLine="x lsass-dump")))
+        # every switch position independently
+        r3 = rule({"s": {"CommandLine|windash|contains": " -a -b"}, "condition": "s"})
+        self.assertTrue(r3["match"](ev(1, CommandLine="t /a \u2014b")))
+        with self.assertRaises(S.Unsupported):
+            rule({"s": {"CommandLine|windash|contains": " -a -b -c -d"}, "condition": "s"})
+
+    def test_matching_is_case_insensitive_for_strings_and_exact_for_numbers(self):
+        self.assertTrue(rule({"s": {"Image|endswith": "\\CMD.EXE"}, "condition": "s"})["match"](ev(1, Image="c:\\x\\cmd.exe")))
+        self.assertFalse(rule({"s": {"EventID": 46}, "condition": "s"})["match"](ev(4688)))
+
+    def test_malformed_rule_files_are_refused_with_a_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "bad_yaml.yml").write_text("title: x\ndetection: [unclosed\n")
+            Path(d, "two_docs.yml").write_text("title: a\nlogsource: {product: windows}\ndetection: {s: {A: 1}, condition: s}\n---\ntitle: b\n")
+            Path(d, "no_condition.yml").write_text("title: x\nlogsource: {product: windows, service: security}\ndetection: {s: {A: 1}}\n")
+            Path(d, "not_sigma.yml").write_text("just: a mapping\n")
+            lr = S.load_rules([("t", Path(d))])
+        reasons = {x["file"].split(":", 1)[1]: x["reason"] for x in lr["refused"]}
+        self.assertEqual(set(reasons), {"bad_yaml.yml", "two_docs.yml", "no_condition.yml", "not_sigma.yml"})
+        self.assertIn("multi-document", reasons["two_docs.yml"])
+        self.assertIn("no condition", reasons["no_condition.yml"])
+        self.assertEqual(lr["rules"], [])
+
     def test_escaped_wildcard_is_literal(self):
         self.assertTrue(rule({"s": {"F": "a\\*b"}, "condition": "s"})["match"](ev(1, F="a*b")))
         self.assertFalse(rule({"s": {"F": "a\\*b"}, "condition": "s"})["match"](ev(1, F="axxb")))
@@ -88,6 +131,34 @@ def sigma_log():
                                                            ("CommandLine", "powershell.exe -NoP -enc SQBFAFgA"), ("ParentImage", "C:\\Windows\\explorer.exe")]),
         e(204, 1, "Microsoft-Windows-Sysmon", SYSMON, 31, [("Image", "C:\\Windows\\System32\\notepad.exe"), ("CommandLine", "notepad.exe a.txt")]),
     ])
+
+
+class EvtxDecoding(unittest.TestCase):
+    """The EVTX decoder on the structures Windows writes. Real-log agreement with python-evtx (37,364 records) is in test_realdata_windows."""
+    def _events(self, **kw):
+        from argus_core.engine.parsers import evtx as EV
+        evs = [dict(provider="Microsoft-Windows-Sysmon", event_id=8, level=4, ts=W.ft(2024, 3, 1, 10, i), record_id=100 + i, channel="Microsoft-Windows-Sysmon/Operational",
+                    computer="HOST", data=[("TargetImage", f"C:\\Windows\\System32\\t{i}.exe"), ("StartModule", ""), ("CommandLine", "A" * 5000 + f" -enc {i}")]) for i in range(3)]
+        return EV.parse(W.build_evtx(evs, **kw))
+
+    def test_embedded_binxml_with_chunk_relative_template_back_references(self):
+        # Windows puts EventData/UserData in an embedded BinXml value whose template is defined once per chunk and back-referenced by CHUNK offset
+        # from later records. Decoding it as a standalone buffer failed every real record ("template back-reference out of range").
+        r = self._events(embedded_eventdata=True)
+        self.assertEqual((r["records_decoded"], r["records_failed"]), (3, 0), r["errors"])
+        for i, e in enumerate(r["events"]):
+            self.assertEqual(e["data"]["TargetImage"], f"C:\\Windows\\System32\\t{i}.exe")
+            self.assertEqual(e["data"]["StartModule"], "")
+            self.assertEqual(e["record_number"], 100 + i)
+
+    def test_long_values_are_not_cut(self):
+        # encoded PowerShell command lines run to thousands of characters; cutting them would hide the end from |endswith / |contains
+        for kw in ({}, {"embedded_eventdata": True}):
+            e = self._events(**kw)["events"][2]
+            self.assertTrue(e["data"]["CommandLine"].endswith(" -enc 2"), kw)
+            self.assertEqual(len(e["data"]["CommandLine"]), 5007)
+        r = rule({"s": {"CommandLine|endswith": " -enc 2"}, "condition": "s"})
+        self.assertTrue(r["match"](self._events()["events"][2]))
 
 
 class Engine(_ti.Investigate):

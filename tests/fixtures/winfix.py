@@ -197,7 +197,7 @@ def _element(ch, base, nm, attrs, content):
     return bytes(out)
 
 
-def _template_body(ch, base, data_names):
+def _template_body(ch, base, data_names, embedded=False):
     sub = lambda i, t: ("sub", i, t)  # noqa: E731
     system = ("el", "System", [], [
         ("el", "Provider", [("Name", ("sub", 0, _T_STR))], []), ("el", "EventID", [], [sub(1, _T_U16)]), ("el", "Level", [], [sub(2, _T_U8)]),
@@ -205,11 +205,31 @@ def _template_body(ch, base, data_names):
         ("el", "Execution", [("ProcessID", ("sub", 5, _T_U32)), ("ThreadID", ("sub", 6, _T_U32))], []), ("el", "Channel", [], [sub(7, _T_STR)]),
         ("el", "Computer", [], [sub(8, _T_STR)]), ("el", "Security", [("UserID", ("sub", 9, _T_STR))], [])])
     data = ("el", "EventData", [], [("el", "Data", [("Name", ("lit", n))], [sub(10 + i, _T_STR)]) for i, n in enumerate(data_names)])
-    body = b"\x0f\x01\x01\x00" + _element(ch, base + 4, "Event", [("xmlns", ("lit", "http://schemas.microsoft.com/win/2004/08/events/event"))], [system, data])
+    body = b"\x0f\x01\x01\x00" + _element(ch, base + 4, "Event", [("xmlns", ("lit", "http://schemas.microsoft.com/win/2004/08/events/event"))],
+                                           [system, sub(10, 0x21) if embedded else data])
     return body + b"\x00"
 
 
-def build_evtx(events, *, corrupt_chunk_crc=False):
+def _embedded_eventdata(ch, start, items):
+    """An embedded BinXml value (type 0x21) whose first byte lands at chunk offset `start`: its own template instance (EventData), defined inline
+    the first time and BACK-REFERENCED by chunk offset afterwards, as Windows writes it."""
+    names = tuple(n for n, _ in items)
+    key = ("embedded",) + names
+    out = bytearray(b"\x0f\x01\x01\x00")
+    if key in ch.templates:
+        out += struct.pack("<BBII", 0x0C, 1, 99, ch.templates[key])
+    else:
+        def_pos = start + len(out) + 10
+        ch.templates[key] = def_pos
+        sub = lambda i: ("sub", i, _T_STR)  # noqa: E731
+        body = _element(ch, def_pos + 24, "EventData", [], [("el", "Data", [("Name", ("lit", n))], [sub(i)]) for i, n in enumerate(names)]) + b"\x00"
+        out += struct.pack("<BBII", 0x0C, 1, 99, def_pos) + struct.pack("<I", 0) + b"\x00" * 16 + struct.pack("<I", len(body)) + body
+    vals = [(str(v) + "\x00").encode("utf-16-le") for _, v in items]
+    out += struct.pack("<I", len(vals)) + b"".join(struct.pack("<HBB", len(v), _T_STR, 0) for v in vals) + b"".join(vals)
+    return bytes(out)
+
+
+def build_evtx(events, *, corrupt_chunk_crc=False, embedded_eventdata=False):
     """events: list of dicts(provider,event_id,level,ts,record_id,pid,tid,channel,computer,sid,data=[(name,value)...]). One chunk (enough for tests)."""
     ch = _Chunk()
     rp = 0x200
@@ -223,16 +243,21 @@ def build_evtx(events, *, corrupt_chunk_crc=False):
         vals = [(_T_STR, s16(e["provider"])), (_T_U16, struct.pack("<H", e["event_id"])), (_T_U8, bytes([e["level"]])), (_T_FT, struct.pack("<Q", e["ts"])),
                 (_T_U64, struct.pack("<Q", e["record_id"])), (_T_U32, struct.pack("<I", e.get("pid", 4))), (_T_U32, struct.pack("<I", e.get("tid", 8))),
                 (_T_STR, s16(e["channel"])), (_T_STR, s16(e["computer"])), (_T_STR, s16(e.get("sid", "S-1-5-18")))]
-        vals += [(_T_STR, s16(str(v))) for _, v in e["data"]]
+        if not embedded_eventdata:
+            vals += [(_T_STR, s16(str(v))) for _, v in e["data"]]
         rec += b"\x0f\x01\x01\x00"
         tid = len(names) + 1
+        names = ("outer-embedded",) if embedded_eventdata else names
         if names in ch.templates:
             rec += struct.pack("<BBII", 0x0C, 1, tid, ch.templates[names])
         else:
             def_pos = rp + len(rec) + 10
             ch.templates[names] = def_pos
-            body = _template_body(ch, def_pos + 24, names)
+            body = _template_body(ch, def_pos + 24, names, embedded=embedded_eventdata)
             rec += struct.pack("<BBII", 0x0C, 1, tid, def_pos) + struct.pack("<I", 0) + b"\x00" * 16 + struct.pack("<I", len(body)) + body
+        if embedded_eventdata:                       # value 10 is embedded BinXml: its absolute position is known once the others are laid out
+            start = rp + len(rec) + 4 + 4 * (len(vals) + 1) + sum(len(v) for _, v in vals)
+            vals.append((0x21, _embedded_eventdata(ch, start, e["data"])))
         rec += struct.pack("<I", len(vals)) + b"".join(struct.pack("<HBB", len(v), t, 0) for t, v in vals) + b"".join(v for _, v in vals)
         total = len(rec) + 4
         struct.pack_into("<I", rec, 4, total)

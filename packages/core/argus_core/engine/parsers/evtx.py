@@ -14,7 +14,7 @@ CHUNK = 0x10000
 MAX_RECORDS = 50_000
 MAX_NODES = 4000
 MAX_DEPTH = 24
-MAX_VALUE_CHARS = 2000
+MAX_VALUE_CHARS = 32768        # a Windows command line is at most 32,767 chars; a record is < 64 KiB, so real values are never cut
 
 
 class _Dec:
@@ -38,7 +38,7 @@ class _Dec:
         nm, size = self.name_at(off)
         return nm, (pos + 4 + size if off == pos + 4 else pos + 4)
 
-    def value(self, typ: int, raw: bytes, depth: int) -> Any:
+    def value(self, typ: int, raw: bytes, depth: int, off: Optional[int] = None) -> Any:
         arr = bool(typ & 0x80)
         t = typ & 0x7F
         if t == 0:
@@ -54,13 +54,14 @@ class _Dec:
         if t == 13 and len(raw) >= 4:
             return bool(struct.unpack_from("<I", raw)[0])
         if t == 14:
-            return raw[:64].hex()
+            return raw.hex()[:MAX_VALUE_CHARS]
         if t == 15 and len(raw) >= 16:
-            return str(uuid.UUID(bytes_le=raw[:16]))
+            return "{" + str(uuid.UUID(bytes_le=raw[:16])).upper() + "}"   # rendered as Windows does: {XXXXXXXX-...}
         if t == 16 and len(raw) in (4, 8):
             return int.from_bytes(raw, "little")
         if t == 17 and len(raw) >= 8:
-            return filetime(struct.unpack_from("<Q", raw)[0])
+            ft = struct.unpack_from("<Q", raw)[0]
+            return filetime(ft) or ("1601-01-01T00:00:00Z" if ft == 0 else f"0x{ft:016x}")   # zero = the FILETIME epoch; out-of-window shown raw, never guessed
         if t == 18 and len(raw) >= 16:
             y, mo, _dw, d, h, mi, s, ms = struct.unpack_from("<8H", raw)
             return f"{y:04d}-{mo:02d}-{d:02d}T{h:02d}:{mi:02d}:{s:02d}.{ms:03d}Z"
@@ -73,6 +74,9 @@ class _Dec:
         if t in (20, 21):
             return "0x" + int.from_bytes(raw, "little").to_bytes(len(raw), "big").hex().lstrip("0").rjust(1, "0")
         if t == 0x21:
+            # Embedded BinXml: its name/template offsets are CHUNK-relative, so it is decoded in place inside the chunk when its offset is known.
+            if off is not None and self.c[off:off + len(raw)] == raw:
+                return {"binxml": self.fragment(self.c, off, off + len(raw), [], depth + 1)}
             return {"binxml": self.fragment(raw, 0, len(raw), [], depth + 1, standalone=True)}
         return raw[:32].hex()
 
@@ -118,7 +122,11 @@ class _Dec:
                 if v is None and tok == 0x0D:
                     raise ValueError("substitution index out of range")
                 if v is not None and not (tok == 0x0E and v[0] == 0):
-                    out.append(self.value(v[0], v[1], depth))
+                    val = self.value(v[0], v[1], depth, v[2] if len(v) > 2 else None)
+                    if isinstance(val, dict) and "binxml" in val:
+                        out += val["binxml"]                    # embedded XML becomes child nodes, as in the rendered event
+                    else:
+                        out.append(val)
                 pos += 4
             elif tok == 0x0C:
                 nodes, pos = self._template(pos, depth)
@@ -176,7 +184,8 @@ class _Dec:
                 if tok == 0x0D:
                     raise ValueError("substitution index out of range")
                 return "", p + 4
-            return self.value(v[0], v[1], depth), p + 4
+            val = self.value(v[0], v[1], depth, v[2] if len(v) > 2 else None)
+            return (_text({"c": val["binxml"]}) if isinstance(val, dict) and "binxml" in val else val), p + 4
         raise ValueError("unsupported attribute value token")
 
     def _template(self, pos: int, depth: int) -> tuple:
@@ -201,7 +210,7 @@ class _Dec:
         for sz, typ in descs:
             if q + sz > len(c):
                 raise ValueError("substitution value past chunk")
-            subs.append((typ, c[q:q + sz]))
+            subs.append((typ, c[q:q + sz], q))
             q += sz
         if body_start + size > len(c):
             raise ValueError("template body past chunk")
@@ -210,6 +219,8 @@ class _Dec:
 
 
 def _text(n: Any) -> str:
+    if n is None:
+        return ""
     if isinstance(n, dict):
         return "".join(_text(k) for k in n["c"])
     return str(n)
@@ -306,6 +317,7 @@ def parse(data: bytes, max_records: int = MAX_RECORDS) -> dict:
                 ev = to_event(nodes)
                 ev["record_id"] = ev["record_id"] if ev["record_id"] is not None else rid
                 ev["record_timestamp"] = filetime(ts)
+                ev["record_number"] = rid                      # record-header number (may differ from EventRecordID in exported/merged logs)
                 out["events"].append(ev)
                 out["records_decoded"] += 1
             except ValueError as e:

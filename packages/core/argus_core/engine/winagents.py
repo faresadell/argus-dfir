@@ -56,6 +56,12 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
         d["event_counts"] = dict(sorted(counts.items(), key=lambda kv: -kv[1])[:100])
         d["events_total_decoded"] = len(d["events"])
         d["events"] = d["events"][:5000]
+        for e in d["events"]:                        # keep the stored tool output bounded; Sigma parses the evidence itself and sees full values
+            cut = [k for k, v in e["data"].items() if isinstance(v, str) and len(v) > MAX_OUTPUT_VALUE]
+            for k in cut:
+                e["data"][k] = e["data"][k][:MAX_OUTPUT_VALUE]
+            if cut:
+                e["data_truncated"] = cut
         return d
 
     reg = {"reads_content": True, "network": "none", "shell": False, "execution": "none"}
@@ -72,6 +78,9 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
 
 def _iso_ok(ts):
     return bool(ts) and ts.endswith("Z")
+
+
+MAX_OUTPUT_VALUE = 8192
 
 
 def run_evtx(self, ctx: ExecutionContext) -> Result:

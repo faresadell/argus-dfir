@@ -5,7 +5,9 @@ SUPPORTED (and nothing else, so a rule is either evaluated as written or refused
   * logsource: product windows; the `service` and `category` values in SERVICES / CATEGORIES (a category maps to its Sysmon/Security event ids,
     process_creation also from Security 4688 with its field names mapped).
   * detection: maps (AND), lists of maps (OR), keyword lists; values with * ? wildcards (case-insensitive), lists (OR), null, numbers;
-    modifiers contains, startswith, endswith, all, re, cidr, windash, lt/lte/gt/gte, exists.
+    modifiers contains, startswith, endswith, all, re (+ i/m/s), cidr, windash (switch-leading - or /, as pySigma), lt/lte/gt/gte, exists.
+  * null matches an absent field OR an empty <Data/> element (Sysmon writes "no value" as an empty element). String matching is case-insensitive.
+  Exact semantics, refusal reasons and the reference comparisons (pySigma, on generated AND on real events): docs/SIGMA.md.
   * condition: and / or / not / parentheses / `1 of x*` / `all of x*` / `1 of them` / `all of them`; a list of conditions is their OR.
 REFUSED: aggregations (`| count()` ...), `near`, `timeframe`, correlation rules, base64/base64offset/utf16/wide/fieldref/expand modifiers, other products.
 
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import fnmatch
 import ipaddress
+import itertools
 import os
 import re
 from pathlib import Path
@@ -50,7 +53,9 @@ class Unsupported(ValueError):
 
 
 # ---- value matching -----------------------------------------------------------------------------------------------------------------------
-def _glob(pattern: str) -> re.Pattern:
+def _glob_body(pattern: str) -> str:
+    """Sigma value -> regex body: * and ? are wildcards; a backslash escapes *, ? and itself, and is literal before anything else (including the
+    end of the value, so a value ending in a backslash stays a literal backslash)."""
     out, i = [], 0
     while i < len(pattern):
         c = pattern[i]
@@ -60,11 +65,34 @@ def _glob(pattern: str) -> re.Pattern:
             continue
         out.append(".*" if c == "*" else "." if c == "?" else re.escape(c))
         i += 1
-    return re.compile("".join(out), re.I | re.S)
+    return "".join(out)
 
 
-def _windash(v: str) -> list:
-    return sorted({v, v.replace("-", "/"), v.replace("/", "-"), v.replace("-", "–"), v.replace("-", "—")}) if isinstance(v, str) else [v]
+def _glob(pattern: str, prefix: str = "", suffix: str = "") -> re.Pattern:
+    """Modifier wildcards (contains/startswith/endswith) are added STRUCTURALLY around the translated value, never by string concatenation."""
+    return re.compile(prefix + _glob_body(pattern) + suffix, re.I | re.S)
+
+
+_WINDASH_AT = re.compile(r"\B[-/]\b")          # a '-' or '/' that starts a word: a command-line switch (-ma, /accepteula), not 'lsass-dump'
+_DASHES = ("-", "/", "\u2013", "\u2014", "\u2015")  # hyphen, slash, en dash, em dash, horizontal bar
+MAX_WINDASH_POSITIONS = 3
+
+
+def _windash(v: Any) -> list:
+    """Sigma `windash` exactly as the reference (pySigma) defines it: every switch-leading '-' or '/' becomes each of the five dash forms,
+    independently (all combinations); a dash inside a word is left alone. More than three such positions in one value is refused, as in pySigma."""
+    if not isinstance(v, str):
+        return [v]
+    at = [m.start() for m in _WINDASH_AT.finditer(v)]
+    if len(at) > MAX_WINDASH_POSITIONS:
+        raise Unsupported(f"windash value has more than {MAX_WINDASH_POSITIONS} switch dashes")
+    out = set()
+    for combo in itertools.product(_DASHES, repeat=len(at)):
+        chars = list(v)
+        for i, d in zip(at, combo):
+            chars[i] = d
+        out.add("".join(chars))
+    return sorted(out)
 
 
 def _value_matcher(mods: list, value: Any) -> Callable[[Any], bool]:
@@ -109,15 +137,11 @@ def _value_matcher(mods: list, value: Any) -> Callable[[Any], bool]:
     if isinstance(value, bool):
         value = str(value).lower()
     s = str(value)
-    if "contains" in mods:
-        s = f"*{s}*"
-    elif "startswith" in mods:
-        s = f"{s}*"
-    elif "endswith" in mods:
-        s = f"*{s}"
     if isinstance(value, (int, float)) and not mods:
         return lambda x: x is not None and str(x).strip() == s
-    rx = _glob(s)
+    pre = ".*" if ("contains" in mods or "endswith" in mods) else ""
+    suf = ".*" if ("contains" in mods or "startswith" in mods) else ""
+    rx = _glob(s, pre, suf)
     return lambda x: x is not None and rx.fullmatch(str(x)) is not None
 
 
@@ -159,7 +183,7 @@ def _selection(item: Any) -> Callable[[Mapping], bool]:
         alts = [_selection(x) for x in item]
         return lambda ev: any(a(ev) for a in alts)
     if isinstance(item, list) and all(isinstance(x, (str, int)) for x in item):           # keywords: any value of the event contains any keyword
-        rxs = [_glob(f"*{x}*") for x in item]
+        rxs = [_glob(str(x), ".*", ".*") for x in item]
 
         def kw(ev: Mapping) -> bool:
             vals = [str(v) for v in (ev.get("data") or {}).values()] + [str(v) for v in ev.get("data_unnamed") or ()]

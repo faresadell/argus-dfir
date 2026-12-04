@@ -139,3 +139,13 @@ Doing this through an API, a subprocess or a separate service does **not** by it
 | ARGUS baseline rules (`deploy/sigma/argus`, 8 rules) | - | shipped detections | project licence | n/a | authored for ARGUS from public Windows event documentation; no SigmaHQ rule text |
 | SigmaHQ rules | commit `96881343` (2026-12-02), evaluated only | optional operator rule directory (`ARGUS_SIGMA_RULES`) | Detection Rule License 1.1 (`LICENSE` read) | NOT BUNDLED | the operator supplies and licenses their copy; DRL 1.1 requires attribution of rule authors in derived outputs. ARGUS reports the rule source file, title and id for every match. Legal review needed before shipping any SigmaHQ rule. |
 
+
+### Phase 25c: reference validation (TEST-ONLY components and data; nothing below ships in ARGUS)
+
+| Component | Version / commit | Use | License | Verdict | Notes |
+|---|---|---|---|---|---|
+| pySigma | 2.3.0 | reference Sigma evaluator in tests (`tests/tools/sigma_oracle.py`) | LGPL-2.1 | TEST-ONLY | own virtualenv (`tests/tools/requirements-reference.txt`), separate process; never imported by ARGUS, never shipped |
+| pySigma-backend-sqlite | 2.3.0 | the oracle's SQL backend | LGPL-3.0 | TEST-ONLY | as above |
+| python-evtx | 0.8.1 | reference EVTX decoder in tests (`tests/tools/evtx_oracle.py`) | Apache-2.0 | TEST-ONLY | as above. Apache-2.0 would allow bundling, but it is not needed: ARGUS has its own parser |
+| EVTX-ATTACK-SAMPLES | `4ceed2f4` | real Windows event logs for validation | GPL-3.0 | NOT COMMITTED | fetched at a pinned commit by CI. The repository holds only file names, SHA-256 hashes, record counts and reviewed expectations (`tests/fixtures/realdata/evtx_attack_samples.json`); these are facts about the data, not the data. No GPL content is distributed. |
+| SigmaHQ rules | `96881343` | reference rule corpus for the comparisons | DRL-1.1 | NOT COMMITTED | fetched at a pinned commit by CI; see the Phase 25b row |

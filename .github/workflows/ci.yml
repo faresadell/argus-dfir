@@ -59,6 +59,46 @@ jobs:
           python3 -I -m unittest discover -s tests/integration -p "test_engine_flare.py" -v 2>&1 | tee flare.log
           ! grep -E " \.\.\. skipped " flare.log
 
+  reference-validation:
+    # REAL data and REFERENCE implementations: the EVTX parser vs python-evtx and the Sigma evaluator vs pySigma, over EVTX-ATTACK-SAMPLES (real
+    # attack-simulation logs, GPL-3.0, fetched at a pinned commit and verified file by file against tests/fixtures/realdata, never committed) and
+    # SigmaHQ Windows rules (DRL-1.1, pinned commit, never committed). Oracles live in their own virtualenv. Gating: the job fails on any skip.
+    name: Reference validation — real event logs, python-evtx and pySigma
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      EVTX_COMMIT: 4ceed2f4706daf601c212a8f91c113dd85349a2c
+      SIGMA_COMMIT: 9688134317a26242bf6e3a1a047e2a4451fcd648
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements/dev.txt
+      - name: Reference oracles (own virtualenv, pinned)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ref"
+          "$RUNNER_TEMP/ref/bin/pip" install --disable-pip-version-check -r tests/tools/requirements-reference.txt
+      - name: Fetch datasets at pinned commits
+        run: |
+          for spec in "evtx https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES $EVTX_COMMIT" "sigma https://github.com/SigmaHQ/sigma $SIGMA_COMMIT"; do
+            set -- $spec
+            git init -q "$RUNNER_TEMP/$1" && git -C "$RUNNER_TEMP/$1" fetch -q --depth 1 "$2" "$3" && git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/$1" rev-parse HEAD)" = "$3"
+          done
+      - name: Real-data and reference tests
+        env:
+          ARGUS_EVTX_DATASET: ${{ runner.temp }}/evtx
+          ARGUS_REFERENCE_PYTHON: ${{ runner.temp }}/ref/bin/python
+          ARGUS_SIGMA_ORACLE_PYTHON: ${{ runner.temp }}/ref/bin/python
+          ARGUS_SIGMA_REFERENCE_RULES: ${{ runner.temp }}/sigma/rules/windows
+        run: |
+          { python3 -I -m unittest discover -s tests/integration -p "test_realdata_windows.py" -v &&
+            python3 -I -m unittest discover -s tests/integration -p "test_sigma_reference.py" -v; } 2>&1 | tee ref.log
+          ! grep -E " \.\.\. skipped " ref.log
+
   python-full:
     # The complete suite. Some integration/unit tests assert the exact analyzer toolchain of the reference lab
     # (qpdf, The Sleuth Kit, exiftool, tshark, a signing key for release attestation). On a stock runner those are

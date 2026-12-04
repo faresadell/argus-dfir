@@ -232,3 +232,36 @@ projects were not queried. Inside the container, the tools run without a private
 **Not done:** Sigma rules for Linux and other products; aggregation and correlation rules; comparison with Hayabusa or Chainsaw output on
 real logs.
 
+## Phase 25c: real-data and reference validation of the event-log path (branch `ccr-5959b24e-crrbva`) - NOT production-ready
+**Found:** on REAL Windows logs (EVTX-ATTACK-SAMPLES: 278 files, 37,364 records), the ARGUS EVTX parser decoded **0** records. Every record failed
+with "template back-reference out of range". Embedded BinXml values (where Windows keeps EventData/UserData) were decoded as a standalone buffer,
+but their template and name offsets are chunk-relative. The synthetic fixtures never used embedded BinXml, so earlier tests and the Docker run
+did not show the defect. Every earlier claim of EVTX analysis applied to synthetic logs only.
+**Fixed:**
+- Embedded BinXml is decoded in place, inside its chunk.
+- Values are no longer cut at 2,000 characters (limit raised to 32,768). Long encoded PowerShell command lines had been truncated, hiding the end
+  of the value from `|endswith`.
+- Binary values are no longer cut at 64 bytes.
+- Zero FILETIMEs are rendered as the 1601 epoch, not the string "None".
+- GUIDs are rendered braced, as Windows does.
+- Events carry `record_number` (the record header number).
+- The `windows.evtx` tool output bounds stored values at 8 KiB and lists the cut fields. Sigma reads full values.
+**Sigma defects found by the reference comparison, fixed:**
+- `windash` did not expand `/` switches: a real false negative on an Atomic Red Team procdump log. It also wrongly expanded dashes inside words.
+- A wildcard appended after a trailing `\` was escaped.
+**Tested here (2026-12-04):**
+- python-evtx agreement: **37,364 / 37,364** records identical in system fields and EventData/UserData, up to documented rendering differences
+  (hex padding, CR/LF, C0 controls).
+- ARGUS baseline rules on real logs: exactly the 18 reviewed findings; **0 false positives and 0 false negatives** against the reviewed
+  ground truth; expected non-findings hold.
+- SigmaHQ (2,275 rules with events in scope) vs pySigma **on the real events**: every rule agrees under at least one `null` convention.
+  337 rules match 1,211 real events.
+- Generated-event comparison: 2,300 / 2,300 rules agree.
+- `test_engine_sigma.py` 17/17, with new decoder tests that fail on the old parser.
+- Commands and details: [SIGMA.md](SIGMA.md), [VALIDATION.md](VALIDATION.md).
+- New gating CI job `reference-validation`: pinned datasets, hash-verified, fails on any skip.
+**Limits:**
+- Ground truth for the baseline rules was reviewed by hand on this dataset only.
+- The RC4-Kerberos and Defender-disabled rules are not exercised: the dataset has no such events.
+- Event message text (message DLLs) is not rendered.
+
