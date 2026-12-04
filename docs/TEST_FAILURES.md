@@ -23,14 +23,14 @@ exiftool, qpdf. Installed for verification: capa 10.0.0, FLOSS 3.2.0, yara, tsha
 | # | Tests | Root cause | Category | Remediation |
 |---|---|---|---|---|
 | 1 | `test_engine_documents` ×2, `test_engine_forensics` ×3, `test_engine_investigate` ×2, `test_engine_linux` ×2, `test_engine_malware` ×1: `KeyError: 'e0.pdf'` | The planner adds a PDF branch only when qpdf is usable. These tests indexed it unconditionally. | test bug | **Resolved.** One shared assertion (`assert_pdf_branch_skipped`) checks the PDF branch in each environment. With qpdf, the branch must be planned and skipped by its condition. Without qpdf, it must be absent, and the plan must list `pdf.triage` as unplanned. This is the rule the TSK branches already follow. The tests that need the real qpdf output stay gated on qpdf. Unmasked one stale assertion (see the table below). |
-| 2 | `test_capability_dependency_trace` ×6 (exiftool, fls, fls_partition, mmls, qpdf, untracked dependency) | The trace runs the real-tool tests to record the files each tool touches. Those tests skip without the tools, so the trace correctly refuses to call an incomplete trace a pass. | environment | Run on the lock machine or an identical image (`docs/RELEASE_ENVIRONMENT.md`). |
-| 3 | `test_capability_tool_trace` setUpClass | Same as 2 (`test_sleuthkit_real` skipped). | environment | Same as 2. |
+| 2 | `test_capability_dependency_trace` ×6 (exiftool, fls, fls_partition, mmls, qpdf, untracked dependency) | The trace runs the real-tool tests to record the files each tool touches. Those tests skip without the tools, so the trace correctly refuses to call an incomplete trace a pass. | environment | **Resolved where the pinned tools exist.** With TSK 4.14.0, qpdf 11.9.0 and ExifTool 13.59 from `scripts/build_forensic_tools.sh`, both trace files pass: 12 / 12 locally. Still red on a host without the tools, by design. |
+| 3 | `test_capability_tool_trace` setUpClass | Same as 2 (`test_sleuthkit_real` skipped). | environment | **Resolved** as 2. |
 | 4 | `test_engine_graph` ×3 (cancellation, failure, timeout) | The shared helper `stale_worker_report` asserted qpdf `available`, although no PDF adapter is involved in graph tasks. | test bug | **Resolved.** The helper takes the adapter its caller needs. Graph tests need none, and they keep asserting their own precondition (graph computation `available`). Worker tests still require qpdf. 13 OK here. |
 | 5 | `test_engine_service.test_discovery` | **Stale test.** It expected `unavailable` for a missing qpdf. Since the finer statuses were added the service reports `missing_dependency`, as the test's own exiftool line already expects. | test bug | **Fixed** in this batch: the expectation now matches the documented status. The status is unchanged and stays the more specific one. |
-| 6 | `test_api_workflow`, `test_api_postgres_split_roles`: `test_health_ready_tools_and_openapi_need_no_secrets` | Both assert exiftool is reported `available` by the worker. exiftool is absent here. | environment | exiftool 13.59 installed. |
+| 6 | `test_api_workflow`, `test_api_postgres_split_roles`: `test_health_ready_tools_and_openapi_need_no_secrets` | Both assert exiftool is reported `available` by the worker. exiftool is absent here. | environment | **Resolved** with the pinned ExifTool 13.59: `test_api_workflow` 6 / 6, `test_api_postgres_split_roles` 16 / 16. |
 | 7 | `test_cli_engine.InstalledClient` setUpClass | `pip install` of `argus-client` with Debian's system setuptools fails (`AttributeError: install_layout`). This is a Debian-patched setuptools issue, not ARGUS code. | environment | Run in a virtualenv with upstream setuptools (CI does). Not reproduced in CI. |
-| 8 | `test_release_attestation` ×2, `test_tool_drift_closure` (unit) | The release gate refuses because fls, mmls, exiftool and qpdf are missing, and it also checks binary hashes against the lock machine. | environment, **by design** | Run the release on the lock machine or an identical image. Ubuntu 24.04 apt has TSK 4.12.1 and exiftool 12.76, not the pinned 4.14.0 and 13.59, so apt alone cannot satisfy it. **The gate must not be bypassed or loosened.** |
-| 9 | `test_tool_version_probe.test_the_real_environment_detects_every_tracked_tool` | Checks the real host; tools absent. | environment | As 8. The other 25 tests in the file were made hermetic in this batch. |
+| 8 | `test_release_attestation` ×2, `test_tool_drift_closure` (unit) | These tests run the gate machinery (on temporary copies, with a test key) against the **live** tool observation, which needs fls, mmls, exiftool and qpdf at the pinned versions. Ubuntu 24.04 apt has TSK 4.12.1 and exiftool 12.76, so apt alone cannot satisfy them. | environment | **Resolved where the pinned tools exist**: 38 / 38 and 22 / 22 locally with the pinned builds. Correction to the earlier entry: these tests compare tool **versions**, not the lock machine's binary hashes. The real gate (`release_gate.py verify` on this repository) still refuses, as it must: there is no owner attestation for this commit. **Nothing about the gate was changed.** |
+| 9 | `test_tool_version_probe.test_the_real_environment_detects_every_tracked_tool` | Checks the real host; tools absent. | environment | **Resolved** with the pinned builds (26 / 26). The other 25 tests in the file were made hermetic earlier. |
 | 10 | `test_engine_malware` yara test | It was hidden behind the `KeyError` of item 1. | — | **Resolved** with item 1: it now runs here against real yara and passes. |
 
 ## Unmasked once item 1 was resolved
@@ -67,7 +67,25 @@ The request cap is 64 tasks, so one request holds at most 2 items. The API refus
 `test_end_to_end_disk_executable_and_log_in_one_request` uses 3 items and passes in configurations without Volatility (21 × 3 = 63). The cap
 is a resource policy and was **not** raised.
 
-## What would turn the board green
+## Pinned tools from verified sources (2026-12-04)
 
-A runner built from the release image, with TSK 4.14.0, exiftool 13.59 and qpdf 11.9.0 at the locked hashes. Items 1–4 and 6–10 depend only on
-that. Two follow-ups would make items 1 and 4 independent of qpdf without weakening them; they are listed above.
+`scripts/build_forensic_tools.sh` now builds TSK 4.14.0, qpdf 11.9.0 and ExifTool 13.59 as well as YARA. Each source is checked before use
+(tarball sha256, or git commit plus the `exiftool` script digest from the lock). With those builds on `PATH`, locally:
+
+| Suite | Result |
+|---|---|
+| `test_sleuthkit_real`, `test_mmls_real`, `test_partition_real`, `test_fls_states_real`, `test_qpdf_real`, `test_exiftool_adapter` | 10, 13, 14, 14, 5, 9: all OK, no skip |
+| `test_engine_documents`, `test_engine_forensics`, `test_engine_deleted` | 13 (1 skip), 32 (2 skips), 4: OK. The skips are the recorded-mmls fixture variants, which hand over to the real-TSK test when fls is installed |
+| `tests/isolation/test_worker_*` | 129 OK |
+| `tests/graph/test_graph_*real*` | 4 OK |
+| capability traces (items 2, 3) | 12 OK |
+| `test_tool_version_probe`, `test_tool_drift_closure`, `test_release_attestation` (items 8, 9) | 26, 22, 38 OK |
+| `test_api_workflow`, `test_api_postgres_split_roles` (item 6) | 6, 16 OK |
+
+CI: the new job `forensic-tools` builds the tools and runs the first three rows, failing on any skip except the one fixture hand-over, matched
+by its exact text. The job `image` builds the production image with the same tools and checks them, and the isolation probe, inside it.
+
+**Still open:**
+- Item 7, a Debian setuptools quirk outside CI.
+- A release. It needs the owner key and the lock machine's binaries, or a lock regenerated from this build and reviewed by the owner.
+  Building from verified sources does not make these binaries the locked ones.

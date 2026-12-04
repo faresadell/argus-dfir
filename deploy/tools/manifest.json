@@ -11,10 +11,11 @@
       "pinned_version": "11.9.0",
       "scope": "host-or-container",
       "install": {
-        "apt": "qpdf=11.9.0-1build1"
+        "apt": "qpdf=11.9.0-1build1",
+        "build_script": "scripts/build_forensic_tools.sh (TOOLS=qpdf; native crypto, static libqpdf)"
       },
-      "source": "Ubuntu 24.04 package / https://github.com/qpdf/qpdf",
-      "sha256": null,
+      "source": "https://github.com/qpdf/qpdf/releases (qpdf-11.9.0.tar.gz; sha256 equals upstream's published qpdf-11.9.0.sha256, GPG signature not verified)",
+      "sha256": "9f5d6335bb7292cc24a7194d281fc77be2bbf86873e8807b85aeccfbff66082f",
       "license": "Apache-2.0",
       "license_status": "verified",
       "argus_status": "integrated",
@@ -56,7 +57,8 @@
       "pinned_version": "13.59",
       "scope": "container",
       "install": {
-        "git": "https://github.com/exiftool/exiftool @ 2200871d9cef988051d2a99d67df3bda6cbb30a8"
+        "git": "https://github.com/exiftool/exiftool @ 2200871d9cef988051d2a99d67df3bda6cbb30a8",
+        "build_script": "scripts/build_forensic_tools.sh (TOOLS=exiftool; checks the exiftool script against env/rootfs.lock.json)"
       },
       "source": "https://github.com/exiftool/exiftool",
       "sha256": null,
@@ -65,7 +67,8 @@
       "argus_status": "integrated",
       "capabilities": [
         "file.metadata"
-      ]
+      ],
+      "script_sha256": "a6b8018093845ac93011307bac4ab630d6604b2365fc7f66bb88c88d7dedb5ed"
     },
     {
       "id": "e2fsprogs",

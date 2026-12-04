@@ -59,6 +59,75 @@ jobs:
           python3 -I -m unittest discover -s tests/integration -p "test_engine_flare.py" -v 2>&1 | tee flare.log
           ! grep -E " \.\.\. skipped " flare.log
 
+  forensic-tools:
+    # The Sleuth Kit 4.14.0, qpdf 11.9.0 and ExifTool 13.59 built from pinned, hash-verified sources (scripts/build_forensic_tools.sh),
+    # then the tests that need the real tools. Gating: these tests must RUN here; the job fails on any skip.
+    # These binaries are built on the runner, so their hashes differ from the lock machine's: the release gate (env/rootfs.lock.json)
+    # is NOT run or loosened here. This job proves behaviour at the pinned versions, not the release environment.
+    name: Forensic tools — real TSK, qpdf and ExifTool at the pinned versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt
+          sudo apt-get update -q && sudo apt-get install -y -q cmake libjpeg-dev zlib1g-dev e2fsprogs
+      - name: Cache the pinned builds (keyed on the build script, which holds every pin)
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/argus-tools
+          key: forensic-tools-${{ runner.os }}-${{ hashFiles('scripts/build_forensic_tools.sh') }}
+      - name: Build TSK, qpdf and ExifTool from verified sources
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: PREFIX_ROOT="$RUNNER_TEMP/argus-tools" TOOLS="tsk qpdf exiftool" scripts/build_forensic_tools.sh
+      - name: Tests with the real tools
+        run: |
+          set -eo pipefail
+          T="$RUNNER_TEMP/argus-tools"
+          export PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH"
+          [ "$(mmls -V | awk '{print $NF}')" = 4.14.0 ]; qpdf --version | head -1 | grep -qx "qpdf version 11.9.0"; [ "$(exiftool -ver)" = 13.59 ]
+          for p in test_sleuthkit_real.py test_mmls_real.py test_partition_real.py test_fls_states_real.py test_qpdf_real.py test_exiftool_adapter.py \
+                   test_engine_documents.py test_engine_forensics.py test_engine_deleted.py; do
+            echo "=== tests/integration/$p"; python3 -I -m unittest discover -s tests/integration -p "$p" -v 2>&1 | tee -a tools.log
+          done
+          for p in test_worker_qpdf.py test_worker_sleuthkit.py test_worker_mmls.py; do
+            echo "=== tests/isolation/$p"; python3 -I -m unittest discover -s tests/isolation -p "$p" -v 2>&1 | tee -a tools.log
+          done
+          # One skip reason is allowed, by exact text: the recorded-mmls FIXTURE variant hands over to the real-TSK test when fls is installed.
+          ! grep -E " \.\.\. skipped " tools.log | grep -vF "skipped 'fls is installed: slot outcomes differ (covered by the real-TSK test)'"
+
+  image:
+    # Builds the production image (with the pinned forensic tools and capa/FLOSS) and checks it from the inside, under the same
+    # restrictions as the compose services: read-only root, all capabilities dropped, no-new-privileges, non-root user.
+    name: Production image — pinned tools and verified isolation inside the container
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -f deploy/docker/Dockerfile.argus -t argus:ci .
+      - name: Pinned tool versions inside the image
+        run: |
+          set -euo pipefail
+          run() { docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=256m,mode=1777 --entrypoint "$@"; }
+          [ "$(run mmls argus:ci -V | awk '{print $NF}')" = 4.14.0 ]
+          [ "$(run fls argus:ci -V | awk '{print $NF}')" = 4.14.0 ]
+          [ "$(run icat argus:ci -V | awk '{print $NF}')" = 4.14.0 ]
+          [ "$(run qpdf argus:ci --version | head -1)" = "qpdf version 11.9.0" ]
+          [ "$(run exiftool argus:ci -ver)" = 13.59 ]
+          run perl argus:ci -MEncode -MCompress::Zlib -MDigest::MD5 -e 'print "perl modules present\n"'
+          [ "$(run id argus:ci -u)" = 10001 ]
+      - name: Isolation probe inside the image (Landlock + seccomp must be verified, not assumed)
+        run: |
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=256m,mode=1777 \
+            --entrypoint python3 argus:ci /opt/argus/bin/isolation_probe.py
+
   reference-validation:
     # REAL data and REFERENCE implementations: the EVTX parser vs python-evtx and the Sigma evaluator vs pySigma, over EVTX-ATTACK-SAMPLES (real
     # attack-simulation logs, GPL-3.0, fetched at a pinned commit and verified file by file against tests/fixtures/realdata, never committed) and

@@ -44,7 +44,7 @@ Only `repro` runs the tests. Its result is "the regenerated outputs are identica
 - The sandbox had no network, so a rebuild from a pulled base image was not possible or tested.
 - The container is a reproducibility aid, not a security boundary. It runs with no network and a read-only root, but needs `CAP_SYS_ADMIN` because the tool runner calls `unshare --net`.
 - `perl` (ExifTool's runtime), `unshare`, shared libraries and the kernel are covered only through the file digests above, not by the Capability Registry's drift detection.
-- Reproducing the outputs does not make the tests meaningful, does not protect plugins, and does not prevent a push to `master` (not branch-protected; no CI workflow exists).
+- Reproducing the outputs does not make the tests meaningful, does not protect plugins, and does not prevent a push to `master`.
 - The Phase 20 attestation binds the content of the commit it was made for. Any later commit (including Phase 21) has no valid attestation until the owner signs it.
 
 ## Taking over the signing key (owner action; Phase 22 tooling)
@@ -67,5 +67,16 @@ Keep `release.key` offline or in a hardware-backed store and back it up; if it i
 
 ## What is still not solved
 - No owner key exists in the repository yet: until you run the steps above, no commit after Phase 20 has an attestation and the gate refuses it by design.
-- No CI workflow: a GitHub runner has neither the lock machine's installed packages nor network access to an upstream source that this project has verified, so the image cannot be rebuilt there (`build` would refuse), and the build-from-pulled-sources route that would allow it was not designed or tested. The GitHub API also reports `master` as unprotected and refuses to configure protection on this plan, so no automation could block a direct push anyway.
+- No CI job rebuilds the **locked** image: a GitHub runner has neither the lock machine's installed packages nor network access to an upstream source that this project has verified, so the image cannot be rebuilt there (`build` would refuse), and the build-from-pulled-sources route that would allow it was not designed or tested. The GitHub API also reports `master` as unprotected and refuses to configure protection on this plan, so no automation could block a direct push anyway.
 - The image can only be built on the lock machine's package set today. A portable build (from pinned upstream sources fetched over the network and checked against published hashes) is a separate piece of work.
+- **Partial step (2026-12-04): pinned tools from verified sources.** `scripts/build_forensic_tools.sh` now builds TSK 4.14.0, qpdf 11.9.0 and
+  ExifTool 13.59 from sources it checks before use:
+  - TSK: release tarball, sha256 pinned (not compared with an upstream-published hash).
+  - qpdf: release tarball, sha256 pinned; it equals upstream's `qpdf-11.9.0.sha256` file on the same GitHub release. That file's GPG signature was not verified.
+  - ExifTool: git commit pinned; the `exiftool` script at that commit is byte-identical to the lock's (`tools.exiftool.sha256`), checked on every build.
+    The rest of the ExifTool tree was not compared with the lock (the lock holds only a digest over the lock machine's layout).
+
+  The CI job `forensic-tools` builds them and runs the tool-dependent tests, failing on any skip. The production image has them too (CI job `image`).
+  What this does **not** change: the binaries are compiled on the runner, so their hashes differ from the lock machine's. `repro_env.sh build`
+  still refuses elsewhere, and the release gate is neither run against them nor loosened. A release still needs the owner key and the lock
+  machine (or a lock regenerated from this build and reviewed by the owner).
