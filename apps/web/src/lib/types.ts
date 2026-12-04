@@ -1,0 +1,364 @@
+// Types mirroring the ARGUS API response models (services/api/argus_api/schemas.py). Fields the API does not declare never arrive.
+
+export type Role = "admin" | "examiner";
+
+export interface User {
+  subject_id: string;
+  username: string;
+  roles: Role[];
+  disabled?: boolean | null;
+  created_at?: string | null;
+}
+
+export type CaseStatus = "open" | "in_progress" | "on_hold" | "closed";
+
+export interface CaseState {
+  id: string;
+  name: string;
+  description: string;
+  created_by: string;
+  created_at: string;
+  status: CaseStatus;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface CaseEvent {
+  id: number;
+  status?: CaseStatus | null;
+  name?: string | null;
+  description?: string | null;
+  note: string;
+  actor: string;
+  at: string;
+}
+
+export interface CaseDetail extends CaseState {
+  history: CaseEvent[];
+}
+
+export interface Members {
+  case_id: string;
+  members: string[];
+}
+
+export interface Evidence {
+  id: string;
+  case_id: string;
+  original_filename: string;
+  size_bytes: number;
+  sha256: string;
+  sha1: string;
+  md5: string;
+  source_description: string;
+  acquisition: Record<string, unknown>;
+  uploaded_by: string;
+  uploaded_at: string;
+  state: "available" | "quarantined";
+}
+
+export interface IntegrityResult {
+  evidence_id: string;
+  result: "match" | "mismatch" | "missing" | "error";
+  expected_sha256: string;
+  computed_sha256: string | null;
+  context: string;
+  at: string;
+  state_after: string;
+  detail: string;
+}
+
+export interface CustodyEvent {
+  evidence_id: string;
+  seq: number;
+  at: string;
+  actor: string;
+  action: string;
+  details: Record<string, unknown>;
+  prev_hash: string;
+  entry_hash: string;
+}
+
+export interface ChainReport {
+  chain: string;
+  ok: boolean;
+  checked: number;
+  anchored_entries: number;
+  broken_at_seq?: number | null;
+  reason?: string | null;
+  notes: string[];
+}
+
+export interface AuditEvent {
+  seq: number;
+  at: string;
+  actor: string;
+  action: string;
+  object_type: string;
+  object_id: string;
+  details: Record<string, unknown>;
+  prev_hash: string;
+  entry_hash: string;
+}
+
+export interface Dashboard {
+  cases: { total: number; by_status: Record<string, number> };
+  evidence: { total: number; bytes: number; quarantined: number };
+  investigations: {
+    total: number;
+    by_status: Record<string, number>;
+    recent: { id: string; case_id: string; case_name: string; status: string; requested_at: string; finished_at: string | null; findings: number }[];
+  };
+  findings: { by_severity: Record<string, number>; total: number; unreviewed: number; basis: string };
+}
+
+// ---- engine ---------------------------------------------------------------------------------------------------------------------------
+export type TaskState = "queued" | "validated" | "assigned" | "running" | "completed" | "failed" | "cancelled" | "timed_out";
+export type RequestStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type Severity = "critical" | "high" | "medium" | "low" | "info";
+
+export interface TaskSummary {
+  id: string;
+  node: string;
+  capability: string;
+  state: TaskState;
+  agent_id?: string | null;
+  attempt: number;
+  max_attempts: number;
+  timeout_s: number;
+  error_code?: string | null;
+  error_message?: string | null;
+  depends_on: string[];
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface Basis {
+  evidence_id: string;
+  sha256?: string;
+  locator?: string;
+}
+
+export interface ResultSource {
+  agent?: string | null;
+  node?: string;
+  task_id?: string;
+}
+
+export interface ResultItem {
+  item_id: string;
+  kind: "finding" | "observation" | "hypothesis" | "indicator" | string;
+  title: string;
+  detail?: string;
+  severity?: Severity;
+  confidence?: number;
+  basis: Basis[];
+  data: Record<string, unknown>;
+  source: ResultSource;
+}
+
+export interface TimelineEvent {
+  event_id: string;
+  kind: string;
+  description: string;
+  normalized_utc?: string | null;
+  source_timestamp?: string;
+  source_field?: string;
+  timezone_basis?: string;
+  offset_minutes?: number | null;
+  precision?: string;
+  uncertain?: boolean;
+  placed?: boolean;
+  notes?: string[];
+  basis: Basis[];
+  data: Record<string, unknown>;
+  source: ResultSource;
+}
+
+export interface Correlation {
+  correlation_id: string;
+  rule: string;
+  title: string;
+  explanation: string;
+  not_established: string;
+  severity: Severity;
+  confidence: number;
+  evidence_ids: string[];
+  members: string[];
+  window_utc?: string[];
+}
+
+export interface EngineResult {
+  status: string;
+  findings: ResultItem[];
+  hypotheses: ResultItem[];
+  observations: ResultItem[];
+  indicators: ResultItem[];
+  correlations: Correlation[];
+  timeline: TimelineEvent[];
+  timeline_unplaced: TimelineEvent[];
+  evidence_refs: { evidence_id: string; sha256: string }[];
+  warnings: { node: string; warning: string }[];
+  errors: { node?: string; code?: string; message?: string; error?: string }[];
+  skipped: { node: string; reason: string; message: string }[];
+  counts: Record<string, number>;
+  tasks: Record<string, { agent: string | null; attempts: number; error_code: string | null; state: TaskState; task_id: string }>;
+}
+
+export interface EngineRequest {
+  id: string;
+  case_id: string;
+  requested_by: string;
+  requested_at: string;
+  status: RequestStatus;
+  cancel_requested: boolean;
+  finished_at?: string | null;
+  params?: Record<string, unknown> | null;
+  result?: EngineResult | null;
+  tasks: TaskSummary[];
+}
+
+export interface InvestigationPlan {
+  evidence: { evidence_id: string; node_prefix: string; planned_capabilities: string[] }[];
+  unplanned: { capability: string; reason: string }[];
+  task_count: number;
+  note?: string;
+}
+
+export interface EngineInvestigation extends EngineRequest {
+  plan: InvestigationPlan;
+}
+
+export interface EngineRequestListItem {
+  id: string;
+  case_id: string;
+  requested_by: string;
+  requested_at: string;
+  status: RequestStatus;
+  cancel_requested: boolean;
+  finished_at?: string | null;
+}
+
+export interface EngineTaskEvent {
+  seq: number;
+  at: string;
+  actor: string;
+  event: string;
+  details: Record<string, unknown>;
+  entry_hash: string;
+  prev_hash: string;
+}
+
+export interface EngineTask {
+  id: string;
+  request_id: string;
+  case_id: string;
+  node: string;
+  capability: string;
+  state: TaskState;
+  attempt: number;
+  max_attempts: number;
+  timeout_s: number;
+  agent_id?: string | null;
+  spec: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  events: EngineTaskEvent[];
+  event_chain_valid: boolean;
+}
+
+export interface EngineAgent {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  status: string;
+  ai_assisted: boolean;
+  permissions: string[];
+  max_concurrency: number;
+  capabilities: { name?: string; description?: string; [k: string]: unknown }[];
+}
+
+export interface EngineTool {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  capabilities: string[];
+  permissions: string[];
+  intrusive: boolean;
+  timeout_s: number;
+  restrictions: Record<string, unknown>;
+  availability: string;
+  availability_detail: string;
+  validation_status: string;
+}
+
+export interface AnalyzerTool {
+  tool: string;
+  integrated: boolean;
+  available: boolean;
+  version?: string;
+  kinds?: string[];
+  license_note?: string;
+  note?: string;
+  reason?: string;
+  state?: "available" | "unavailable" | "unknown" | "planned";
+  profile?: string;
+  backend?: string;
+  sandboxed?: boolean;
+  workers_reporting?: number;
+}
+
+export interface Capability {
+  capability: string;
+  adapter: string;
+  adapter_version: string;
+  status: string;
+  declared_ceiling: string;
+  limitations: string[];
+  observed_tool_versions: string[];
+}
+
+export interface CapabilitiesOut {
+  registry: { state: "available" | "unavailable"; problems: string[]; registry_sha256: string; evidence_sha256: string };
+  capabilities: Capability[];
+}
+
+export interface FindingReview {
+  at: string;
+  reviewer: string;
+  decision: "confirmed" | "false_positive" | "needs_more_analysis";
+  comment: string;
+  audit_seq: number;
+}
+
+export type FindingReviews = Record<string, FindingReview[]>;
+
+export interface InvestigationReport {
+  report_version: number;
+  generated_at: string;
+  request_id: string;
+  request_status: string;
+  case: { id: string; name: string; description: string; created_at: string };
+  executive_summary: string;
+  methodology: string;
+  evidence: { evidence_id: string; filename: string; size_bytes: number; sha256: string; classification?: string; state: string }[];
+  tools_used: { tool: string; version: string }[];
+  tool_availability: { tool: string; version: string; status: string; detail: string }[];
+  coverage: { tasks_by_state: Record<string, number>; not_completed: { node: string; state: string; error_code: string | null }[] };
+  findings: { item_id: string; title: string; severity: Severity; review_status: string; rule?: string }[];
+  limitations: string[];
+  unavailable_capabilities: { tool: string; status: string; detail: string }[];
+  conclusion: string;
+  sha256: string;
+}
+
+export interface ApiErrorBody {
+  error: { code: string; message: string; request_id?: string };
+}
