@@ -53,8 +53,9 @@ before each pinned upgrade.
   - The capa JSON is reduced to a bounded summary: name, namespace, ATT&CK and MBC ids, match count, first addresses. Library rules are dropped.
   - Every result records the capa version and the tree hashes of the rule set and of the signatures.
 - **Into the result.** The malware specialist (`malware.static.analyze`) records one observation that lists all capabilities.
-  - Only namespaces in a fixed table become findings, each with a hedged severity and confidence: malware-family, anti-analysis,
-    process injection, persistence, impact, collection, load-code and C2 communication.
+  - Only namespaces in a fixed table become findings, each with a hedged severity and confidence: malware-family, process injection,
+    persistence and impact. Anti-analysis, collection, load-code and C2 communication were dropped from the table after they fired on 9 of 24
+    real benign binaries (docs/VALIDATION.md). They remain listed as capabilities.
   - Each finding cites the evidence and the match addresses, and states that a capability is not proof of use.
   - Plain networking or file I/O stays an observation.
 - **Pinning.**

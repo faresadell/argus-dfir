@@ -265,3 +265,19 @@ did not show the defect. Every earlier claim of EVTX analysis applied to synthet
 - The RC4-Kerberos and Defender-disabled rules are not exercised: the dataset has no such events.
 - Event message text (message DLLs) is not rendered.
 
+## Phase 25d: execution isolation, capa/FLOSS hardening, benign false-positive measurement (branch `ccr-5959b24e-crrbva`) - NOT production-ready
+- **Isolation** ([ISOLATION.md](ISOLATION.md)). External tools run in a per-run private directory, with a 0400 input copy whose hash is
+  re-checked after the run. Where the kernel allows, they are Landlock-confined: read-only system/tool paths, writes only to the run's
+  home/tmp/out, TCP denied, signals and abstract sockets scoped. Confinement fails closed.
+  - Applied to capa, FLOSS, yara and tshark. TSK and Volatility are not yet covered (their records say so).
+  - Proved by probe tests with controls (`tests/isolation/test_run_bounded_confinement.py`, 13/13 here).
+- **capa/FLOSS.**
+  - Every item carries provenance: tool, version, mode, rule and signature hashes, evidence hash.
+  - Failure modes are tested through the full API path (MOCK tools): exit codes, malformed or oversized output, timeout, input modification,
+    confinement probe. FLOSS emulation is opt-in (only `ARGUS_FLOSS_EMULATION=1`).
+- **Real benign executables.** The old capa finding table gave false-positive findings on 9 of 24 benign binaries. It was reduced to
+  namespaces with 0 benign hits. The false-negative effect is NOT measured: no malware corpus.
+- **Tests fixed.** `test_tool_version_probe`: two probe-logic tests depended on exiftool/mmls being installed and are now hermetic, and the
+  helper no longer leaks `ARGUS_*_PATH` into later tests. Remaining environment-dependent failures and their remediation:
+  [TEST_FAILURES.md](TEST_FAILURES.md).
+

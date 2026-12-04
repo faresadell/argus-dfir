@@ -239,6 +239,7 @@ class FailureHandling(_ti.Investigate):
 class Engine(_ti.Investigate):
     def _go(self, *blobs, env=None):
         with mock.patch.dict(os.environ, env or {}):
+            self.stop_worker()
             self.start()
             evs = [self.upload(b, f"item{i}.bin") for i, b in enumerate(blobs)]
             r = self.investigate(*evs)
@@ -287,6 +288,24 @@ class Engine(_ti.Investigate):
         self.assertIn(FX.URL, ind["urls"])
         self.assertTrue(any("NOT done: native execution" in w and "emulation" in w for w in r["warnings"]))
         self.assertEqual(r["output"]["counts"]["capa_capabilities"], len(c["capabilities"]))
+
+    @unittest.skipUnless(HAVE_CAPA and HAVE_FLOSS, "capa or floss missing: NOT run")
+    def test_real_benign_executables_produce_no_capa_findings(self):
+        """REAL benign system binaries (never executed) through the whole engine: capa runs and lists their capabilities, but none becomes a
+        finding. Under the earlier namespace table ls/grep/find/curl/bash would each have carried a false-positive finding (benign_executables.json)."""
+        names = [n for n in ("ls", "grep", "find", "curl", "bash", "gzip") if os.path.exists(f"/usr/bin/{n}")]
+        self.assertGreaterEqual(len(names), 4)
+        for k in range(0, len(names), 3):                          # at most 3 evidence items per request
+            part = names[k:k + 3]
+            ts, _ = self._go(*[Path(os.path.realpath(f"/usr/bin/{n}")).read_bytes() for n in part])
+            self._no_capa_findings(ts, part)
+
+    def _no_capa_findings(self, ts, names):
+        for i, n in enumerate(names):
+            r = ts[f"e{i}.malware"]["result"]["result"]
+            obs = {x["data"].get("rule") for x in r["items"] if x["kind"] == "observation"}
+            self.assertIn("capa_summary", obs, (n, r["warnings"]))
+            self.assertEqual([x["title"] for x in r["items"] if x["kind"] == "finding" and x["data"].get("rule") == "capa"], [], n)
 
     @unittest.skipUnless(HAVE_FLOSS and HAVE_GCC, "floss or gcc missing: NOT run")
     def test_real_floss_emulation_recovers_the_encoded_marker_when_policy_allows(self):

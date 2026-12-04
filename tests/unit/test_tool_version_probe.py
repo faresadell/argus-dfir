@@ -11,6 +11,7 @@ import io
 import json
 import shutil
 import subprocess
+import os
 import sys
 import tempfile
 import unittest
@@ -286,7 +287,8 @@ class ObserveTools(unittest.TestCase):
         old = (sf.exiftool_path, sf.qpdf_path, sf.fls_path, sf.mmls_path)
         try:
             sf.exiftool_path, sf.qpdf_path, sf.fls_path, sf.mmls_path = (patches.get(k, o) for k, o in zip(("exiftool", "qpdf", "fls", "mmls"), old))
-            return self.rct.observe_tools()
+            with mock.patch.dict(os.environ):                                 # observe_tools() exports ARGUS_*_PATH: keep that out of later tests
+                return self.rct.observe_tools()
         finally:
             sf.exiftool_path, sf.qpdf_path, sf.fls_path, sf.mmls_path = old
 
@@ -297,7 +299,13 @@ class ObserveTools(unittest.TestCase):
             self.assertTrue(v.get("version"), (t, v))
 
     def test_a_missing_analyzer_is_reported_as_not_found(self):
-        obs = self.observe(fls=lambda: None, qpdf=lambda: "/nonexistent/qpdf")
+        # hermetic: the tools this test is NOT about are present by construction (a found path + a probe that reports a version), so the logic is
+        # checked on any machine; the real installed versions are test_the_real_environment_detects_every_tracked_tool's job
+        from argus_core.analysis.exiftool import ExifToolAdapter
+        from argus_core.analysis.mmls import SleuthKitMmlsAdapter
+        with mock.patch.object(ExifToolAdapter, "probe", return_value=mock.Mock(version="13.59")), \
+                mock.patch.object(SleuthKitMmlsAdapter, "probe", return_value=mock.Mock(version="4.14.0")):
+            obs = self.observe(fls=lambda: None, qpdf=lambda: "/nonexistent/qpdf", exiftool=lambda: "/present/exiftool", mmls=lambda: "/present/mmls")
         self.assertEqual(obs["fls"], {"version": None, "reason": "tool not found"})
         self.assertEqual(obs["qpdf"]["version"], None)                         # a path that cannot be run is a failure, never a version
         self.assertTrue(obs["qpdf"]["reason"].startswith(("probe failed", "version not detected", "tool not found")))
@@ -305,10 +313,11 @@ class ObserveTools(unittest.TestCase):
 
     def test_a_probe_that_raises_or_returns_no_version_is_explicit(self):
         from argus_core.analysis.exiftool import ExifToolAdapter
+        found = {"exiftool": lambda: "/present/exiftool"}                      # hermetic: the probe is reached whether or not exiftool is installed
         with mock.patch.object(ExifToolAdapter, "probe", side_effect=OSError("boom")):
-            self.assertEqual(self.observe()["exiftool"], {"version": None, "reason": "probe failed (OSError)"})
+            self.assertEqual(self.observe(**found)["exiftool"], {"version": None, "reason": "probe failed (OSError)"})
         with mock.patch.object(ExifToolAdapter, "probe", return_value=mock.Mock(version="")):
-            self.assertEqual(self.observe()["exiftool"], {"version": None, "reason": "version not detected"})
+            self.assertEqual(self.observe(**found)["exiftool"], {"version": None, "reason": "version not detected"})
 
     def test_e2fsprogs_tools_missing_unparseable_or_failing(self):
         rct = self.rct

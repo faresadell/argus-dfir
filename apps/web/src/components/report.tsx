@@ -26,6 +26,29 @@ function Preview({ requestId }: { requestId: string }) {
   return <iframe className="report-frame" sandbox="" srcDoc={html} title="Investigation report preview" />;
 }
 
+/* What the Timesketch download will contain, computed from the same report fields the server's exporter uses: placed events whose UTC
+   time parses are exported; unplaced events are omitted because Timesketch needs a time and ARGUS never assumes one. */
+function TimesketchStatus({ r }: { r: InvestigationReport }) {
+  const placed = r.timeline ?? [];
+  const exportable = placed.filter((t) => !Number.isNaN(Date.parse(t.when_utc)));
+  const uncertain = exportable.filter((t) => t.uncertain).length;
+  const unplaced = r.timeline_unplaced?.length ?? 0;
+  return (
+    <Card title={<span className="row"><Clock size={15} /> Timesketch export</span>}>
+      <div className="stack-sm small">
+        {exportable.length === 0 ? (
+          <span className="muted">Nothing to export: the report has no events placed in UTC. The download would be empty.</span>
+        ) : (
+          <span>{exportable.length} event(s) will be exported as JSONL, each tagged with this report&apos;s hash{uncertain > 0 && `; ${uncertain} flagged uncertain (argus_uncertain)`}.</span>
+        )}
+        {placed.length !== exportable.length && <span className="muted">{placed.length - exportable.length} placed event(s) have no parsable UTC time and are skipped.</span>}
+        {unplaced > 0 && <span className="muted">{unplaced} unplaced event(s) are not exported: no UTC placement without an assumption.</span>}
+        <span className="faint">ARGUS writes the file only; it does not upload to a Timesketch server.</span>
+      </div>
+    </Card>
+  );
+}
+
 export function ReportView({ requestId, finished }: { requestId: string; finished: boolean }) {
   const q = useApi<InvestigationReport>(finished ? `/engine/requests/${requestId}/report` : null);
   const [preview, setPreview] = useState(false);
@@ -112,6 +135,7 @@ export function ReportView({ requestId, finished }: { requestId: string; finishe
                   </ul>
                 )}
               </Card>
+              <TimesketchStatus r={r} />
               {r.unavailable_capabilities.length > 0 && (
                 <Card title="Capabilities unavailable on this server">
                   <ul style={{ margin: 0, paddingInlineStart: 18 }} className="small">

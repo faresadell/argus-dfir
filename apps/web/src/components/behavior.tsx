@@ -17,6 +17,39 @@ export function hasBehavior(obs: ResultItem[]): boolean {
   return obs.some((o) => ["capa_summary", "floss_summary", "binary_embedded_network_indicators", "sigma_summary"].includes(s(o.data?.rule)));
 }
 
+type Iso = { filesystem?: { confined?: boolean; mechanism?: string; reason?: string }; tcp_denied_by_landlock?: boolean; network_namespace?: boolean;
+  input_copy_unchanged?: boolean; signals_and_abstract_sockets_scoped?: boolean; timeout_s?: number };
+
+/* How the external tool actually ran, straight from the recorded isolation profile: a mechanism that was not in force is shown as absent,
+   never as present. */
+function ToolRun({ tool, version, mode, iso }: { tool: string; version: string; mode: string; iso: Iso | undefined }) {
+  const i = iso ?? {};
+  const fs = i.filesystem;
+  const items: [string, boolean | undefined, string?][] = [
+    ["filesystem confined", fs?.confined, fs?.confined ? fs.mechanism : fs?.reason],
+    ["TCP denied", i.tcp_denied_by_landlock],
+    ["network namespace", i.network_namespace],
+    ["signals scoped", i.signals_and_abstract_sockets_scoped],
+    ["input copy unchanged", i.input_copy_unchanged],
+  ];
+  return (
+    <div className="small" style={{ padding: "8px 16px" }}>
+      <div><span className="faint">Tool: </span><span className="mono">{tool} {version || "unknown version"}</span><span className="faint"> · mode: </span>{mode || "not recorded"}</div>
+      {iso ? (
+        <div className="pill-list" style={{ marginTop: 4 }}>
+          {items.map(([label, on, why]) => (
+            <span key={label} className={`badge ${on ? "badge-ok" : ""}`} title={why || (on === undefined ? "not recorded" : "")}>
+              {on ? "✓" : "✗"} {label}{on === undefined ? " (not recorded)" : ""}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="faint">No isolation profile recorded.</div>
+      )}
+    </div>
+  );
+}
+
 const SEV_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2, info: 3 };
 
 function SigmaCard({ summary, findings, evidence, caseId }: { summary: ResultItem; findings: ResultItem[]; evidence?: Evidence[]; caseId: string }) {
@@ -59,9 +92,22 @@ function SigmaCard({ summary, findings, evidence, caseId }: { summary: ResultIte
         </div>
       )}
       {Number(summary.data.rules_refused) > 0 && (
-        <p className="small faint" style={{ padding: "8px 16px" }}>
-          {String(summary.data.rules_refused)} rule(s) use Sigma features the ARGUS evaluator does not support and were not evaluated.
-        </p>
+        <details className="small" style={{ padding: "8px 16px" }}>
+          <summary className="faint">
+            {String(summary.data.rules_refused)} rule(s) were NOT evaluated: they use Sigma features the ARGUS evaluator does not support. A refused rule is never counted as a non-match.
+          </summary>
+          <ul className="mono" style={{ margin: "6px 0 0", paddingInlineStart: 18 }}>
+            {arr<{ file: string; reason: string }>(summary.data.refused_sample).map((x) => (
+              <li key={x.file}>{x.file} <span className="faint">— {x.reason}</span></li>
+            ))}
+          </ul>
+          {arr(summary.data.refused_sample).length < Number(summary.data.rules_refused) && (
+            <div className="faint">Only the first {arr(summary.data.refused_sample).length} are recorded with their reason.</div>
+          )}
+        </details>
+      )}
+      {Number(summary.data.rules_not_applicable) > 0 && (
+        <p className="small faint" style={{ padding: "0 16px 8px" }}>{String(summary.data.rules_not_applicable)} rule(s) are for a non-Windows product and were not applicable.</p>
       )}
     </Card>
   );
@@ -128,6 +174,7 @@ export function BehaviorView({ observations, findings, evidence, caseId }: { obs
                 </tbody>
               </table>
             </div>
+            <ToolRun tool="capa" version={s(o.data.capa_version)} mode={s((o.data.provenance as { mode?: string } | undefined)?.mode)} iso={o.data.isolation as Iso | undefined} />
             <div style={{ padding: "8px 16px" }}><BasisList item={o} evidence={evidence} caseId={caseId} /></div>
           </Card>
         );
@@ -138,7 +185,8 @@ export function BehaviorView({ observations, findings, evidence, caseId }: { obs
             <tbody>
               {floss.map((o) => (
                 <tr key={o.item_id}>
-                  <td>{o.title}{s(o.data.mode) === "static" && <div className="small faint">Static mode: stack, tight and decoded strings were not attempted (emulation is off by policy).</div>}</td>
+                  <td>{o.title}{s(o.data.mode) === "static" && <div className="small faint">Static mode: stack, tight and decoded strings were not attempted (emulation is off by policy).</div>}
+                    <ToolRun tool="FLOSS" version={s(o.data.floss_version)} mode={s(o.data.mode)} iso={o.data.isolation as Iso | undefined} /></td>
                   <td><BasisList item={o} evidence={evidence} caseId={caseId} /></td>
                 </tr>
               ))}

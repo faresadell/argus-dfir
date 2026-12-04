@@ -42,6 +42,20 @@ The expected set is exact: any extra match fails the test as an unreviewed poten
 |---|---|---|---|
 | Real tools through the engine | gcc-built ELF from `fixture_src.py` | SYNTHETIC input, REAL tools (capa 10.0.0, FLOSS 3.2.0) | `test_engine_flare.py` (CI job `flare-tools`) |
 | Output parsing and failure handling | recorded JSON, fake binaries | MOCK | `test_engine_flare.py` |
+| Benign false-positive rate | 24 real benign binaries: Ubuntu 24.04 system tools and pip's distlib Windows launchers (`tests/fixtures/realdata/benign_executables.json`) | REAL input, REAL capa | `test_real_benign_executables_produce_no_capa_findings` (CI job `flare-tools`) |
+
+**False positives found and fixed.** Under the original capa namespace table, **9 of 24** benign files carried at least one ARGUS finding:
+
+| Namespace | Benign files |
+|---|---|
+| `collection/credit-card` | ls, grep, wget, python3, perl, bash |
+| `communication/c2/file-transfer` | find, xargs, wget |
+| `load-code/powershell` | curl, wget |
+| `anti-analysis/*` | wget, python3, perl |
+
+Those namespaces no longer produce findings. They are still listed as capabilities. The namespaces kept (malware-family, process injection,
+persistence, impact) fired on **none**: 0 of 24. `git` was not analysed, because capa exceeded the run's CPU/memory limit; the result reports this.
+This measures false positives only. Without a malware corpus, the false-negative rate of the reduced table is **not measured**.
 
 No real malware corpus is used. Samples are never executed by ARGUS in any case: capa and FLOSS analyse statically, and FLOSS emulation is opt-in.
 

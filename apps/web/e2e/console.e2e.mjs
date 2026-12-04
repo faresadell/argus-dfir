@@ -66,7 +66,9 @@ async function inPage(page, url, { expectFailure = false } = {}) {
     const h = {};
     r.headers.forEach((v, k) => (h[k] = v));
     const ct = r.headers.get("content-type") || "";
-    return { status: r.status, headers: h, json: ct.includes("application/json") ? await r.json() : null };
+    const json = ct.includes("application/json") ? await r.json() : null;
+    const text = ct.includes("ndjson") ? await r.text() : null;
+    return { status: r.status, headers: h, json, text };
   }, url);
 }
 
@@ -272,6 +274,7 @@ try {
       await shot(page, "12-correlation");
     });
 
+    let tsLines = 0;
     await step("report: summary, hash and downloads (JSON/HTML/PDF/Timesketch)", async () => {
       await page.getByRole("tab", { name: /Report/ }).click();
       await page.getByText("Report SHA-256").waitFor({ timeout: 15000 });
@@ -282,8 +285,12 @@ try {
         expect((r.headers["content-type"] || "").startsWith(type), `${fmt} type ${r.headers["content-type"]}`);
         const sha = fmt === "json" ? r.json?.sha256 : r.headers["x-report-sha256"];
         expect(/^[0-9a-f]{64}$/.test(sha || ""), `${fmt}: no report SHA-256`);
+        if (fmt === "timesketch") tsLines = (r.text || "").split("\n").filter(Boolean).length;
       }
       await page.getByRole("link", { name: "Timesketch" }).waitFor();
+      // the export-status card must state exactly what the download contains (counted from the real file)
+      const card = page.getByText(tsLines ? `${tsLines} event(s) will be exported as JSONL` : "Nothing to export");
+      await card.first().waitFor({ timeout: 10000 });
       await page.getByRole("button", { name: "Preview" }).click();
       await page.locator("iframe.report-frame").waitFor();
       const frame = page.frameLocator("iframe.report-frame");

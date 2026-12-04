@@ -355,6 +355,8 @@ export interface InvestigationReport {
   findings: { item_id: string; title: string; severity: Severity; review_status: string; rule?: string }[];
   limitations: string[];
   unavailable_capabilities: { tool: string; status: string; detail: string }[];
+  timeline?: { when_utc: string; kind: string; description: string; uncertain?: boolean }[];
+  timeline_unplaced?: { kind: string; description: string; note: string }[];
   conclusion: string;
   sha256: string;
 }
