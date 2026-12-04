@@ -7,7 +7,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import tempfile
 from typing import Any, Mapping, Optional
 
 from .agents import Agent, AgentSpec, CapabilitySpec
@@ -16,7 +15,7 @@ from .contracts import ExecutionContext, Task, TaskRejected, ToolFailed
 from .forensics import _ANY, _IN, SUM_OUT
 from .parsers import tshark_fields as TF
 from .results import EvidenceRef, Result
-from .sandboxed import run_bounded
+from .sandboxed import private_run, run_bounded
 from .tools import AVAILABLE, DEGRADED, UNAVAILABLE, ToolRegistry, ToolSpec
 
 MAX_CAPTURE = 64 * 1024 * 1024
@@ -56,15 +55,12 @@ def register_netanalysis_tools(tools: ToolRegistry, svc: Any) -> None:
             raise ToolFailed("tshark is not installed", code="tool_unavailable")
         _in_case(svc, call, p["evidence_id"])
         r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "tshark.dissect", MAX_CAPTURE)
-        d = tempfile.mkdtemp(prefix="argus-tshark-")
-        try:
-            os.chmod(d, 0o700)
-            target = os.path.join(d, "capture.bin")
-            with open(target, "wb") as f:
-                f.write(r["data"])
-            res = run_bounded(argv(b, target), timeout_s=120, max_out=4 * 1024 * 1024, mem_mb=2048, cpu_s=100, nproc=32)
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
+        with private_run(r["data"], "argus-tshark-", "capture.bin") as pr:   # 0400 copy, own HOME/TMPDIR, Landlock-confined where available
+            res = run_bounded(argv(b, pr.input), timeout_s=120, max_out=4 * 1024 * 1024, mem_mb=2048, cpu_s=100, nproc=32, env_extra=pr.env,
+                              confine=pr.confinement(["/etc/wireshark"]))
+            res["isolation"]["input_copy_unchanged"] = pr.input_unchanged()
+        if not res["isolation"]["input_copy_unchanged"]:
+            raise ToolFailed("tshark modified its input copy: result discarded", code="tool_error")
         if res["timed_out"] or res["exit_code"] != 0:
             raise ToolFailed(f"tshark failed (exit {res['exit_code']}, timed_out={res['timed_out']})", code="tool_error")
         diss = TF.parse(res["stdout"].decode("utf-8", "replace"))

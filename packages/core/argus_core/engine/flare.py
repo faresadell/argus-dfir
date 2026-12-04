@@ -6,8 +6,8 @@
   FLOSS's emulator (vivisect, pure Python: the sample's code is interpreted, never run natively, and no system call reaches the host). That mode
   is OFF unless the deployment sets ARGUS_FLOSS_EMULATION=1, and every result records which mode ran.
 
-Both run through `sandboxed.run_bounded` over a private 0700 copy of the bytes (no shell, scrubbed env, rlimits, timeout, private network namespace
-where available) and their raw JSON is reduced to a bounded summary. The capa rule set and FLIRT signatures are fixed by the deployment
+Both run through `sandboxed.run_bounded` over a private 0400 copy of the bytes in a per-run 0700 directory (no shell, scrubbed env, rlimits,
+timeout, private network namespace where available, Landlock filesystem/TCP confinement where available; the actual profile is recorded) and their raw JSON is reduced to a bounded summary. The capa rule set and FLIRT signatures are fixed by the deployment
 (ARGUS_CAPA_RULES / ARGUS_CAPA_SIGS); their tree hashes are recorded in every result. Callers cannot pass arguments, rules or paths."""
 from __future__ import annotations
 
@@ -18,14 +18,13 @@ import json
 import os
 import re
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
 from .contracts import ToolFailed
 from .forensics import _ANY, _IN
-from .sandboxed import run_bounded
+from .sandboxed import private_run, run_bounded
 from .tools import AVAILABLE, MISSING_DEPENDENCY, UNAVAILABLE, ToolSpec
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -34,6 +33,8 @@ MAX_RULES = 300
 MAX_STRINGS = 200
 MAX_STRING_LEN = 256
 MIN_STRING_LEN = 6
+CAPA_TIMEOUT_S = 400
+FLOSS_TIMEOUT_S = 300
 CAPA_UNSUPPORTED_EXIT = 16                 # capa: "input file does not appear to be a supported file"
 
 CAPA_OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}, "capa_version": {"type": "string"}, "rules_sha256": _SHA,
@@ -171,18 +172,24 @@ def summarise_floss(doc: Mapping[str, Any]) -> dict:
     return {"counts": counts, "recovered": rec, "indicators": _indicators(every), "language": md.get("language") or None}
 
 
-def _run_on_copy(data: bytes, prefix: str, argv_for, **kw) -> dict:
-    d = tempfile.mkdtemp(prefix=prefix)
-    try:
-        os.chmod(d, 0o700)
-        target = os.path.join(d, "sample.bin")
-        with open(target, "wb") as f:
-            f.write(data)
-        cache = os.path.join(d, "cache")
-        os.mkdir(cache, 0o700)
-        return run_bounded(argv_for(target), env_extra={"XDG_CACHE_HOME": cache, "HOME": cache}, max_out=MAX_RAW_OUT, **kw)     # vivisect writes $HOME/.envi
-    finally:
-        shutil.rmtree(d, ignore_errors=True)
+def _tool_root(binary: str) -> str:
+    """Directory tree the tool needs to read: the virtualenv (or prefix) holding bin/<tool>."""
+    return str(Path(binary).absolute().parent.parent)
+
+
+def _run_on_copy(data: bytes, prefix: str, argv_for, binary: str, extra_read: list, **kw) -> dict:
+    """Private run directory (0400 input copy, own HOME/TMPDIR), Landlock-confined where available: read the system, the tool's own tree and the
+    deployment's rule paths; write only the run's home/tmp/out. The input copy's hash is checked afterwards and recorded."""
+    with private_run(data, prefix) as pr:
+        res = run_bounded(argv_for(pr.input), env_extra=pr.env, max_out=MAX_RAW_OUT, confine=pr.confinement([_tool_root(binary), *extra_read]), **kw)
+        res["isolation"]["input_copy_unchanged"] = pr.input_unchanged()
+        res["isolation"]["private_dirs"] = "per-run 0700 directory with its own HOME and TMPDIR; input is a 0400 copy (the evidence itself is never exposed)"
+        return res
+
+
+def _check_input(res: dict, tool: str) -> None:
+    if not res["isolation"].get("input_copy_unchanged", True):
+        raise ToolFailed(f"{tool} modified its input copy: result discarded (the evidence itself was never exposed)", code="tool_error")
 
 
 def _json_or_fail(res: dict, tool: str) -> dict:
@@ -205,8 +212,9 @@ def register_flare_tools(tools: Any, svc: Any) -> None:
         rules_sha, n_rules = tree_sha256(rules, (".yml", ".yaml"))
         sigs_sha, _ = tree_sha256(sigs, (".sig", ".pat"))
         r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "capa.analyze", MAX_BYTES)
-        res = _run_on_copy(r["data"], "argus-capa-", lambda t: [b, "-j", "-q", "-r", str(rules), "-s", str(sigs), "--", t],
-                           timeout_s=400, mem_mb=4096, cpu_s=400, nproc=32, fsize_mb=64)
+        res = _run_on_copy(r["data"], "argus-capa-", lambda t: [b, "-j", "-q", "-r", str(rules), "-s", str(sigs), "--", t], b, [str(rules), str(sigs)],
+                           timeout_s=CAPA_TIMEOUT_S, mem_mb=4096, cpu_s=400, nproc=32, fsize_mb=64)
+        _check_input(res, "capa")
         if res["timed_out"]:
             raise ToolFailed("capa timed out", code="tool_error")
         if res["exit_code"] == CAPA_UNSUPPORTED_EXIT:
@@ -226,8 +234,9 @@ def register_flare_tools(tools: Any, svc: Any) -> None:
         _in_case(svc, call, p["evidence_id"])
         r = svc._read_for_parse_as(_actor(call), p["evidence_id"], "floss.strings", MAX_BYTES)
         mode = [] if emu else ["--only", "static"]
-        res = _run_on_copy(r["data"], "argus-floss-", lambda t: [b, "-j", "-q", "-n", str(MIN_STRING_LEN), *mode, "--", t],
-                           timeout_s=300, mem_mb=4096, cpu_s=300, nproc=32, fsize_mb=16)
+        res = _run_on_copy(r["data"], "argus-floss-", lambda t: [b, "-j", "-q", "-n", str(MIN_STRING_LEN), *mode, "--", t], b, [],
+                           timeout_s=FLOSS_TIMEOUT_S, mem_mb=4096, cpu_s=300, nproc=32, fsize_mb=16)
+        _check_input(res, "floss")
         if res["timed_out"]:
             raise ToolFailed("floss timed out", code="tool_error")
         if res["exit_code"] != 0:

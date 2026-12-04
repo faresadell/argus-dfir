@@ -118,6 +118,124 @@ class Correlation(unittest.TestCase):
         self.assertNotIn("binary_address_in_capture", {c["rule"] for c in correlate(self._cons(same_evidence=True))})
 
 
+_CAPA_OK = {"meta": {"analysis": {"format": "elf", "arch": "amd64", "os": "linux"}}, "rules": {}}
+
+
+def fake_tool(d: str, name: str, body: str) -> str:
+    """MOCK: a separate program standing in for capa/floss (it tests ARGUS's handling, never the tool). Installed as <d>/venv/bin/<name>."""
+    b = Path(d) / "venv" / "bin"
+    b.mkdir(parents=True, exist_ok=True)
+    p = b / name
+    p.write_text(f"#!{sys.executable}\nimport json, os, sys, time\nif sys.argv[1:] == ['--version']:\n    print('{name} 10.0.0'); sys.exit(0)\n"
+                 f"sample = sys.argv[-1]\n{body}\n")
+    p.chmod(0o755)
+    return str(p)
+
+
+class FailureHandling(_ti.Investigate):
+    """MOCK tools through API -> runner -> engine: every failure mode is reported as a warning with its reason and produces NO capa/FLOSS item."""
+    def setUp(self):
+        super().setUp()
+        self.td = tempfile.mkdtemp(prefix="argus-fake-")
+        for x in ("rules", "sigs"):
+            os.mkdir(os.path.join(self.td, x))
+        self.addCleanup(shutil.rmtree, self.td, True)
+
+    def _malware(self, capa_body: str, floss_body: "str | None" = None, **env):
+        e = {"ARGUS_CAPA_PATH": fake_tool(self.td, "capa", capa_body), "ARGUS_CAPA_RULES": os.path.join(self.td, "rules"),
+             "ARGUS_CAPA_SIGS": os.path.join(self.td, "sigs"), "ARGUS_FLOSS_PATH": fake_tool(self.td, "floss", floss_body or "print(json.dumps({'strings': {}}))"), **env}
+        with mock.patch.dict(os.environ, e):
+            self.stop_worker()                       # a test may run several investigations: never leave a previous worker running
+            self.start()
+            ev = self.upload(build_pe(["ExitProcess"], section_flags=0x60000020), "x.exe")
+            rid = self.investigate(ev).json()["id"]
+            self.runner().run_request(rid)
+            r = self.tasks_of(rid)["e0.malware"]["result"]["result"]
+        return r, {i["data"].get("rule"): i for i in r["items"]}
+
+    def _fails(self, body, needle, **kw):
+        r, items = self._malware(body, **kw)
+        self.assertTrue(any(w.startswith("capa analysis failed") and needle in w for w in r["warnings"]), r["warnings"])
+        self.assertFalse([k for k in items if str(k).startswith("capa")])
+        self.assertEqual(r["status"], "partial")
+        return r
+
+    def test_nonzero_exit(self):
+        self._fails("sys.stderr.write('boom'); sys.exit(3)", "exit 3")
+
+    def test_unsupported_input(self):
+        self._fails("sys.exit(16)", "(unsupported_input)")
+
+    def test_malformed_json(self):
+        self._fails("print('{not json')", "not JSON")
+
+    def test_oversized_output_is_not_parsed(self):
+        with mock.patch.object(F, "MAX_RAW_OUT", 4096):
+            self._fails("print(json.dumps({**%r, 'pad': 'x' * 100000}))" % _CAPA_OK, "exceeded")
+
+    def test_timeout_kills_the_tool(self):
+        import time as _t
+        t0 = _t.monotonic()
+        with mock.patch.object(F, "CAPA_TIMEOUT_S", 2):
+            self._fails("time.sleep(60)", "timed out")
+        self.assertLess(_t.monotonic() - t0, 45)
+
+    def test_tool_that_modifies_its_input_copy_is_discarded(self):
+        # with confinement off (as on a host without Landlock) a tool CAN write its input copy: the hash check catches it and the result is discarded
+        from argus_core.engine import sandboxed as SB
+        with mock.patch.object(SB, "landlock_abi", return_value=0):
+            self._fails("open(sample, 'ab').write(b'X'); print(json.dumps(%r))" % _CAPA_OK, "modified its input copy")
+
+    @unittest.skipUnless(__import__("argus_core.engine.sandboxed", fromlist=["x"]).landlock_abi() >= 4, "Landlock ABI >= 4 not available here: confinement NOT verified")
+    def test_confinement_blocks_input_writes_outside_reads_tcp_and_signals(self):
+        probe = (
+            "import socket\nesc = []\n"
+            "def tr(n, f):\n    try:\n        f(); esc.append(n)\n    except Exception:\n        pass\n"
+            "tr('write-input', lambda: open(sample, 'ab').write(b'X'))\n"
+            "tr('delete-input', lambda: os.unlink(sample))\n"
+            f"tr('read-outside', lambda: open({str(Path(__file__))!r}).read())\n"
+            "tr('write-tmp', lambda: open('/tmp/argus-escape-probe', 'w').write('x'))\n"
+            "tr('tcp', lambda: socket.create_connection(('127.0.0.1', 9), timeout=2))\n"
+            "tr('signal-parent', lambda: os.kill(os.getppid(), 0))\n"
+            "tr('read-parent-env', lambda: open('/proc/' + str(os.getppid()) + '/environ', 'rb').read())\n"
+            "open(os.path.join(os.environ['HOME'], 'cache-ok'), 'w').write('allowed')\n"
+            "if esc:\n    sys.stderr.write('ESCAPED ' + ','.join(esc)); sys.exit(3)\n"
+            "print(json.dumps(%r))" % _CAPA_OK)
+        r, items = self._malware(probe)
+        self.assertIn("capa_summary", items, r["warnings"])                 # the probe found every forbidden operation denied
+        iso = items["capa_summary"]["data"]["isolation"]
+        self.assertTrue(iso["filesystem"]["confined"])
+        self.assertTrue(iso["tcp_denied_by_landlock"])
+        self.assertTrue(iso["input_copy_unchanged"])
+        self.assertFalse(os.path.exists("/tmp/argus-escape-probe"))
+
+    def test_floss_emulation_is_opt_in_and_the_mode_is_recorded(self):
+        echo = "print(json.dumps({'strings': {'decoded_strings': [{'string': 'ARGV ' + ' '.join(sys.argv[1:-1])}]}}))"
+        for env, mode, static_flag in (({}, "static", True), ({"ARGUS_FLOSS_EMULATION": "1"}, "static+emulation", False),
+                                       ({"ARGUS_FLOSS_EMULATION": "yes"}, "static", True)):                 # only the exact value "1" enables it
+            r, items = self._malware(f"print(json.dumps({_CAPA_OK!r}))", echo, **env)
+            self.assertEqual(items["floss_summary"]["data"]["mode"], mode, env)
+            argv = items["floss_recovered_strings"]["data"]["decoded_strings"][0]["string"]
+            self.assertEqual("--only static" in argv, static_flag, (env, argv))
+
+    def test_every_capa_and_floss_item_records_its_provenance(self):
+        capa = {"meta": {"analysis": {"format": "pe", "arch": "i386", "os": "windows"}},
+                "rules": {"inject thread": {"meta": {"namespace": "host-interaction/process/inject", "attack": [{"id": "T1055"}]}, "matches": [[{"type": "absolute", "value": 4096}, {}]]}}}
+        floss = {"strings": {"static_strings": [{"string": "http://203.0.113.9/x"}], "stack_strings": [{"string": "hidden-config"}]}}
+        r, _ = self._malware(f"print(json.dumps({capa!r}))", f"print(json.dumps({floss!r}))", ARGUS_FLOSS_EMULATION="1")
+        tool_items = [i for i in r["items"] if str(i["data"].get("rule", "")).startswith(("capa", "floss", "binary_embedded"))]
+        self.assertGreaterEqual(len(tool_items), 5)
+        for i in tool_items:
+            p = i["data"]["provenance"]
+            self.assertIn(p["tool"], ("capa", "floss"), i["title"])
+            self.assertEqual(p["version"], "10.0.0")
+            self.assertTrue(p["mode"])
+            self.assertEqual(len(p["evidence_sha256"]), 64)
+            self.assertTrue(i["basis"] and all(b.get("sha256") == p["evidence_sha256"] for b in i["basis"]))   # evidence-backed
+            if p["tool"] == "capa":
+                self.assertEqual(len(p["rules_sha256"]), 64)
+
+
 class Engine(_ti.Investigate):
     def _go(self, *blobs, env=None):
         with mock.patch.dict(os.environ, env or {}):
@@ -156,6 +274,9 @@ class Engine(_ti.Investigate):
         self.assertEqual(c["sigs_sha256"], F.tree_sha256(sigs, (".sig", ".pat"))[0])
         self.assertFalse(c["isolation"]["shell"])
         self.assertTrue(c["isolation"]["env_scrubbed"])
+        self.assertTrue(c["isolation"]["input_copy_unchanged"])
+        from argus_core.engine import sandboxed as SB
+        self.assertEqual(c["isolation"]["filesystem"]["confined"], SB.landlock_abi() > 0)       # the REAL tool ran under exactly the recorded profile
         self.assertEqual([f for f in r["items"] if f["kind"] == "finding" and f["data"].get("rule") == "capa"], [])     # benign networking is not a finding
         fl = obs["floss_summary"]["data"]
         self.assertEqual(fl["mode"], "static")
@@ -208,8 +329,9 @@ class Engine(_ti.Investigate):
 
 
 for _n in dir(_ti.Investigate):                       # run only this module's tests here; the inherited ones run in their own module
-    if _n.startswith("test_") and _n not in Engine.__dict__:
-        setattr(Engine, _n, None)
+    for _c in (Engine, FailureHandling):
+        if _n.startswith("test_") and _n not in _c.__dict__:
+            setattr(_c, _n, None)
 
 if __name__ == "__main__":
     unittest.main()
