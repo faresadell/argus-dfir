@@ -180,6 +180,20 @@ jobs:
             python3 -I -m unittest discover -s tests/integration -p "test_sigma_reference.py" -v; } 2>&1 | tee ref.log
           ! grep -E " \.\.\. skipped " ref.log
 
+  portable-evidence:
+    # The portable evidence environment (env/portable/Dockerfile): the recorded tool versions built from pinned, checked upstream sources;
+    # then the capability tests rerun inside it (no network, read-only root) and the regenerated evidence compared with the committed files.
+    # A pass says the committed evidence REPRODUCES from public sources; it is not an attestation, and the release gate is not run here.
+    name: Portable evidence environment — rebuild and reproduce the committed evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image (every source is checked before use; the build fails unless each tool reports the recorded version)
+        run: scripts/portable_env.sh build
+      - name: Rerun the capability tests inside it and compare the outputs with the committed capabilities/
+        run: scripts/portable_env.sh repro
+
   python-full:
     # The complete suite, with TSK, qpdf and ExifTool at the pinned versions (same build script as the forensic-tools job, cached separately for 24.04).
     # It reports results without gating merges. Its output lists every failure with its traceback, and every skip.

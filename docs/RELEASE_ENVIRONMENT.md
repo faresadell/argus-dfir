@@ -68,7 +68,8 @@ Keep `release.key` offline or in a hardware-backed store and back it up; if it i
 ## What is still not solved
 - No owner key exists in the repository yet: until you run the steps above, no commit after Phase 20 has an attestation and the gate refuses it by design.
 - No CI job rebuilds the **locked** image: a GitHub runner has neither the lock machine's installed packages nor network access to an upstream source that this project has verified, so the image cannot be rebuilt there (`build` would refuse), and the build-from-pulled-sources route that would allow it was not designed or tested. The GitHub API also reports `master` as unprotected and refuses to configure protection on this plan, so no automation could block a direct push anyway.
-- The image can only be built on the lock machine's package set today. A portable build (from pinned upstream sources fetched over the network and checked against published hashes) is a separate piece of work.
+- The **locked** image can only be built on the lock machine's package set. A **portable** environment now exists beside it (2026-12-05, see below);
+  it reproduces the tool versions and the evidence outputs, not the locked files.
 - **Partial step (2026-12-04): pinned tools from verified sources.** `scripts/build_forensic_tools.sh` now builds TSK 4.14.0, qpdf 11.9.0 and
   ExifTool 13.59 from sources it checks before use:
   - TSK: release tarball, sha256 pinned (not compared with an upstream-published hash).
@@ -81,3 +82,29 @@ Keep `release.key` offline or in a hardware-backed store and back it up; if it i
   What this does **not** change: the binaries are compiled on the runner, so their hashes differ from the lock machine's. `repro_env.sh build`
   still refuses elsewhere, and the release gate is neither run against them nor loosened. A release still needs the owner key and the lock
   machine (or a lock regenerated from this build and reviewed by the owner).
+
+## Portable evidence environment (2026-12-05)
+`env/portable/Dockerfile` and `scripts/portable_env.sh build|repro` build the tool versions the evidence records on any machine with docker
+and network access, from pinned sources that are checked before use:
+
+| Component | Source | How it is checked |
+|---|---|---|
+| base | `ubuntu:24.04` | pinned by image digest |
+| e2fsprogs (mke2fs, debugfs) | Ubuntu package `1.47.0-2.4~exp1ubuntu4.1`, the lock's exact version, from the dated archive `snapshot.ubuntu.com/ubuntu/20261201T000000Z` | apt checks the archive's signed Release file; the live archive is removed before any package is installed (only `ca-certificates` comes from it, to reach the HTTPS snapshot) |
+| TSK 4.14.0, qpdf 11.9.0, ExifTool 13.59 | `scripts/build_forensic_tools.sh` | TSK tarball sha256 = the lock's; qpdf tarball sha256 = upstream's published `.sha256` (GPG not verified); ExifTool by git commit, its `exiftool` script byte-identical to the lock's |
+| Python 3.13.18 | python-build-standalone release `20261201` | the tarball sha256 published in that release's `SHA256SUMS` |
+| Pillow 12.3.0, reportlab 5.0.1, charset-normalizer 3.5.1 | PyPI wheels (the lock's versions) | `pip --require-hashes` |
+
+The build fails unless every tracked tool reports the recorded version. `repro` clones the committed HEAD inside the container (no network,
+read-only root, `CAP_SYS_ADMIN` only for `unshare --net`), reruns the mapped capability tests, regenerates `tool_probe.json` and the registry,
+and compares them with the committed files using `env/compare_outputs.py`.
+
+Measured here at commit 28c046e: 58 tests passed inside the container, no tool drift, and `evidence.json`, `tool_probe.json`, `registry.json`
+and `registry.sha256` IDENTICAL to the committed files (`provenance.json` differs only in run time, commit and per-test details, as designed).
+The CI job `portable-evidence` repeats this on every push.
+
+What it establishes: the committed evidence reproduces from public, pinned sources, independently of the lock machine. What it does **not**
+establish: the binaries are compiled during the build, so they are not the lock's files (`repro_env.sh verify` still applies only to the
+locked image); it is not an attestation, it does not run the release gate, and it does not replace the owner key. Python, the snapshot date
+and the base digest are new pins that the lock does not cover. An optional BuildKit secret (`--extra-ca`) serves a TLS-intercepting proxy;
+it is mounted per build command and never copied into a layer (checked: none of the proxy bundle's own certificates is in any layer).
