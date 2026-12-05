@@ -21,6 +21,71 @@ class Out(BaseModel):
 class LoginIn(In):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
+    otp: Optional[str] = Field(default=None, max_length=32, description="6-digit authenticator code or a recovery code, when the account has "
+                                                                          "a second factor")
+
+
+class MfaEnrollIn(In):
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class MfaCodeIn(In):
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaDisableIn(In):
+    password: str = Field(min_length=1, max_length=1024)
+    code: str = Field(default="", max_length=32)
+
+
+class MfaStatusOut(Out):
+    status: Literal["none", "pending", "active"]
+    since: Optional[str] = None
+    configured: bool
+    recovery_codes_left: int
+
+
+class MfaEnrollOut(BaseModel):
+    secret: str = Field(description="Base32 TOTP secret. Shown once; stored only encrypted.")
+    otpauth_uri: str
+    digits: int
+    period: int
+
+
+class MfaActivateOut(BaseModel):
+    recovery_codes: list[str] = Field(description="Single-use recovery codes. Shown once; only their SHA-256 is stored.")
+    sessions_revoked: bool
+
+
+class ExternalIdentityIn(In):
+    external_subject: str = Field(min_length=1, max_length=255, description="The provider's `sub` claim")
+    issuer: Optional[str] = Field(default=None, max_length=512, description="Defaults to the configured provider")
+
+
+class ExternalIdentityOut(Out):
+    id: str
+    subject_id: str
+    issuer: str
+    external_subject: str
+    created_by: str
+    created_at: str
+    revoked_at: Optional[str] = None
+
+
+class OidcConfigOut(Out):
+    enabled: bool
+    name: Optional[str] = None
+    issuer: Optional[str] = None
+    requires_provider_mfa: Optional[bool] = None
+
+
+class OidcStartOut(BaseModel):
+    authorization_url: str
+
+
+class OidcCallbackIn(In):
+    code: str = Field(min_length=1, max_length=2048)
+    state: str = Field(min_length=1, max_length=256)
 
 
 class PasswordChangeIn(In):
@@ -98,6 +163,7 @@ class UserOut(Out):
     roles: list[str]
     disabled: Optional[bool] = None
     created_at: Optional[str] = None
+    mfa: Optional[Literal["none", "pending", "active"]] = None
 
 
 class LoginOut(BaseModel):

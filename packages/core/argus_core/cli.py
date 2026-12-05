@@ -68,9 +68,13 @@ def _auth_factory(settings: AuthSettings, env: str):
     if settings.mode == "session":
         hasher = Argon2idHasher(Argon2Params(settings.argon2_memory_kib, settings.argon2_iterations,
                                              settings.argon2_lanes), production=(env == "production"))
+        box = None
+        if settings.mfa_key_file:
+            from .mfa import SecretBox
+            box = SecretBox.from_file(settings.mfa_key_file)     # ConfigError (fail closed) if unreadable, too open or malformed
         return lambda repo: PasswordSessionAuthenticator(repo, hasher=hasher, session_ttl_s=settings.session_ttl_s,
                                                          max_failures=settings.max_failures,
-                                                         lockout_s=settings.lockout_s)
+                                                         lockout_s=settings.lockout_s, mfa_box=box)
     if settings.mode == "dev":
         path = os.environ.get("ARGUS_DEV_IDENTITIES_FILE")
         if not path:
@@ -247,7 +251,14 @@ def main(argv=None) -> int:
             _out({"subject_id": u.subject_id, "username": u.username, "roles": list(u.roles)})
             return 0
         if a.cmd == "login":
-            r = auth.login(a.username, _secret("password"))
+            from .session_auth import SecondFactorRequired
+            pw = _secret("password")
+            try:   # second factor: ARGUS_OTP (a code or recovery code), or a no-echo prompt on a terminal
+                r = auth.login(a.username, pw, os.environ.get("ARGUS_OTP") or None)
+            except SecondFactorRequired:
+                if not sys.stdin.isatty():
+                    raise AuthenticationError("this account needs a second factor: set ARGUS_OTP or run on a terminal") from None
+                r = auth.login(a.username, pw, getpass.getpass("authenticator code: ").strip())
             _out({"session_file": _write_token(r.token), "expires_at": r.expires_at,
                   "username": r.principal.username, "roles": sorted(x.value for x in r.principal.roles)})
             return 0

@@ -15,10 +15,17 @@ const SEGMENT = /^[A-Za-z0-9._:\-]{1,200}$/;
 const REQ_HEADERS = ["content-type", "content-length", "accept"];
 const RES_HEADERS = ["content-type", "content-disposition", "retry-after", "x-report-sha256", "x-content-sha256-of-record", "www-authenticate"];
 
+/** API operations whose response carries a session token. They go through dedicated routes that put the token into the httpOnly
+ *  cookie (/api/auth/login, /auth/oidc/callback); through this proxy the token would reach browser JavaScript. */
+const TOKEN_ISSUING = new Set(["auth/login", "auth/oidc/callback"]);
+
 async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const { path } = await ctx.params;
   if (!path.length || path.some((p) => !SEGMENT.test(p) || p === "." || p === "..")) {
     return err(400, "bad_path", "invalid API path");
+  }
+  if (TOKEN_ISSUING.has(path.join("/").toLowerCase())) {
+    return err(404, "not_found", "use the console's sign-in routes");
   }
   if (req.method !== "GET" && !originAllowed(req)) {
     return err(403, "bad_origin", "request origin not allowed");

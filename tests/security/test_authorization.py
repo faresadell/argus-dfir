@@ -105,6 +105,14 @@ OPS = {
     "change_password": (Permission.SELF_SERVICE, lambda t, p: t.svc.change_password(p, "old", "long enough pass")),
     "logout": (Permission.SELF_SERVICE, lambda t, p: t.svc.logout(p)),
     "whoami": (Permission.SELF_SERVICE, lambda t, p: t.svc.whoami(p)),
+    "mfa_status": (Permission.SELF_SERVICE, lambda t, p: t.svc.mfa_status(p)),
+    "mfa_enroll": (Permission.SELF_SERVICE, lambda t, p: t.svc.mfa_enroll(p, "pw")),
+    "mfa_activate": (Permission.SELF_SERVICE, lambda t, p: t.svc.mfa_activate(p, "123456")),
+    "mfa_disable": (Permission.SELF_SERVICE, lambda t, p: t.svc.mfa_disable(p, "pw", "123456")),
+    "admin_mfa_reset": (Permission.USER_MANAGE, lambda t, p: t.svc.admin_mfa_reset(p, "u-other")),
+    "link_external_identity": (Permission.USER_MANAGE, lambda t, p: t.svc.link_external_identity(p, "u-other", "sub-1", "https://idp.example")),
+    "list_external_identities": (Permission.USER_MANAGE, lambda t, p: t.svc.list_external_identities(p, "u-other")),
+    "unlink_external_identity": (Permission.USER_MANAGE, lambda t, p: t.svc.unlink_external_identity(p, "x-missing")),
     "list_case_states": (Permission.CASE_READ, lambda t, p: t.svc.list_case_states(p)),
     "get_case_state": (Permission.CASE_READ, lambda t, p: t.svc.get_case_state(p, t.case.id)),
     "update_case": (Permission.CASE_UPDATE, lambda t, p: t.svc.update_case(p, t.case.id, status="in_progress")),
@@ -161,7 +169,8 @@ SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_
                 "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding",
                 "install_license", "update_incident", "apply_playbook", "decide_incident_task",
                 "request_disposal", "get_disposal", "decide_disposal", "execute_disposal", "conclude_hunt", "reopen_hunt", "escalate_hunt",
-                "decide_collection"}
+                "decide_collection", "mfa_status", "mfa_enroll", "mfa_activate", "mfa_disable", "admin_mfa_reset", "link_external_identity",
+                "list_external_identities", "unlink_external_identity"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
@@ -179,13 +188,14 @@ EXPECTED = {
                  "hunt_library", "import_ioc_set", "list_ioc_sets", "get_ioc_set", "create_hunt", "list_case_hunts", "list_my_hunts", "get_hunt",
                  "run_hunt", "list_hunt_runs", "get_hunt_run", "add_hunt_note", "conclude_hunt", "reopen_hunt", "escalate_hunt", "attack_coverage",
                  "collection_profiles", "list_endpoints", "get_endpoint", "request_collection", "list_case_collections", "list_my_collections",
-                 "get_collection", "decide_collection", "cancel_collection"},
+                 "get_collection", "decide_collection", "cancel_collection", "mfa_status", "mfa_enroll", "mfa_activate", "mfa_disable"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
               "revoke_case_access", "case_members", "list_audit_events", "license_status", "install_license",
               "retention_overview", "legal_hold", "set_legal_hold", "request_disposal", "list_disposals", "get_disposal", "decide_disposal",
               "execute_disposal", "collection_profiles", "create_enrollment_token", "list_enrollment_tokens", "revoke_enrollment_token",
-              "list_endpoints", "get_endpoint", "revoke_endpoint"},
+              "list_endpoints", "get_endpoint", "revoke_endpoint", "mfa_status", "mfa_enroll", "mfa_activate", "mfa_disable", "admin_mfa_reset",
+              "link_external_identity", "list_external_identities", "unlink_external_identity"},
     "norole": set(),
 }
 

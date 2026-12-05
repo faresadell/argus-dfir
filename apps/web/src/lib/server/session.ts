@@ -1,6 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { apiBase, SESSION_COOKIE } from "./config";
+import type { NextResponse } from "next/server";
+import { apiBase, cookieSecure, SESSION_COOKIE } from "./config";
 import type { User } from "@/lib/types";
 
 /** The bearer token of the current browser session (httpOnly cookie), or null. Never exposed to client code. */
@@ -24,4 +25,15 @@ export async function currentUser(): Promise<User | null> {
   } catch {
     return null;
   }
+}
+
+/** Puts an API session token into the httpOnly, SameSite=Strict cookie. The only place a token is handed to the browser. */
+export function setSessionCookie(res: NextResponse, token: string, expiresAt?: string): void {
+  res.cookies.set(SESSION_COOKIE, token, {
+    httpOnly: true,
+    secure: cookieSecure(),
+    sameSite: "strict",
+    path: "/",
+    expires: expiresAt ? new Date(expiresAt) : undefined,
+  });
 }

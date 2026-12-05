@@ -26,6 +26,7 @@ from .repository_incident import IncidentRepositoryMixin
 from .repository_retention import RetentionRepositoryMixin
 from .repository_hunt import HuntRepositoryMixin
 from .repository_fleet import FleetRepositoryMixin
+from .repository_identity import IdentityRepositoryMixin
 from .repository_graph import GraphRepositoryMixin
 
 
@@ -74,7 +75,8 @@ class _Tx:
 
 
 class SqlRepositoryBase(GraphRepositoryMixin, EngineRepositoryMixin, CaseRepositoryMixin, LicenseRepositoryMixin,
-                        IncidentRepositoryMixin, RetentionRepositoryMixin, HuntRepositoryMixin, FleetRepositoryMixin):
+                        IncidentRepositoryMixin, RetentionRepositoryMixin, HuntRepositoryMixin, FleetRepositoryMixin,
+                        IdentityRepositoryMixin):
     # ---- dialect hooks -----------------------------------------------------
     def _connect(self) -> Any:  # returns a connection in autocommit mode
         raise NotImplementedError

@@ -5,6 +5,7 @@ import { KeyRound } from "lucide-react";
 import { Card, KV, Notice, PageHeader, errText } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useMe } from "@/lib/session";
+import { MfaCard } from "@/components/mfa-card";
 
 export default function AccountPage() {
   const me = useMe();
@@ -69,6 +70,7 @@ export default function AccountPage() {
             </div>
           </form>
         </Card>
+        <MfaCard />
       </div>
     </>
   );

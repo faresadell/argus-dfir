@@ -116,10 +116,10 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 
 | Capability | Status | Where | Gap |
 |---|---|---|---|
-| Local accounts, scrypt passwords, sessions, lockout, revocation | V | `passwords.py`, `session_auth.py` | — |
+| Local accounts, Argon2id passwords, sessions, lockout, revocation | V | `passwords.py`, `session_auth.py` | — |
 | Deny-by-default RBAC, separation of duties (admin/examiner), case membership | V | `auth.py` | More roles (viewer, lead, responder, hunter) are missing (L1) |
-| MFA (TOTP) | M | — | L1b |
-| SSO (OIDC) | M | — | L1b: OIDC code flow. A real IdP test is **B** (needs a customer or dev tenant). |
+| MFA (TOTP + recovery codes) | V | `mfa.py`, `session_auth.py`, migration 0017, docs/MFA_SSO.md, tests/unit/test_mfa.py, tests/api/test_api_mfa_sso.py, console e2e | No policy that forces a factor on a role; no WebAuthn; no QR code on setup |
+| SSO (OIDC code flow + PKCE, admin-linked accounts, local roles) | P | `oidc.py`, `service_identity.py`, console `/auth/oidc/callback` | Tested against a loopback test provider only. A real IdP test is **B** (needs a customer or dev tenant). No SAML, no SCIM |
 | Organizations / multi-tenancy | M | — | L1b: `org_id` on cases. Deployment-per-customer is the default isolation model. |
 | Tamper-evident audit + export | V | hash chain, `/v1/audit/events` | Signed export bundle (L7) |
 | Retention, legal hold, two-person disposal with certificate | V | `service_retention.py`, migration 0014, docs/RETENTION.md | Media sanitisation and backup expiry are operator duties (documented) |
@@ -167,7 +167,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 4. **L4** Endpoints: enrollment, collectors, signed jobs, and approved actions through the L2 approval model.
 5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts. **Done** (offline exports). **L5b**: email (EML/MBOX) and VPN, firewall, DNS and proxy logs.
 6. **L6** (done: manager review, explanation records, verified/inferred labels; dynamic-analysis VM interface not built, see INVESTIGATION_MANAGER.md) Investigation manager (coverage and missing evidence), unified graph labels, explanation records, dynamic-analysis VM backend interface.
-7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle.
+7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md).
 
 Decisions:
 - **Deployment-per-customer** is the primary tenancy model: self-hosted, or a dedicated cloud instance. It is the strongest separation for

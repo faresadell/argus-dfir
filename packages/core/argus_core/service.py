@@ -23,6 +23,7 @@ from .service_incident import IncidentServiceMixin
 from .service_retention import RetentionServiceMixin
 from .service_hunt import HuntServiceMixin
 from .service_fleet import FleetServiceMixin
+from .service_identity import IdentityServiceMixin
 from .anchors import AnchorLog, analyze as analyze_anchors
 from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
@@ -64,7 +65,7 @@ def sanitize_filename(name: str) -> str:
 _DERIVED_LOCK = threading.Lock()
 
 
-class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMixin, FleetServiceMixin):
+class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMixin, FleetServiceMixin, IdentityServiceMixin):
     def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
@@ -1422,9 +1423,9 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
         return a
 
     @staticmethod
-    def _public_user(u) -> dict:  # the credential verifier never leaves the repository
+    def _public_user(u, mfa: str = "none") -> dict:  # the credential verifier never leaves the repository
         return {"subject_id": u.subject_id, "username": u.username, "roles": list(u.roles),
-                "disabled": u.disabled, "created_at": u.created_at}
+                "disabled": u.disabled, "created_at": u.created_at, "mfa": mfa}
 
     @requires(Permission.USER_MANAGE, "user")
     def create_user(self, principal: Principal, username: str, password: str, role: str) -> dict:
@@ -1435,7 +1436,8 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
     @requires(Permission.USER_MANAGE, "user")
     def list_users(self, principal: Principal) -> list[dict]:
         self._accounts()
-        return [self._public_user(u) for u in self.repo.list_users()]
+        mfa = self.repo.mfa_statuses()
+        return [self._public_user(u, mfa.get(u.subject_id, "none")) for u in self.repo.list_users()]
 
     def _not_self(self, principal: Principal, subject_id: str, why: str) -> None:
         if subject_id == principal.subject_id:

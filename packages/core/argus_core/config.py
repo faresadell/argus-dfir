@@ -54,6 +54,7 @@ class AuthSettings:
     argon2_memory_kib: int = 64 * 1024
     argon2_iterations: int = 3
     argon2_lanes: int = 4
+    mfa_key_file: Optional[str] = None     # ARGUS_MFA_KEY_FILE: 64 hex chars, chmod 600; enables TOTP enrolment
 
     @classmethod
     def from_env(cls, e: Mapping[str, str], env: str) -> "AuthSettings":
@@ -84,7 +85,8 @@ class AuthSettings:
                   num("ARGUS_LOGIN_LOCKOUT_SECONDS", d.lockout_s, 60, 86400),
                   num("ARGUS_ARGON2_MEMORY_KIB", d.argon2_memory_kib, 64, 1024 * 1024),
                   num("ARGUS_ARGON2_ITERATIONS", d.argon2_iterations, 1, 10),
-                  num("ARGUS_ARGON2_LANES", d.argon2_lanes, 1, 16))
+                  num("ARGUS_ARGON2_LANES", d.argon2_lanes, 1, 16),
+                  e.get("ARGUS_MFA_KEY_FILE") or None)
         if env == "production" and (out.argon2_memory_kib < 19 * 1024 or out.argon2_iterations < 2):
             raise ConfigError("Argon2 parameters are below the production floor (memory >= 19456 KiB, iterations >= 2)")
         return out

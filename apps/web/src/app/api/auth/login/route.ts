@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { apiBase, cookieSecure, forwardedFor, SESSION_COOKIE } from "@/lib/server/config";
+import { apiBase, forwardedFor } from "@/lib/server/config";
 import { originAllowed } from "@/lib/server/origin";
+import { setSessionCookie } from "@/lib/server/session";
 
 export const dynamic = "force-dynamic";
 
@@ -15,16 +16,19 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: { code: "bad_request", message: "invalid JSON" } }, { status: 400 });
   }
-  const b = body as { username?: unknown; password?: unknown };
+  const b = body as { username?: unknown; password?: unknown; otp?: unknown };
   if (typeof b.username !== "string" || typeof b.password !== "string" || !b.username || !b.password) {
     return NextResponse.json({ error: { code: "validation_error", message: "username and password are required" } }, { status: 400 });
+  }
+  if (b.otp !== undefined && (typeof b.otp !== "string" || b.otp.length > 32)) {
+    return NextResponse.json({ error: { code: "validation_error", message: "invalid code" } }, { status: 400 });
   }
   let r: Response;
   try {
     r = await fetch(`${apiBase()}/v1/auth/login`, {
       method: "POST",
       headers: forwardHeaders(req, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ username: b.username, password: b.password }),
+      body: JSON.stringify(b.otp ? { username: b.username, password: b.password, otp: b.otp } : { username: b.username, password: b.password }),
       cache: "no-store",
     });
   } catch {
@@ -38,13 +42,7 @@ export async function POST(req: NextRequest) {
     return res;
   }
   const res = NextResponse.json({ user: data.user, expires_at: data.expires_at });
-  res.cookies.set(SESSION_COOKIE, data.token, {
-    httpOnly: true,
-    secure: cookieSecure(),
-    sameSite: "strict",
-    path: "/",
-    expires: data.expires_at ? new Date(data.expires_at) : undefined,
-  });
+  setSessionCookie(res, data.token, data.expires_at);
   return res;
 }
 

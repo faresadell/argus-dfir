@@ -4,7 +4,7 @@
 import { createRequire } from "node:module";
 import { readFileSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import path from "node:path";
 
 const require = createRequire(import.meta.url);
@@ -79,6 +79,19 @@ async function inPage(page, url, { expectFailure = false } = {}) {
     const text = ct.includes("ndjson") ? await r.text() : null;
     return { status: r.status, headers: h, json, text };
   }, url);
+}
+
+/** RFC 6238 TOTP (SHA-1, 6 digits, 30 s), as an authenticator app computes it. */
+function totp(b32, t = Date.now() / 1000) {
+  const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const ch of b32.replace(/[\s=]/g, "").toUpperCase()) bits += alpha.indexOf(ch).toString(2).padStart(5, "0");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(Math.floor(t / 30)));
+  const mac = createHmac("sha1", key).update(msg).digest();
+  const off = mac[19] & 15;
+  return String((mac.readUInt32BE(off) & 0x7fffffff) % 1000000).padStart(6, "0");
 }
 
 async function login(page, user, pw) {
@@ -529,6 +542,41 @@ try {
       await page.waitForURL(/\/login\?changed=1/, { timeout: 15000 });
       await page.getByText("Password changed").waitFor();
       await login(page, REVIEWER, reviewerPw2);
+    });
+
+    await step("two-factor: set up with a code, keep recovery codes, then sign-in needs a second factor", async () => {
+      await page.goto(`${BASE}/account`);
+      await page.locator("#mfa-pw").fill(reviewerPw2);
+      await page.getByRole("button", { name: "Set up an authenticator app" }).click();
+      const key = (await page.getByLabel("Authenticator key").textContent()).replace(/\s/g, "");
+      expect(/^[A-Z2-7]{32}$/.test(key), "authenticator key format");
+      await page.locator("#mfa-code").fill(totp(key));
+      await page.getByRole("button", { name: "Turn on" }).click();
+      const codes = (await page.getByLabel("Recovery codes").textContent()).trim().split("\n");
+      expect(codes.length === 10, `recovery codes: ${codes.length}`);
+      await shot(page, "18-mfa-recovery-codes");
+      await page.getByRole("button", { name: /I saved them/ }).click();
+      await page.waitForURL(/\/login/, { timeout: 15000 });
+      expectedFailures.add(`${BASE}/api/auth/login`);
+      await page.getByLabel("Username").fill(REVIEWER);
+      await page.getByLabel("Password").fill(reviewerPw2);
+      await page.getByRole("button", { name: /sign in/i }).click();
+      await page.getByLabel("Authenticator code").waitFor({ timeout: 10000 });
+      await shot(page, "19-mfa-login");
+      await page.getByLabel("Authenticator code").fill(codes[0]);
+      await page.getByRole("button", { name: /sign in/i }).click();
+      await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 15000 });
+      const st = await inPage(page, `${BASE}/api/v1/auth/mfa`);
+      expect(st.json?.status === "active" && st.json?.recovery_codes_left === 9, `mfa status ${JSON.stringify(st.json)}`);
+    });
+
+    await step("token-issuing API operations are not reachable through the console proxy", async () => {
+      for (const p of ["auth/login", "auth/oidc/callback"]) {
+        const r = await fetch(`${BASE}/api/v1/${p}`, { method: "POST", headers: { Origin: BASE, "Content-Type": "application/json" }, body: "{}" });
+        expect(r.status === 404, `${p}: ${r.status}`);
+      }
+      const c = await fetch(`${BASE}/api/v1/auth/oidc/config`);
+      expect(c.status === 200 && (await c.json()).enabled === false, "oidc config");
     });
 
     await step("a non-member cannot open another examiner's case", async () => {

@@ -225,3 +225,36 @@ class CliAuth(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CliSecondFactor(unittest.TestCase):
+    setUp, cli, sess, bootstrap, login = CliAuth.setUp, CliAuth.cli, CliAuth.sess, CliAuth.bootstrap, CliAuth.login
+
+    def test_login_with_a_second_factor(self):
+        key = self.tmp / "mfa.key"
+        key.write_text(os.urandom(32).hex() + "\n")
+        os.chmod(key, 0o600)
+        self.base["ARGUS_MFA_KEY_FILE"] = str(key)
+        info = self.bootstrap()
+        sys.path.insert(0, str(CORE))
+        from datetime import datetime, timezone
+        from argus_core import mfa as M
+        from argus_core.service import EvidenceService
+        from argus_core.session_auth import PasswordSessionAuthenticator
+        from argus_core.passwords import Argon2idHasher, Argon2Params
+        box = M.SecretBox.from_file(str(key))
+        hasher = Argon2idHasher(Argon2Params(64, 1, 1), production=False)
+        svc = EvidenceService.open(self.data, lambda r: PasswordSessionAuthenticator(r, hasher=hasher, mfa_box=box), inprocess_analysis=False)
+        auth = svc.authenticator
+        p = auth.login("root.admin", PW).principal
+        secret = auth.mfa_enroll(p, PW)["secret"]
+        auth.mfa_activate(p, M.totp(secret, datetime.now(timezone.utc).timestamp()))
+        rc, out, err = self.login("root.admin", PW)                      # stdin is a pipe, no ARGUS_OTP
+        self.assertNotEqual(rc, 0)
+        self.assertIn("second factor", err + out)
+        later = datetime.now(timezone.utc).timestamp() + 30                 # the activation step is spent
+        rc, out, err = self.cli("login", "--username", "root.admin", stdin=PW + "\n", session=self.sess("root.admin"),
+                                env={"ARGUS_OTP": M.totp(secret, later)})
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["username"], "root.admin")
+        self.assertEqual(info["username"], "root.admin")

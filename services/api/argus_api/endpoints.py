@@ -297,15 +297,78 @@ def h_login(c: Ctx):
         raise ApiError(429, "rate_limited", "too many attempts, slow down", {"Retry-After": str(retry)})
     if not c.api.login_slots.acquire(timeout=2):
         raise ApiError(503, "busy", "the server is busy, retry shortly", {"Retry-After": "2"})
+    from argus_core.session_auth import SecondFactorRequired
     try:
-        res = c.svc.authenticator.login(c.body.username, c.body.password)
+        res = c.svc.authenticator.login(c.body.username, c.body.password, c.body.otp)
+    except SecondFactorRequired:
+        raise ApiError(401, "mfa_required", "enter the code from your authenticator app or a recovery code")
     except (AuthenticationError, ValidationError):
         raise ApiError(401, "invalid_credentials", "invalid credentials")
     finally:
         c.api.login_slots.release()
+    return _login_out(res)
+
+
+def _login_out(res):
     return S.LoginOut(token=res.token, expires_at=res.expires_at,
                       user=S.UserOut(subject_id=res.principal.subject_id, username=res.principal.username,
                                      roles=sorted(r.value for r in res.principal.roles))).model_dump(mode="json")
+
+
+# ---- second factor and single sign-on (docs/MFA_SSO.md) ----------------------------------------------------------------------------
+def h_mfa_status(c: Ctx):
+    return _one(S.MfaStatusOut, c.svc.mfa_status(c.principal))
+
+
+def h_mfa_enroll(c: Ctx):
+    return S.MfaEnrollOut(**c.svc.mfa_enroll(c.principal, c.body.password)).model_dump(mode="json")
+
+
+def h_mfa_activate(c: Ctx):
+    return S.MfaActivateOut(**c.svc.mfa_activate(c.principal, c.body.code)).model_dump(mode="json")
+
+
+def h_mfa_disable(c: Ctx):
+    c.svc.mfa_disable(c.principal, c.body.password, c.body.code)
+
+
+def h_user_mfa_reset(c: Ctx):
+    c.svc.admin_mfa_reset(c.principal, c.params["subject_id"])
+
+
+def h_identities(c: Ctx):
+    return _list(S.ExternalIdentityOut, c.svc.list_external_identities(c.principal, c.params["subject_id"]))
+
+
+def h_identity_link(c: Ctx):
+    return _one(S.ExternalIdentityOut, c.svc.link_external_identity(c.principal, c.params["subject_id"], c.body.external_subject, c.body.issuer))
+
+
+def h_identity_unlink(c: Ctx):
+    c.svc.unlink_external_identity(c.principal, c.params["identity_id"])
+
+
+def h_oidc_config(c: Ctx):
+    return _one(S.OidcConfigOut, c.svc.oidc_public_config())
+
+
+def h_oidc_start(c: Ctx):
+    try:
+        return S.OidcStartOut(**c.svc.oidc_start()).model_dump(mode="json")
+    except AuthenticationError as e:
+        raise ApiError(502, "sso_unavailable", str(e))
+
+
+def h_oidc_callback(c: Ctx):
+    if not c.api.login_slots.acquire(timeout=2):
+        raise ApiError(503, "busy", "the server is busy, retry shortly", {"Retry-After": "2"})
+    try:
+        res = c.svc.oidc_finish(c.body.code, c.body.state)
+    except AuthenticationError as e:
+        raise ApiError(401, "sso_failed", str(e))
+    finally:
+        c.api.login_slots.release()
+    return _login_out(res)
 
 
 def h_logout(c: Ctx):
@@ -876,6 +939,19 @@ ENDPOINTS: list[Endpoint] = [
     # authentication
     E("POST", "/v1/auth/login", "login", "Log in; returns a bearer token (shown once)", "auth", h_login, auth=False,
       body=S.LoginIn, response=S.LoginOut, rate="login"),
+    E("GET", "/v1/auth/oidc/config", "oidc_config", "Whether single sign-on is configured, and the provider's display name", "auth", h_oidc_config,
+      auth=False, response=S.OidcConfigOut),
+    E("POST", "/v1/auth/oidc/start", "oidc_start", "Start an OpenID Connect sign-in; returns the provider URL to open", "auth", h_oidc_start,
+      auth=False, response=S.OidcStartOut, rate="login"),
+    E("POST", "/v1/auth/oidc/callback", "oidc_callback", "Finish an OpenID Connect sign-in with the provider's code and state", "auth",
+      h_oidc_callback, auth=False, body=S.OidcCallbackIn, response=S.LoginOut, rate="login"),
+    E("GET", "/v1/auth/mfa", "mfa_status", "Own second-factor status", "auth", h_mfa_status, response=S.MfaStatusOut),
+    E("POST", "/v1/auth/mfa/enroll", "mfa_enroll", "Start TOTP enrolment (needs the password); returns the secret once", "auth", h_mfa_enroll,
+      body=S.MfaEnrollIn, response=S.MfaEnrollOut, rate="sensitive"),
+    E("POST", "/v1/auth/mfa/activate", "mfa_activate", "Confirm enrolment with a code; returns recovery codes once and ends all sessions",
+      "auth", h_mfa_activate, body=S.MfaCodeIn, response=S.MfaActivateOut, rate="sensitive"),
+    E("POST", "/v1/auth/mfa/disable", "mfa_disable", "Remove own second factor (password and a code); ends all sessions", "auth",
+      h_mfa_disable, body=S.MfaDisableIn, status=204, rate="sensitive"),
     E("POST", "/v1/auth/logout", "logout", "Revoke the current session", "auth", h_logout, status=204),
     E("GET", "/v1/auth/session", "session", "Who am I (resolved server-side from the token)", "auth", h_session,
       response=S.UserOut),
@@ -1008,6 +1084,14 @@ ENDPOINTS: list[Endpoint] = [
       h_user_enable, status=204, rate="sensitive"),
     E("POST", "/v1/users/{subject_id}/revoke-sessions", "users_revoke", "Revoke every session of an account (admin)",
       "accounts", h_user_revoke, status=204, rate="sensitive"),
+    E("POST", "/v1/users/{subject_id}/mfa/reset", "users_mfa_reset", "Remove an account's second factor (lost device) and end its sessions "
+      "(admin)", "accounts", h_user_mfa_reset, status=204, rate="sensitive"),
+    E("GET", "/v1/users/{subject_id}/identities", "users_identities", "Single sign-on identities linked to an account (admin)", "accounts",
+      h_identities, response=S.ExternalIdentityOut, is_list=True),
+    E("POST", "/v1/users/{subject_id}/identities", "users_identity_link", "Link a provider identity (issuer, sub) to an account (admin)",
+      "accounts", h_identity_link, body=S.ExternalIdentityIn, response=S.ExternalIdentityOut, status=201, rate="sensitive"),
+    E("POST", "/v1/identities/{identity_id}/unlink", "identity_unlink", "Unlink a single sign-on identity (admin)", "accounts",
+      h_identity_unlink, status=204, rate="sensitive"),
     E("POST", "/v1/users/{subject_id}/reset-password", "users_reset", "Set a new password for an account (admin)",
       "accounts", h_user_reset, body=S.ResetPasswordIn, status=204, rate="sensitive"),
     # cases

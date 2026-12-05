@@ -25,6 +25,7 @@ from .repository_incident import INCIDENT_DDL  # noqa: E402
 from .repository_retention import RETENTION_DDL  # noqa: E402
 from .repository_hunt import HUNT_DDL  # noqa: E402
 from .repository_fleet import FLEET_DDL  # noqa: E402
+from .repository_identity import IDENTITY_DDL  # noqa: E402
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases(
@@ -371,6 +372,7 @@ class SqliteRepository(SqlRepositoryBase):
             c.executescript(RETENTION_DDL)
             c.executescript(HUNT_DDL)
             c.executescript(FLEET_DDL)
+            c.executescript(IDENTITY_DDL)
             self._upgrade_raw_stream_check(c)
             if "seq" not in [r[1] for r in c.execute("PRAGMA table_info(graph_runs)")]:   # database created by an earlier Phase 8 build
                 c.execute("ALTER TABLE graph_runs ADD COLUMN seq INTEGER NOT NULL DEFAULT 0")   # old rows keep 0: ordered by finished_at, id

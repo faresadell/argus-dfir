@@ -79,6 +79,8 @@ RETENTION_TABLES = ("legal_holds", "disposal_requests", "disposal_events", "evid
 HUNT_TABLES = ("ioc_sets", "hunts", "hunt_events", "hunt_runs")  # migration 0015
 FLEET_TABLES = ("endpoint_enrollment_tokens", "endpoint_token_revocations", "endpoints", "endpoint_revocations", "collection_jobs",
                 "collection_job_events")  # migration 0016 (append-only); endpoint_status is the one mutable table
+IDENTITY_TABLES = ("auth_mfa_events", "auth_mfa_uses", "auth_external_identities", "auth_external_identity_revocations", "oidc_auth_requests",
+                   "oidc_auth_request_uses")  # migration 0017 (append-only)
 PHASE3_TABLES = ("case_access_events", "analysis_runs", "observations", "findings", "finding_observations",
                  "finding_reviews", "reports")
 
@@ -93,7 +95,7 @@ class MigrationRunnerTests(PgBase):
             digest = __import__("hashlib").sha256(f.read_bytes()).hexdigest()
             expected.append(f"{int(f.name[:4])}|{f.name}|{digest}")
         self.assertEqual(out.strip().splitlines(), expected)
-        self.assertEqual(len(expected), 16)
+        self.assertEqual(len(expected), 17)
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skip   0001_initial.sql", r.stdout)
@@ -112,7 +114,7 @@ class MigrationRunnerTests(PgBase):
         self.assertIn("skip   0014_retention.sql", r.stdout)
         self.assertIn("skip   0015_threat_hunting.sql", r.stdout)
         self.assertIn("skip   0016_endpoints.sql", r.stdout)
-        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "16")
+        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "17")
 
     def test_modified_applied_migration_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -155,14 +157,14 @@ class SchemaObjectsTests(PgBase):
     def test_tables_triggers_and_indexes_exist(self):
         tables = set(self.ok("SELECT tablename FROM pg_tables WHERE schemaname='public'").split())
         self.assertEqual(tables, {"cases", "evidence_items", "integrity_checks", "custody_events", "audit_log",
-                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES) | set(CASE_TABLES) | set(LICENSE_TABLES) | set(INCIDENT_TABLES) | set(RETENTION_TABLES) | set(HUNT_TABLES) | set(FLEET_TABLES) | {"endpoint_status"})
+                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES) | set(CASE_TABLES) | set(LICENSE_TABLES) | set(INCIDENT_TABLES) | set(RETENTION_TABLES) | set(HUNT_TABLES) | set(FLEET_TABLES) | set(IDENTITY_TABLES) | {"endpoint_status"})
         triggers = set(self.ok("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal").split())
         for t in ("custody_events_append_only", "custody_events_no_truncate", "audit_log_append_only",
                   "audit_log_no_truncate", "integrity_checks_append_only", "integrity_checks_no_truncate",
                   "evidence_items_no_delete", "evidence_items_no_truncate", "evidence_items_update_guard",
                   "custody_events_link_guard", "audit_log_link_guard", "case_events_append_only", "case_events_no_truncate",
                   "license_installs_append_only", "license_installs_no_truncate") + tuple(
-                      f"{t}_{k}" for t in INCIDENT_TABLES + RETENTION_TABLES + HUNT_TABLES + FLEET_TABLES for k in ("append_only", "no_truncate")):
+                      f"{t}_{k}" for t in INCIDENT_TABLES + RETENTION_TABLES + HUNT_TABLES + FLEET_TABLES + IDENTITY_TABLES for k in ("append_only", "no_truncate")):
             self.assertIn(t, triggers)
         indexes = set(self.ok("SELECT indexname FROM pg_indexes WHERE schemaname='public'").split())
         for i in ("evidence_items_case_idx", "evidence_items_sha256_idx", "integrity_checks_evidence_idx",
@@ -275,6 +277,27 @@ class AppendOnlyTests(PgBase):
         self.rejected("INSERT INTO collection_job_events(job_id,kind,detail_json,actor,at) VALUES ('j1','executed','{}','x','t')",
                       "violates check constraint")
         self.rejected(f"INSERT INTO endpoint_enrollment_tokens VALUES ('t3','plaintext-token','x','a','t','t2')", "violates check constraint")
+
+    def test_identity_tables_are_append_only_and_single_use(self):
+        u = "s-mfa-1"
+        self.ok(f"INSERT INTO auth_users(subject_id,username,username_norm,created_at,created_by) VALUES ('{u}','mfa1','mfa1','t','admin');"
+                f"INSERT INTO auth_mfa_events(subject_id,action,secret_enc,at,by_actor) VALUES ('{u}','enroll','v1:abc','t','user:{u}');"
+                f"INSERT INTO auth_mfa_events(subject_id,action,recovery_json,at,by_actor) VALUES ('{u}','activate','[]','t','user:{u}');"
+                f"INSERT INTO auth_mfa_uses(subject_id,kind,ref,at) VALUES ('{u}','totp','100','t');"
+                f"INSERT INTO auth_external_identities VALUES ('x1','{u}','https://idp','sub1','admin','t');"
+                "INSERT INTO auth_external_identity_revocations VALUES ('x1','admin','t');"
+                f"INSERT INTO oidc_auth_requests VALUES ('{'a' * 64}','{'n' * 32}','{'v' * 64}','t','t2');"
+                f"INSERT INTO oidc_auth_request_uses VALUES ('{'a' * 64}','t');")
+        for t in IDENTITY_TABLES:
+            self.rejected(f"DELETE FROM {t}", "append-only")
+            self.rejected(f"TRUNCATE {t} CASCADE", "append-only")
+        self.rejected("UPDATE auth_mfa_events SET action='reset'", "append-only")
+        self.rejected(f"INSERT INTO auth_mfa_uses(subject_id,kind,ref,at) VALUES ('{u}','totp','100','t')", "duplicate key")  # a step once
+        self.rejected(f"INSERT INTO oidc_auth_request_uses VALUES ('{'a' * 64}','t')", "duplicate key")                    # a state once
+        self.rejected(f"INSERT INTO auth_mfa_events(subject_id,action,secret_enc,at,by_actor) VALUES ('{u}','enroll','PLAINSECRET','t','x')",
+                      "violates check constraint")                                                                         # never plaintext
+        self.rejected(f"INSERT INTO auth_mfa_events(subject_id,action,at,by_actor) VALUES ('{u}','enroll','t','x')", "violates check constraint")
+        self.rejected(f"INSERT INTO oidc_auth_requests VALUES ('raw-state','{'n' * 32}','{'v' * 64}','t','t2')", "violates check constraint")
 
     def test_license_installs_are_append_only(self):
         self.ok("INSERT INTO license_installs(license_id,document,document_sha256,installed_by,installed_at) "

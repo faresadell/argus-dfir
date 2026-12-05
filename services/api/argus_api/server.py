@@ -20,6 +20,12 @@ def build(cfg: Config, settings: ApiSettings):
     from argus_core.cli import _auth_factory  # the same authenticator construction as the CLI
     svc = EvidenceService.from_config(cfg, _auth_factory(cfg.auth, cfg.env), inprocess_analysis=False,
                                       max_queued_jobs=settings.job_queue_max)
+    import os
+    from argus_core.oidc import OidcClient, OidcSettings, read_secret_file
+    oidc = OidcSettings.from_env(os.environ, cfg.env, read_secret_file)   # None unless ARGUS_OIDC_ISSUER is set; ConfigError if half-configured
+    if oidc is not None:
+        from .oidc_http import fetch_json
+        svc.oidc = OidcClient(oidc, fetch_json)
     return svc, create_app(svc, settings)
 
 

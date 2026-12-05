@@ -37,3 +37,6 @@ GRANT SELECT, INSERT ON ioc_sets, hunts, hunt_events, hunt_runs TO argus_api;
 GRANT SELECT, INSERT ON endpoint_enrollment_tokens, endpoint_token_revocations, endpoints, endpoint_revocations,
   collection_jobs, collection_job_events TO argus_api;
 GRANT SELECT, INSERT, UPDATE ON endpoint_status TO argus_api;
+-- Second factor and single sign-on (migration 0017): append-only.
+GRANT SELECT, INSERT ON auth_mfa_events, auth_mfa_uses, auth_external_identities, auth_external_identity_revocations,
+  oidc_auth_requests, oidc_auth_request_uses TO argus_api;

@@ -8,6 +8,24 @@ export interface User {
   roles: Role[];
   disabled?: boolean | null;
   created_at?: string | null;
+  mfa?: "none" | "pending" | "active" | null;
+}
+
+export interface MfaStatus {
+  status: "none" | "pending" | "active";
+  since?: string | null;
+  configured: boolean;
+  recovery_codes_left: number;
+}
+
+export interface ExternalIdentity {
+  id: string;
+  subject_id: string;
+  issuer: string;
+  external_subject: string;
+  created_by: string;
+  created_at: string;
+  revoked_at?: string | null;
 }
 
 export type CaseStatus = "open" | "in_progress" | "on_hold" | "closed";

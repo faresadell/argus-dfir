@@ -11,7 +11,7 @@ There is no frontend in this repository and no sample data: every response comes
 The machine-readable contract is served at `GET /v1/openapi.json` (disable with `ARGUS_API_OPENAPI=0`).
 
 ## Authentication on the wire
-`POST /v1/auth/login` {"username","password"} returns `{"token","expires_at","user"}` once. Send it as
+`POST /v1/auth/login` {"username","password"[,"otp"]} returns `{"token","expires_at","user"}` once. Send it as
 `Authorization: Bearer <token>`. The token is an opaque server-side session (docs/spec/AUTHENTICATION.md): identity and
 roles are always loaded from the server's records; any user/role header or body field is ignored or rejected
 (`422` for unknown body fields). `POST /v1/auth/logout` revokes it. **No cookies are ever set**, so CSRF does not apply; a
@@ -34,6 +34,13 @@ rate limited per endpoint (`ARGUS_RATE_AGENT_PER_MIN`, default 600).
 | POST | `/v1/auth/logout` | Bearer | Revoke the current session | - |
 | GET | `/v1/auth/session` | Bearer | Who am I (resolved server-side from the token) | - |
 | POST | `/v1/auth/password` | Bearer | Change own password; revokes all own sessions | rate:sensitive |
+| GET | `/v1/auth/mfa` | Bearer | Own second-factor status | - |
+| POST | `/v1/auth/mfa/enroll` | Bearer | Start TOTP enrolment (needs the password); returns the secret once | rate:sensitive |
+| POST | `/v1/auth/mfa/activate` | Bearer | Confirm enrolment with a code; returns recovery codes once and ends all sessions | rate:sensitive |
+| POST | `/v1/auth/mfa/disable` | Bearer | Remove own second factor (password and a code); ends all sessions | rate:sensitive |
+| GET | `/v1/auth/oidc/config` | none | Whether single sign-on is configured, and the provider's display name | - |
+| POST | `/v1/auth/oidc/start` | none | Start an OpenID Connect sign-in; returns the provider URL to open | rate:login |
+| POST | `/v1/auth/oidc/callback` | none | Finish an OpenID Connect sign-in with the provider's code and state | rate:login |
 | GET | `/v1/license` | Bearer | Licence state, plan, entitlements and usage (verified offline; never phones home) | - |
 | POST | `/v1/license` | Bearer | Install a vendor-signed licence (admin); the signature is verified before it is recorded | - |
 | GET | `/v1/playbooks` | Bearer | Incident playbooks with steps, approval requirements and file SHA-256 (examiners) | - |
@@ -98,6 +105,10 @@ rate limited per endpoint (`ARGUS_RATE_AGENT_PER_MIN`, default 600).
 | POST | `/v1/users/{subject_id}/enable` | Bearer | Re-enable an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/revoke-sessions` | Bearer | Revoke every session of an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/reset-password` | Bearer | Set a new password for an account (admin) | rate:sensitive |
+| POST | `/v1/users/{subject_id}/mfa/reset` | Bearer | Remove an account's second factor (lost device) and end its sessions (admin) | rate:sensitive |
+| GET | `/v1/users/{subject_id}/identities` | Bearer | Single sign-on identities linked to an account (admin) | - |
+| POST | `/v1/users/{subject_id}/identities` | Bearer | Link a provider identity (issuer, sub) to an account (admin) | rate:sensitive |
+| POST | `/v1/identities/{identity_id}/unlink` | Bearer | Unlink a single sign-on identity (admin) | rate:sensitive |
 | GET | `/v1/cases` | Bearer | Cases the caller is a member of, with their current status | - |
 | POST | `/v1/cases` | Bearer | Create a case (the creator becomes its first member) | - |
 | GET | `/v1/cases/{case_id}` | Bearer | Get a case: current state and its full append-only change history | - |
