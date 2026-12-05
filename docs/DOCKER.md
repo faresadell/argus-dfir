@@ -86,13 +86,42 @@ The backup contains **evidence**. Encrypt it and store it with the same access c
 first, then the evidence store and anchors (`data` volume) are archived while the stack runs. For a strictly consistent pair, stop
 `api` and `runner` first (`docker compose stop api runner`).
 
-Restore (tested: the dump restores; a full volume restore is the documented procedure below, not an automated test):
+Restore. This exact procedure is exercised end to end by `deploy/docker/restore_drill.sh` (below). Run the commands from
+`deploy/docker/`, with `C="docker compose -f compose.yaml"`:
 
-1. `docker compose -f deploy/docker/compose.yaml down -v` (or use a new project name), keep `deploy/docker/secrets/`.
-2. Start only `prepare db` and wait until `db` is healthy. Then: `docker compose exec -T db pg_restore -U argus_owner -d argus --no-owner --exit-on-error < argus.dump`.
-3. Restore the `data` volume: `docker run --rm --user 0 -v argus_data:/data -i --entrypoint tar argus:local -C /data -xzf - < data.tgz`.
-4. `docker compose up -d`. `migrate` re-applies roles and grants (roles are cluster-wide and not part of the dump); `bootstrap` does nothing because accounts exist.
-5. Verify: **Audit log → Verify chain integrity** in the console, and re-verify the evidence of the cases in scope (evidence page → *Re-verify*). Compare the head of the audit chain with the last anchor (`anchors/audit.anchor`).
+1. `$C down -v` (or use a new project name). Keep `deploy/docker/secrets/`. Check the backup: `(cd backups/<UTC> && sha256sum -c SHA256SUMS)`.
+2. `$C up -d --wait db` (this also runs `prepare`). Then load the dump:
+   `$C exec -T db pg_restore -U argus_owner -d argus --no-owner --exit-on-error < backups/<UTC>/argus.dump`.
+3. Restore the `data` volume as the ARGUS user, so ownership is right:
+   `$C run --rm --no-deps -T --entrypoint tar bootstrap -C /var/lib/argus/data -xzpf - < backups/<UTC>/data.tgz`.
+4. `$C up -d`. `migrate` re-applies roles and grants (roles are cluster-wide and not part of the dump); `bootstrap` does nothing because
+   accounts exist. `prepare` issues a new internal CA if you did not restore `tls.tgz`; that is fine.
+5. Verify: **Audit log → Verify chain integrity** in the console, and re-verify the evidence of the cases in scope (evidence page →
+   *Re-verify*). Compare the head of the audit chain with the last anchor (`anchors/audit.anchor`).
+
+### Restore drill
+
+```sh
+deploy/docker/restore_drill.sh                              # needs secrets (init-secrets.sh) and a current argus:local image
+ARGUS_DRILL_SELFTEST=corrupt deploy/docker/restore_drill.sh # proves the drill notices a corrupted restore
+```
+
+The drill runs a throwaway stack under the project name `argus-drill`, never your stack. It refuses to start while another stack uses the
+compose subnet. It:
+1. seeds the stack: a trial licence signed with a key that exists only in memory, a drill examiner, a case, and three synthetic evidence
+   files (4 KiB to 3 MiB of random bytes), each verified;
+2. stops the API and runs `backup.sh`;
+3. destroys the stack with `down -v` and checks that no volume is left;
+4. restores it with the procedure above;
+5. verifies: every evidence item re-hashed from the restored store against its recorded SHA-256, every custody chain, the audit chain (no
+   shorter than before the backup, and anchored), and the store reconciler with hashes verified;
+6. removes the drill stack and its backup.
+
+It exits 0 only if every check passes. With `ARGUS_DRILL_SELFTEST=corrupt` it flips one byte of one restored object, and passes only if
+verification then fails. Run it after every upgrade of the images, and before you rely on a new backup location.
+
+Not covered by the drill: restoring onto a different PostgreSQL major version, restoring `tls.tgz`, and point-in-time recovery (WAL
+archiving is not configured).
 
 ## Operations
 

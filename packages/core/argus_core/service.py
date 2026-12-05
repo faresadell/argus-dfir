@@ -449,7 +449,8 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
                     result = "match"
                 else:
                     result = "mismatch"
-                    detail = f"size {digests.size} vs recorded {rec.size_bytes}"
+                    detail = ("SHA-256 differs from the recorded hash; size unchanged" if digests.size == rec.size_bytes
+                              else f"size {digests.size} vs recorded {rec.size_bytes}")
         except (OSError, ValidationError) as e:
             result, detail = "error", f"{type(e).__name__}: {e}"
         quarantine = result in ("mismatch", "missing")

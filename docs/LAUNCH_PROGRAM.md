@@ -123,7 +123,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | Organizations / multi-tenancy | M | — | L1b: `org_id` on cases. Deployment-per-customer is the default isolation model. |
 | Tamper-evident audit + export | V | hash chain, `/v1/audit/events` | Signed export bundle (L7) |
 | Retention, legal hold, two-person disposal with certificate | V | `service_retention.py`, migration 0014, docs/RETENTION.md | Media sanitisation and backup expiry are operator duties (documented) |
-| Backup / restore | P | `deploy/docker/backup.sh` | Restore test (L7) |
+| Backup / restore | V | `deploy/docker/backup.sh`, `deploy/docker/restore_drill.sh` (seed, back up, destroy, restore, re-verify; corruption self-test) | PITR/WAL archiving; restore across PostgreSQL major versions |
 | Upgrades and migrations | V | `scripts/pg_migrate.sh` (checksum-pinned) | — |
 | Support diagnostics without evidence | M | — | L7 |
 
@@ -150,7 +150,8 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 |---|---|---|
 | Release gate, attestation, owner-key trust | V (gate refuses without the owner key) | Signing happens once at the end (owner's own machine) |
 | Hash-pinned build environment | V | — |
-| SBOM, signed container images | M | L7 |
+| SBOM (CycloneDX 1.5 from the built images, docs/SBOM.md) | V | L7b |
+| Signed container images, vulnerability gate on the SBOM | M | L7 (signing at the end) |
 
 ## 12. Playbooks (end-to-end, tested)
 
@@ -167,7 +168,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 4. **L4** Endpoints: enrollment, collectors, signed jobs, and approved actions through the L2 approval model.
 5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts. **Done** (offline exports). **L5b**: email (EML/MBOX) and VPN, firewall, DNS and proxy logs.
 6. **L6** (done: manager review, explanation records, verified/inferred labels; dynamic-analysis VM interface not built, see INVESTIGATION_MANAGER.md) Investigation manager (coverage and missing evidence), unified graph labels, explanation records, dynamic-analysis VM backend interface.
-7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md).
+7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md). **L7b done**: restore drill (docs/DOCKER.md) and SBOM (docs/SBOM.md).
 
 Decisions:
 - **Deployment-per-customer** is the primary tenancy model: self-hosted, or a dedicated cloud instance. It is the strongest separation for
