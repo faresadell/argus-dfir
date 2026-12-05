@@ -181,10 +181,12 @@ jobs:
           ! grep -E " \.\.\. skipped " ref.log
 
   python-full:
-    # The complete suite, with TSK, qpdf and ExifTool at the pinned versions (same build and cache as the forensic-tools job).
+    # The complete suite, with TSK, qpdf and ExifTool at the pinned versions (same build script as the forensic-tools job, cached separately for 24.04).
     # It reports results without gating merges. Its output lists every failure with its traceback, and every skip.
     name: Python — full suite (informational; toolchain-dependent)
-    runs-on: ubuntu-latest
+    # Ubuntu 24.04: the release environment (env/rootfs.lock.json) is noble with e2fsprogs 1.47.0, the version the capability evidence
+    # records. On 26.04 (e2fsprogs 1.47.2) the release-gate tests correctly report tool drift, so they could never pass there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     continue-on-error: true
     steps:
@@ -201,9 +203,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/argus-tools
-          key: forensic-tools-${{ runner.os }}-${{ hashFiles('scripts/build_forensic_tools.sh') }}
+          key: forensic-tools-${{ runner.os }}-ubuntu-24.04-${{ hashFiles('scripts/build_forensic_tools.sh') }}   # its own build: 26.04 binaries need a newer glibc
       - if: steps.tools-cache.outputs.cache-hit != 'true'
         run: PREFIX_ROOT="$RUNNER_TEMP/argus-tools" TOOLS="tsk qpdf exiftool" scripts/build_forensic_tools.sh
+      - name: Network namespaces for the non-root runner (as in the forensic-tools job; ephemeral runner, environment only)
+        run: sudo setcap cap_sys_admin+ep "$(command -v unshare)"
       - run: |
           T="$RUNNER_TEMP/argus-tools"
           PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH" scripts/run_tests.sh
