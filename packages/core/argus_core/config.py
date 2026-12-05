@@ -102,6 +102,7 @@ class Config:
     auth: AuthSettings = field(default_factory=AuthSettings)
     license_keys_file: Optional[str] = None
     retention_days: Optional[int] = None
+    export_key_file: Optional[str] = None
 
     def __repr__(self) -> str:  # never print credentials
         url = redact_url(self.database_url) if self.database_url else None
@@ -142,7 +143,7 @@ class Config:
             url = cls._database_url(e)
             cls._check_url(url, env)
         return cls(env, backend, Path(data_dir), url, max_bytes, AuthSettings.from_env(e, env), e.get("ARGUS_LICENSE_PUBLIC_KEYS") or None,
-                   cls._retention_days(e.get("ARGUS_RETENTION_DAYS")))
+                   cls._retention_days(e.get("ARGUS_RETENTION_DAYS")), e.get("ARGUS_EXPORT_SIGNING_KEY_FILE") or None)
 
     @staticmethod
     def _retention_days(v: Optional[str]) -> Optional[int]:

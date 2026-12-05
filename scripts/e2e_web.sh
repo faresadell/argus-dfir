@@ -35,6 +35,8 @@ secret() { (umask 077; python3 -c 'import secrets; print("E2e-" + secrets.token_
 secret "$WORK/admin.pw"; secret "$WORK/examiner.pw"
 (umask 077; python3 -c 'import secrets; print(secrets.token_hex(32))' > "$WORK/mfa.key")   # ephemeral TOTP sealing key
 export ARGUS_MFA_KEY_FILE="$WORK/mfa.key"
+(cd "$WORK" && PYTHONPATH="$ROOT/packages/core" python3 -m argus_core.export keygen --out "$WORK/export.pem" > /dev/null)   # ephemeral export signing key
+export ARGUS_EXPORT_SIGNING_KEY_FILE="$WORK/export.pem" E2E_WORK="$WORK"
 ARGUS_PASSWORD_FILE="$WORK/admin.pw" cli bootstrap-admin --username e2e-admin > /dev/null
 ARGUS_SESSION_FILE="$WORK/admin.session" ARGUS_PASSWORD_FILE="$WORK/admin.pw" cli login --username e2e-admin > /dev/null
 ARGUS_SESSION_FILE="$WORK/admin.session" ARGUS_PASSWORD_FILE="$WORK/examiner.pw" cli user-create --username e2e-examiner --role examiner > /dev/null

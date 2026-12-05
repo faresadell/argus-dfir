@@ -793,6 +793,11 @@ class LicenseUsageOut(Out):
     max_cases: Optional[int] = None
 
 
+class ExportStatusOut(Out):
+    configured: bool
+    fingerprint_sha256: Optional[str] = None
+
+
 class SupportBundleOut(Out):
     sha256: str
     bundle: dict[str, Any]

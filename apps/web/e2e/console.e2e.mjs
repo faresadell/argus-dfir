@@ -501,6 +501,19 @@ try {
       await page.getByText(/evidence_ingested|engine_finding_reviewed|case_updated/).first().waitFor({ timeout: 10000 });
     });
 
+    await step("signed export: the downloaded bundle verifies against the fingerprint shown", async () => {
+      await page.goto(caseUrl);
+      const fp = (await page.getByLabel("Signing key fingerprint").textContent({ timeout: 10000 })).trim();
+      if (!/^[0-9a-f]{64}$/.test(fp)) throw new Error(`no fingerprint shown: ${fp}`);
+      const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 20000 }), page.getByRole("button", { name: "Export and sign" }).click()]);
+      const file = path.join(process.env.E2E_WORK || "/tmp", `export-${Date.now()}.zip`);
+      await dl.saveAs(file);
+      await page.getByLabel("Export result").waitFor({ timeout: 10000 });
+      const out = execFileSync("python3", ["-m", "argus_core.export", "verify", file, "--fingerprint", fp], { encoding: "utf8" });
+      if (!JSON.parse(out).ok) throw new Error(`bundle did not verify: ${out}`);
+      await shot(page, "13b-export");
+    });
+
     await step("tools page lists specialists and tools with real availability", async () => {
       await page.goto(`${BASE}/tools`);
       await page.getByRole("tab", { name: /Engine tools/ }).click();

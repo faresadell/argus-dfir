@@ -11,6 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support_pg import MIGRATIONS, get_cluster  # noqa: E402
+ALL_SHIPPED = ",".join(str(int(p.name[:4])) for p in sorted(MIGRATIONS.glob("[0-9][0-9][0-9][0-9]_*.sql")))  # every migration this build ships
+
 import support  # noqa: E402,F401  (puts argus_core and the psycopg checkout on sys.path)
 
 A, B = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -94,13 +96,13 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.versions(), "1,2,3,4,5")
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.versions(), "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16")
+        self.assertEqual(self.versions(), ALL_SHIPPED)
         self.assertEqual(digest(self.pg, self.db), self.before)           # not a single pre-existing row changed
         for t in ("graph_requests", "graph_runs", "artifacts", "entities", "relationships"):
             self.assertEqual(self.pg.psql(self.db, f"SELECT count(*) FROM {t}").stdout.strip(), "0", t)
         again = self.pg.migrate(self.db)                                    # second run: no-op, still exit 0
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertEqual(self.versions(), "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16")
+        self.assertEqual(self.versions(), ALL_SHIPPED)
 
     def test_failing_upgrade_leaves_no_partial_state(self):
         bad = self.tmp / "bad"

@@ -99,6 +99,7 @@ OPS = {
     "license_status": (Permission.SELF_SERVICE, lambda t, p: t.svc.license_status(p)),
     "install_license": (Permission.LICENSE_MANAGE, lambda t, p: t.svc.install_license(p, "{}")),
     "support_bundle": (Permission.SUPPORT_BUNDLE, lambda t, p: t.svc.support_bundle(p)),
+    "export_case": (Permission.CASE_EXPORT, lambda t, p: t.svc.export_case(p, t.case.id)),
     "set_user_role": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_role(p, "u-other", "examiner")),
     "set_user_disabled": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_disabled(p, "u-other", True)),
     "revoke_user_sessions": (Permission.USER_MANAGE, lambda t, p: t.svc.revoke_user_sessions(p, "u-other")),
@@ -189,7 +190,8 @@ EXPECTED = {
                  "hunt_library", "import_ioc_set", "list_ioc_sets", "get_ioc_set", "create_hunt", "list_case_hunts", "list_my_hunts", "get_hunt",
                  "run_hunt", "list_hunt_runs", "get_hunt_run", "add_hunt_note", "conclude_hunt", "reopen_hunt", "escalate_hunt", "attack_coverage",
                  "collection_profiles", "list_endpoints", "get_endpoint", "request_collection", "list_case_collections", "list_my_collections",
-                 "get_collection", "decide_collection", "cancel_collection", "mfa_status", "mfa_enroll", "mfa_activate", "mfa_disable"},
+                 "get_collection", "decide_collection", "cancel_collection", "mfa_status", "mfa_enroll", "mfa_activate", "mfa_disable",
+                 "export_case"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
               "revoke_case_access", "case_members", "list_audit_events", "license_status", "install_license",
@@ -204,6 +206,9 @@ EXPECTED = {
 class AuthzBase(ServiceTestCase):
     def setUp(self):
         super().setUp()
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from argus_core.export import ExportSigner
+        self.svc.export_signer = ExportSigner(Ed25519PrivateKey.generate())   # ephemeral: export_case really runs for allowed roles
         self.rec, self.src_file, _ = self.ingest()
         # Fixtures for authorization tests only: a run + observation written straight to the repository (no tool is
         # executed and nothing here is presented as an analysis result), a finding by examiner2 and a real report.

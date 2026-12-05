@@ -421,6 +421,17 @@ def h_license_install(c: Ctx):
     return _one(S.LicenseStatusOut, c.svc.install_license(c.principal, c.body.document))
 
 
+def h_export_status(c: Ctx):
+    return _one(S.ExportStatusOut, c.svc.export_status())
+
+
+def h_case_export(c: Ctx):
+    out = c.svc.export_case(c.principal, c.params["case_id"])
+    return Response(content=out["bundle"], media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{out["filename"]}"',
+        "X-Manifest-SHA256": out["manifest_sha256"], "X-Signing-Key-Fingerprint": out["fingerprint_sha256"]})
+
+
 def h_support_bundle(c: Ctx):
     return _one(S.SupportBundleOut, c.svc.support_bundle(c.principal))
 
@@ -966,6 +977,10 @@ ENDPOINTS: list[Endpoint] = [
       h_license, response=S.LicenseStatusOut),
     E("POST", "/v1/license", "license_install", "Install a vendor-signed licence (admin); the signature is verified before it is recorded",
       "license", h_license_install, body=S.LicenseInstallIn, response=S.LicenseStatusOut),
+    E("GET", "/v1/export/status", "export_status", "Whether signed case export is configured, and the signing key's fingerprint", "reports",
+      h_export_status, response=S.ExportStatusOut),
+    E("POST", "/v1/cases/{case_id}/export", "case_export", "Signed export bundle of a case's records (members; ZIP, no evidence bytes; audited)",
+      "reports", h_case_export, rate="sensitive", download={"application/zip": "Signed case export"}),
     E("POST", "/v1/support-bundle", "support_bundle", "Diagnostics for the vendor without evidence, case content or secrets (admin; audited)",
       "license", h_support_bundle, response=S.SupportBundleOut),
     E("GET", "/v1/playbooks", "playbooks", "Incident response playbooks shipped with this build (reviewed data, with SHA-256)", "incidents", h_playbooks,

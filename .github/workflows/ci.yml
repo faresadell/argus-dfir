@@ -45,6 +45,8 @@ jobs:
           python3 -I -m unittest discover -s tests/unit -p "test_mfa.py"
           python3 -I -m unittest discover -s tests/api -p "test_api_mfa_sso.py"
           python3 -I -m unittest discover -s tests/api -p "test_api_support_bundle.py"
+          python3 -I -m unittest discover -s tests/api -p "test_api_case_export.py"
+          python3 -I -m unittest discover -s tests/unit -p "test_export.py"
           python3 -I -m unittest discover -s tests/unit -p "test_sbom.py"
           python3 -I -m unittest discover -s tests/integration -p "test_engine_cloud.py"
           python3 -I -m unittest discover -s tests/integration -p "test_engine_sigma.py"
@@ -239,6 +241,29 @@ jobs:
       - run: |
           T="$RUNNER_TEMP/argus-tools"
           PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH" scripts/run_tests.sh
+
+  postgres:
+    # PostgreSQL integration: migrations, append-only triggers, split database roles and grants, the repository contract, and the API and
+    # worker running with their own least-privilege roles. A throwaway cluster is started from the runner's PostgreSQL 16 binaries
+    # (tests/support_pg.py). ARGUS_REQUIRE_POSTGRES=1 turns "PostgreSQL unavailable" into a failure instead of a skip.
+    name: PostgreSQL integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45   # 575 tests took 18 min locally
+    env:
+      ARGUS_REQUIRE_POSTGRES: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt -r requirements/postgres.txt "psycopg-binary==$(sed -n 's/^psycopg==//p' requirements/postgres.txt)"
+      - name: PostgreSQL server binaries present
+        run: ls /usr/lib/postgresql/*/bin/initdb && psql --version
+      - run: |
+          python3 -m pytest -q -p no:cacheprovider tests/integration/test_postgres_*.py tests/api/test_api_postgres_split_roles.py \
+            tests/worker/test_worker_postgres.py tests/worker/test_postgres_queue.py tests/worker/test_worker_postgres_split_roles.py \
+            tests/graph/test_graph_postgres.py
 
   web:
     name: Web console — typecheck, build, end-to-end against a real stack

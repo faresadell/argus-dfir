@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
-import { ArrowRight, History, Pencil, UserMinus, UserPlus } from "lucide-react";
+import { ArrowRight, FileArchive, History, Pencil, UserMinus, UserPlus } from "lucide-react";
 import { useCase } from "@/components/case-context";
 import { Async, Card, Empty, KV, StatusBadge, Time, errText, useToast } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
@@ -286,6 +286,58 @@ function SummaryCard() {
   );
 }
 
+/** Signed export of the case's records (members). The ZIP is produced and signed server-side with the deployment's own key;
+ *  the fingerprint is shown so it can be given to the recipient through another channel. No evidence bytes are included. */
+function ExportCard() {
+  const { caseId } = useCase();
+  const st = useApi<{ configured: boolean; fingerprint_sha256: string | null }>("/export/status");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ manifest: string; name: string }>();
+  const [err, setErr] = useState<string>();
+  const run = async () => {
+    setBusy(true);
+    setErr(undefined);
+    try {
+      const r = await fetch(api.url(`/cases/${caseId}/export`), { method: "POST", credentials: "same-origin" });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body?.error?.message || `HTTP ${r.status}`);
+      }
+      const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") || "")?.[1] || "argus-case-export.zip";
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setDone({ manifest: r.headers.get("x-manifest-sha256") || "", name });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "export failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title={<span className="row"><FileArchive size={15} /> Signed export</span>} hint="Case records, custody and audit entries; no evidence bytes">
+      <Async q={st}>
+        {(s) =>
+          s.configured ? (
+            <div className="stack-sm">
+              <KV items={[["Signing key", <code key="f" className="small" aria-label="Signing key fingerprint">{s.fingerprint_sha256}</code>]]} />
+              <p className="small muted">Give this fingerprint to the recipient through another channel; they verify the bundle against it.</p>
+              <button className="btn btn-sm" onClick={() => void run()} disabled={busy}>{busy ? "Signing…" : "Export and sign"}</button>
+              {done && <p className="small" aria-label="Export result">Downloaded {done.name} · manifest SHA-256 <code>{done.manifest}</code></p>}
+              {err && <p className="small" role="alert">{err}</p>}
+            </div>
+          ) : (
+            <p className="small muted">Export is not configured on this server (an administrator sets ARGUS_EXPORT_SIGNING_KEY_FILE).</p>
+          )
+        }
+      </Async>
+    </Card>
+  );
+}
+
 export default function CaseOverview() {
   const { kase } = useCase();
   if (!kase.data) return <Empty title="Loading" />;
@@ -299,6 +351,7 @@ export default function CaseOverview() {
       <div className="stack">
         <SummaryCard />
         <MembersCard />
+        <ExportCard />
       </div>
     </div>
   );

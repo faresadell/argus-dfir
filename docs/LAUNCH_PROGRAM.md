@@ -78,7 +78,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | Data-driven playbooks, validated at load, SHA-256 recorded when applied | V | `deploy/playbooks/` (7 playbooks, 40 steps), tests/unit/test_incidents.py | — |
 | Response tasks, two-person approval, execution and independent verification | V | tests/api/test_api_incidents.py | Action dispatch to endpoints is L4 |
 | Containment and remediation recommendations (guidance per step) | V | playbook steps | — |
-| Incident timeline and report (JSON/HTML with hash) from recorded data | V | `build_report`, `report_html` | Signed export bundle (L7, with the support bundle) |
+| Incident timeline and report (JSON/HTML with hash) from recorded data | V | `build_report`, `report_html`; included in the signed case export (docs/EXPORT.md) | Trusted timestamps (RFC 3161) |
 | Post-incident review, lessons learned, follow-ups; close rules | V | `check_close` | — |
 | Console: queue, detail, approvals, playbooks, review | V | apps/web `/incidents`, web e2e step | — |
 | Legal hold, retention, secure disposal | V | docs/RETENTION.md, tests/unit/test_retention.py, tests/api/test_api_retention.py | — |
@@ -121,7 +121,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | MFA (TOTP + recovery codes) | V | `mfa.py`, `session_auth.py`, migration 0017, docs/MFA_SSO.md, tests/unit/test_mfa.py, tests/api/test_api_mfa_sso.py, console e2e | No policy that forces a factor on a role; no WebAuthn; no QR code on setup |
 | SSO (OIDC code flow + PKCE, admin-linked accounts, local roles) | P | `oidc.py`, `service_identity.py`, console `/auth/oidc/callback` | Tested against a loopback test provider only. A real IdP test is **B** (needs a customer or dev tenant). No SAML, no SCIM |
 | Organizations / multi-tenancy | M | — | L1b: `org_id` on cases. Deployment-per-customer is the default isolation model. |
-| Tamper-evident audit + export | V | hash chain, `/v1/audit/events` | Signed export bundle (L7) |
+| Tamper-evident audit + export | V | hash chain, `/v1/audit/events`, signed case export with a standalone verifier (docs/EXPORT.md) | Trusted timestamps; HSM/KMS-held signing key |
 | Retention, legal hold, two-person disposal with certificate | V | `service_retention.py`, migration 0014, docs/RETENTION.md | Media sanitisation and backup expiry are operator duties (documented) |
 | Backup / restore | V | `deploy/docker/backup.sh`, `deploy/docker/restore_drill.sh` (seed, back up, destroy, restore, re-verify; corruption self-test) | PITR/WAL archiving; restore across PostgreSQL major versions |
 | Upgrades and migrations | V | `scripts/pg_migrate.sh` (checksum-pinned) | — |
@@ -168,7 +168,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 4. **L4** Endpoints: enrollment, collectors, signed jobs, and approved actions through the L2 approval model.
 5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts. **Done** (offline exports). **L5b**: email (EML/MBOX) and VPN, firewall, DNS and proxy logs.
 6. **L6** (done: manager review, explanation records, verified/inferred labels; dynamic-analysis VM interface not built, see INVESTIGATION_MANAGER.md) Investigation manager (coverage and missing evidence), unified graph labels, explanation records, dynamic-analysis VM backend interface.
-7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md). **L7b done**: restore drill (docs/DOCKER.md) and SBOM (docs/SBOM.md). **L7c done**: support bundle without evidence (docs/SUPPORT_BUNDLE.md).
+7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md). **L7b done**: restore drill (docs/DOCKER.md) and SBOM (docs/SBOM.md). **L7c done**: support bundle without evidence (docs/SUPPORT_BUNDLE.md). **L7d done**: signed case export (docs/EXPORT.md) and a gating PostgreSQL CI job.
 
 Decisions:
 - **Deployment-per-customer** is the primary tenancy model: self-hosted, or a dedicated cloud instance. It is the strongest separation for

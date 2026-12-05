@@ -25,6 +25,7 @@ from .service_hunt import HuntServiceMixin
 from .service_fleet import FleetServiceMixin
 from .service_identity import IdentityServiceMixin
 from .service_support import SupportServiceMixin
+from .service_export import ExportServiceMixin
 from .anchors import AnchorLog, analyze as analyze_anchors
 from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
@@ -67,7 +68,7 @@ _DERIVED_LOCK = threading.Lock()
 
 
 class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMixin, FleetServiceMixin, IdentityServiceMixin,
-                      SupportServiceMixin):
+                      SupportServiceMixin, ExportServiceMixin):
     def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
@@ -122,7 +123,11 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
         kw.setdefault("license_keys", licensing.trusted_keys(cfg.license_keys_file))
         kw.setdefault("license_required", cfg.env == "production")
         kw.setdefault("retention_days", cfg.retention_days)
-        return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
+        svc = cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
+        if cfg.export_key_file:
+            from .export import ExportSigner
+            svc.export_signer = ExportSigner.from_file(cfg.export_key_file)   # ConfigError (fail closed) if unreadable or too open
+        return svc
 
     _SCOPED = ("case", "evidence", "run", "finding", "report", "job", "graph_request", "artifact", "entity", "relationship",
                "engine_request", "engine_task", "incident", "incident_task", "hunt", "ioc_set", "hunt_run", "collection")

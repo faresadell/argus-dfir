@@ -75,6 +75,7 @@ class Permission(str, enum.Enum):
     ENDPOINT_MANAGE = "endpoint.manage"
     ENDPOINT_COLLECT = "endpoint.collect"
     COLLECTION_READ = "collection.read"          # collections are case content: examiners only
+    CASE_EXPORT = "case.export"                  # signed export of a case's records (members only)
     SUPPORT_BUNDLE = "support.bundle"           # diagnostics without evidence or case content: administrators only
     SELF_SERVICE = "account.self"
 
@@ -90,7 +91,7 @@ ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
                               Permission.GRAPH_READ, Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE,
                               Permission.INCIDENT_READ, Permission.INCIDENT_WRITE, Permission.INCIDENT_APPROVE, Permission.LEGAL_HOLD_READ,
                               Permission.HUNT_READ, Permission.HUNT_WRITE, Permission.HUNT_RUN,
-                              Permission.ENDPOINT_READ, Permission.ENDPOINT_COLLECT, Permission.COLLECTION_READ}),
+                              Permission.ENDPOINT_READ, Permission.ENDPOINT_COLLECT, Permission.COLLECTION_READ, Permission.CASE_EXPORT}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
                            Permission.AUDIT_VERIFY, Permission.AUDIT_READ, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
                            Permission.LICENSE_MANAGE, Permission.SELF_SERVICE, Permission.LEGAL_HOLD_READ, Permission.LEGAL_HOLD_MANAGE,

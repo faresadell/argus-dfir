@@ -171,6 +171,31 @@ class CliAuth(unittest.TestCase):
         for value in ("alice", "bob", "root.admin", PW, token, str(self.tmp)):
             self.assertNotIn(value, out)
 
+    def test_case_export_writes_a_verifiable_bundle(self):
+        from argus_core import export as X
+        self.setup_users()
+        key = self.tmp / "export.pem"
+        fp = X.keygen(str(key))
+        rc, out, err = self.cli("case-create", "--name", "exported", session=self.sess("alice"))
+        self.assertEqual(rc, 0, err)
+        case = json.loads(out)["id"]
+        rc, out, err = self.cli("case-export", "--case", case, "--out", str(self.tmp / "b.zip"), session=self.sess("alice"))
+        self.assertNotEqual(rc, 0)                         # no key configured: refused, nothing written
+        self.assertFalse((self.tmp / "b.zip").exists())
+        env = {"ARGUS_EXPORT_SIGNING_KEY_FILE": str(key)}
+        rc, out, err = self.cli("case-export", "--case", case, "--out", str(self.tmp / "b.zip"), session=self.sess("alice"), env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["fingerprint_sha256"], fp)
+        self.assertEqual(stat.S_IMODE(os.stat(self.tmp / "b.zip").st_mode), 0o600)
+        self.assertTrue(X.verify((self.tmp / "b.zip").read_bytes(), expected_fingerprint=fp)["ok"])
+        rc, out, err = self.cli("case-export", "--case", case, "--out", str(self.tmp / "b.zip"), session=self.sess("alice"), env=env)
+        self.assertNotEqual(rc, 0)                         # never overwrites
+        rc, out, err = self.cli("case-export", "--case", case, "--out", str(self.tmp / "c.zip"), session=self.sess("bob"), env=env)
+        self.assertNotEqual(rc, 0)                         # not a member
+        p = subprocess.run([sys.executable, "-P", "-m", "argus_core.export", "verify", str(self.tmp / "b.zip"), "--fingerprint", fp],
+                           capture_output=True, text=True, env={**self.base})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_passwd_flow(self):
         self.setup_users()
         a = self.sess("alice")
