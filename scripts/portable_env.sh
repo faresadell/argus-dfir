@@ -43,10 +43,19 @@ repro)
   docker image inspect "$image" >/dev/null 2>&1 || { echo "FAIL: image $image not built; run: $0 build" >&2; exit 1; }
   [ -z "$(git -C "$repo" status --porcelain)" ] || { echo "FAIL: the working tree is not clean; repro checks committed content" >&2; exit 1; }
   head=$(git -C "$repo" rev-parse HEAD)
+  # The checkout is owned by the host user, not by root in the container: git refuses such a repository unless it is named in
+  # safe.directory. A local-path clone strips -c and GIT_CONFIG_COUNT from upload-pack, so the exception lives in a global config file on the
+  # container's tmpfs (GIT_CONFIG_GLOBAL). It names /repo and /repo/.git (which upload-pack opens) only.
   docker run --rm --network none --read-only --tmpfs /work:exec --tmpfs /tmp:exec --cap-drop ALL --cap-add SYS_ADMIN \
     --security-opt no-new-privileges --security-opt apparmor=unconfined -e GIT_OPTIONAL_LOCKS=0 \
+    -e GIT_CONFIG_GLOBAL=/work/.gitconfig \
     -v "$repo:/repo:ro" -v "$PWD/env:/envspec:ro" "$image" sh -c 'set -e
-      git -c safe.directory="*" clone -q /repo /work/src && cd /work/src && git checkout -q --detach '"$head"'
+      git config --file /work/.gitconfig --add safe.directory /repo
+      git config --file /work/.gitconfig --add safe.directory /repo/.git
+      git clone -q /repo /work/src
+      cd /work/src
+      git checkout -q --detach '"$head"'
+      [ "$(git rev-parse HEAD)" = '"$head"' ]
       python3 -I -B scripts/run_capability_tests.py --require-clean > /work/run.log 2>&1 || { tail -40 /work/run.log; echo "FAIL: capability tests did not all pass inside the container"; exit 1; }
       tail -1 /work/run.log
       python3 -I -B scripts/capability_registry.py record-probe
