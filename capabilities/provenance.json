@@ -1,172 +1,172 @@
 {
  "dirty_paths": [],
  "note": "volatile facts about the evidence run; not covered by evidence_sha256",
- "platform": "Linux-6.18.44-fc-v165-x86_64-with-glibc2.39",
- "python": "3.13.16",
+ "platform": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
+ "python": "3.13.18",
  "require_clean": true,
- "run_at": "2026-10-27T18:52:42Z",
+ "run_at": "2026-12-05T05:28:08Z",
  "schema": 1,
- "source_commit": "11086d4868f8b34489d238e54f3b559f32a1d2bb",
+ "source_commit": "7c32318d08c107546e2896707fafe1d4553362ec",
  "tests": {
   "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_corrupt_file_is_reported_as_failed_not_clean": {
    "detail": "",
-   "seconds": 0.17
+   "seconds": 0.117
   },
   "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_jpeg_metadata_matches_what_was_written": {
    "detail": "",
-   "seconds": 0.216
+   "seconds": 0.135
   },
   "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_parse_caps_observation_count_and_value_size": {
    "detail": "",
-   "seconds": 0.043
+   "seconds": 0.012
   },
   "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_parse_rejects_non_json_and_unexpected_shapes": {
    "detail": "",
-   "seconds": 0.001
+   "seconds": 0.0
   },
   "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_png_and_pdf": {
    "detail": "",
-   "seconds": 0.372
+   "seconds": 0.264
   },
   "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_unrecognised_content_is_an_error": {
    "detail": "",
-   "seconds": 0.272
+   "seconds": 0.117
   },
   "tests/integration/test_fls_states_real.py::RealStates::test_a_name_ending_in_deleted_is_not_silently_read_as_deleted": {
    "detail": "",
-   "seconds": 0.084
+   "seconds": 0.042
   },
   "tests/integration/test_fls_states_real.py::RealStates::test_states_on_ext2_ext3_ext4_match_the_tool_output": {
    "detail": "",
-   "seconds": 0.083
+   "seconds": 0.032
   },
   "tests/integration/test_mmls_real.py::MmlsReal::test_a_fatal_tool_error_fails_the_run_and_stores_nothing": {
    "detail": "",
-   "seconds": 0.009
+   "seconds": 0.006
   },
   "tests/integration/test_mmls_real.py::MmlsReal::test_extended_partition_is_listed_but_marked_not_independently_validated": {
    "detail": "",
-   "seconds": 0.009
+   "seconds": 0.007
   },
   "tests/integration/test_mmls_real.py::MmlsReal::test_fresh_tool_output_equals_the_recorded_output_for_every_recorded_image": {
    "detail": "",
-   "seconds": 0.077
+   "seconds": 0.055
   },
   "tests/integration/test_mmls_real.py::MmlsReal::test_healthy_two_partition_disk": {
    "detail": "",
-   "seconds": 0.013
+   "seconds": 0.009
   },
   "tests/integration/test_mmls_real.py::MmlsReal::test_overlapping_partitions_exit_zero_silently_and_are_flagged_uncertain": {
    "detail": "",
-   "seconds": 0.008
+   "seconds": 0.007
   },
   "tests/integration/test_mmls_real.py::MmlsReal::test_partition_beyond_the_end_of_a_truncated_image_is_listed_and_flagged": {
    "detail": "",
-   "seconds": 0.008
+   "seconds": 0.007
   },
   "tests/integration/test_partition_real.py::PartitionReal::test_a_filesystem_larger_than_its_partition_is_listed_but_flagged": {
    "detail": "",
-   "seconds": 0.036
+   "seconds": 0.019
   },
   "tests/integration/test_partition_real.py::PartitionReal::test_fls_offset_is_counted_in_512_byte_sectors_and_equals_the_bounded_view": {
    "detail": "",
-   "seconds": 0.169
+   "seconds": 0.062
   },
   "tests/integration/test_partition_real.py::PartitionReal::test_known_entries_of_each_filesystem_type_inside_a_partition": {
    "detail": "",
-   "seconds": 0.157
+   "seconds": 0.056
   },
   "tests/integration/test_partition_real.py::PartitionReal::test_real_layouts_that_must_be_refused": {
    "detail": "",
-   "seconds": 0.002
+   "seconds": 0.001
   },
   "tests/integration/test_partition_real.py::PartitionReal::test_the_view_is_exactly_the_partition_bytes_read_only_and_the_evidence_is_untouched": {
    "detail": "",
-   "seconds": 0.136
+   "seconds": 0.039
   },
   "tests/integration/test_partition_real.py::PartitionReal::test_two_partitions_give_two_distinct_listings": {
    "detail": "",
-   "seconds": 0.091
+   "seconds": 0.037
   },
   "tests/integration/test_qpdf_real.py::QpdfReal::test_encrypted_and_hostile_inputs_fail_honestly": {
    "detail": "",
-   "seconds": 0.081
+   "seconds": 0.034
   },
   "tests/integration/test_qpdf_real.py::QpdfReal::test_live_run_parses_and_preserves_the_stated_zone": {
    "detail": "",
-   "seconds": 0.025
+   "seconds": 0.005
   },
   "tests/integration/test_qpdf_real.py::QpdfReal::test_recorded_real_fixtures_still_match_the_installed_qpdf": {
    "detail": "",
-   "seconds": 0.141
+   "seconds": 0.036
   },
   "tests/integration/test_sleuthkit_quality.py::Quality::test_a_zeroed_directory_block_exits_0_silently_and_the_inode_check_catches_it": {
    "detail": "",
-   "seconds": 0.015
+   "seconds": 0.007
   },
   "tests/integration/test_sleuthkit_quality.py::Quality::test_a_zeroed_root_directory_lists_nothing_with_exit_0": {
    "detail": "",
-   "seconds": 0.014
+   "seconds": 0.006
   },
   "tests/integration/test_sleuthkit_quality.py::Quality::test_corruption_that_neither_the_tool_nor_the_checks_can_see_stays_invisible": {
    "detail": "",
-   "seconds": 0.014
+   "seconds": 0.007
   },
   "tests/integration/test_sleuthkit_quality.py::Quality::test_garbage_in_a_directory_block_is_caught_the_same_way": {
    "detail": "",
-   "seconds": 0.014
+   "seconds": 0.008
   },
   "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_a_filesystem_with_more_entries_than_the_cap_is_flagged_truncated_by_the_real_tool_output": {
    "detail": "",
-   "seconds": 10.242
+   "seconds": 4.39
   },
   "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_hostile_inputs_fail_honestly": {
    "detail": "",
-   "seconds": 0.072
+   "seconds": 0.032
   },
   "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_live_run_parses_through_the_adapter_and_is_network_isolated": {
    "detail": "",
-   "seconds": 0.037
+   "seconds": 0.016
   },
   "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_recorded_real_fixtures_still_match_the_installed_tool": {
    "detail": "",
-   "seconds": 0.607
+   "seconds": 0.236
   },
   "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_the_tool_never_modifies_the_image": {
    "detail": "",
-   "seconds": 0.065
+   "seconds": 0.022
   },
   "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_exiftool": {
    "detail": "",
-   "seconds": 0.004
+   "seconds": 0.001
   },
   "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_qpdf": {
    "detail": "",
-   "seconds": 0.004
+   "seconds": 0.001
   },
   "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_sleuthkit": {
    "detail": "",
-   "seconds": 0.296
+   "seconds": 0.114
   },
   "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_sleuthkit_fls_partition": {
    "detail": "",
-   "seconds": 0.022
+   "seconds": 0.011
   },
   "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_sleuthkit_mmls": {
    "detail": "",
-   "seconds": 0.005
+   "seconds": 0.002
   },
   "tests/unit/test_mmls_adapter.py::Normalizer::test_real_two_partition_table_yields_two_disk_partitions_and_nothing_for_meta_or_unallocated": {
    "detail": "",
-   "seconds": 0.001
+   "seconds": 0.0
   },
   "tests/unit/test_mmls_adapter.py::Parsing::test_real_outputs_parse_and_rows_are_sequential": {
    "detail": "",
-   "seconds": 0.002
+   "seconds": 0.001
   },
   "tests/unit/test_mmls_adapter.py::Parsing::test_synthetic_malformed_outputs_are_rejected": {
    "detail": "",
-   "seconds": 0.001
+   "seconds": 0.0
   },
   "tests/unit/test_mmls_adapter.py::QualityLogic::test_consistent_table_has_no_issue_detected_and_never_verified": {
    "detail": "",
@@ -206,7 +206,7 @@
   },
   "tests/unit/test_sleuthkit_adapter.py::Normalizer::test_real_basic_image": {
    "detail": "",
-   "seconds": 0.002
+   "seconds": 0.001
   },
   "tests/unit/test_sleuthkit_adapter.py::Parsing::test_real_errors_fail_honestly": {
    "detail": "",
@@ -214,11 +214,11 @@
   },
   "tests/unit/test_sleuthkit_adapter.py::Parsing::test_real_listing_basic_image": {
    "detail": "",
-   "seconds": 0.001
+   "seconds": 0.0
   },
   "tests/unit/test_sleuthkit_adapter.py::Parsing::test_real_weird_names": {
    "detail": "",
-   "seconds": 0.001
+   "seconds": 0.0
   },
   "tests/unit/test_sleuthkit_adapter.py::Parsing::test_synthetic_a_hostile_name_cannot_forge_fixed_fields": {
    "detail": "",
@@ -226,7 +226,7 @@
   },
   "tests/unit/test_sleuthkit_adapter.py::Parsing::test_synthetic_entry_cap_is_flagged_and_remaining_lines_are_still_validated": {
    "detail": "",
-   "seconds": 0.484
+   "seconds": 0.263
   },
   "tests/unit/test_sleuthkit_adapter.py::Parsing::test_synthetic_malformed_output_is_rejected_whole": {
    "detail": "",
@@ -238,7 +238,7 @@
   },
   "tests/unit/test_sleuthkit_adapter.py::QualityLogic::test_superblock_inspection_never_raises_on_hostile_files": {
    "detail": "",
-   "seconds": 0.01
+   "seconds": 0.001
   }
  },
  "tree_clean_at_start": true

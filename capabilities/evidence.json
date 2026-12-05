@@ -13,9 +13,9 @@
     "symbols:packages/core/argus_core/graph/normalize.py[SleuthKitFlsNormalizer]": "8e44c04c065e1bbca0ca4beb313c76cf1bae6d37c5831784522c10b72a34601c"
    },
    "descriptor": "3fe946acf2827cf0bce10263c29dec78d5faa956257fcb20f0cfa057680ab896",
-   "fixtures": "80ec922b2c383a0ddfb5de5bfde4eff40084d1b82f65247728e0e9bf16229550",
+   "fixtures": "9b5d0395b68f64ee6143516cb19fdb5cadd993f1e2bf7d039a66bd23fa17bc98",
    "golden": "98054c63b0cb104959ccd4fab9e42cc416c85184006f3780479b5c1eb9b58587",
-   "test_code": "9c1fc1dac7a3556dd3954ce66cf71f025fbbb86ef8552696b44bd509db33ee12"
+   "test_code": "faae3f0be5eecd6a936faf637c152810a7f27727aca1741402ea5302418ba0f3"
   },
   "disk.sleuthkit_fls_partition.listing": {
    "dependencies": {
@@ -32,9 +32,9 @@
     "symbols:packages/core/argus_core/graph/normalize.py[SleuthKitFlsPartitionNormalizer]": "674883750fe01135d757470c743d6a742a272ae9a41b49f1a2bac18e857b06af"
    },
    "descriptor": "a08207465040a287aa12f252771b3f8b9679754042f0fb810580062edafe00b4",
-   "fixtures": "80ec922b2c383a0ddfb5de5bfde4eff40084d1b82f65247728e0e9bf16229550",
+   "fixtures": "9b5d0395b68f64ee6143516cb19fdb5cadd993f1e2bf7d039a66bd23fa17bc98",
    "golden": "99bcc1434e349ea4a51b7d63416a368593e29cdfd2b7bc7707b1de4c38dfb562",
-   "test_code": "c072c7a57ad36911c7dfa9635dac8bba472bb303c1294b45e53fe74c1f60831a"
+   "test_code": "3ff33190d319949df82327c234fb8f89932e9658acd198a53be3ea738f457a7f"
   },
   "disk.sleuthkit_mmls.mbr_table": {
    "dependencies": {
@@ -52,7 +52,7 @@
    "descriptor": "9dda6a91c62c9e2cb52832e9ba082431c936e4e975959afeb64a9fb75c096317",
    "fixtures": "279d8ba88f830d9b5687f20df591a2827e440f78223bdd731bcbc1dd78ae8a7f",
    "golden": "30e881c3d176c694cbf5a17a73cd6ac1d9a587e863947083040e991168bdd7fb",
-   "test_code": "3744df7ad905e8882365cfc182082cc76886149787866942c07aef73c5bc669d"
+   "test_code": "4c231af7ef56580d28691f0d56b7e57368c949782405f3d94aa041adfed85e85"
   },
   "metadata.exiftool.extract": {
    "dependencies": {
@@ -69,7 +69,7 @@
    "descriptor": "ceb515572c0cc577d85beeb80d3bc4dfe0db719198ef723ba1a7c019cbf87f05",
    "fixtures": "f28846fac7f1bbdc161dbb0d4305c35123c979f6f2ee224db8f495db3a56f3a2",
    "golden": "fba03259c1ced4bd2eec302182b1cfb2262661d62b7b4d0cc832961d175d8d2e",
-   "test_code": "828ca02f1798dd4fef4ce3507c6f79bc6108f45b20873c8b0b0089fd253feba4"
+   "test_code": "d6eaa0d8007b932e39a32e47d2079e3dfb958425832755b73285dafe1e47dbe0"
   },
   "structure.qpdf.json": {
    "dependencies": {
@@ -86,7 +86,7 @@
    "descriptor": "99a96cc8965583132e57b0453ccba8cffe697d73085b5ff9b91feb9577441f2a",
    "fixtures": "a21290d98b708dd09d4241526645d0f4fc22e110598a8249f93a540554beeeff",
    "golden": "75cb50af66f29f14d9d743605050593455cd47a95b7c5518587e1ae684e86f0c",
-   "test_code": "cb7c8ce63df0416b49aaa9c85b0bd7bfa6c9301b00d43df4ba7fb5577cf01db6"
+   "test_code": "0cfcb81958fa8b27896b8d1ad82fabe59b87d98ce8a35c3c16820459b1a79461"
   }
  },
  "environment": {
