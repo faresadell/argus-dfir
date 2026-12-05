@@ -13,8 +13,9 @@ Status legend:
 - **B**: blocked, with the blocker named.
 - **SV**: needs security validation.
 - **LR**: needs commercial or legal review.
+- **D**: deferred by an explicit owner decision (recorded in the row); not a launch blocker.
 
-ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with an accepted external resolution path.
+ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B with an accepted external resolution path.
 
 ## 1. Evidence, integrity, isolation
 
@@ -120,7 +121,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | Deny-by-default RBAC, separation of duties (admin/examiner), case membership | V | `auth.py` | More roles (viewer, lead, responder, hunter) are missing (L1) |
 | MFA (TOTP + recovery codes) | V | `mfa.py`, `session_auth.py`, migration 0017, docs/MFA_SSO.md, tests/unit/test_mfa.py, tests/api/test_api_mfa_sso.py, console e2e | No policy that forces a factor on a role; no WebAuthn; no QR code on setup |
 | SSO (OIDC code flow + PKCE, admin-linked accounts, local roles) | P | `oidc.py`, `service_identity.py`, console `/auth/oidc/callback` | Tested against a loopback test provider only. A real IdP test is **B** (needs a customer or dev tenant). No SAML, no SCIM |
-| Organizations / multi-tenancy | M | — | L1b: `org_id` on cases. Deployment-per-customer is the default isolation model. |
+| Organizations / multi-tenancy | D | — | **Decided (owner, 2026-12): one install per customer.** Isolation is the deployment boundary; in-instance organisations are deferred and the `orgs` feature flag grants nothing yet. |
 | Tamper-evident audit + export | V | hash chain, `/v1/audit/events`, signed case export with a standalone verifier (docs/EXPORT.md) | Trusted timestamps; HSM/KMS-held signing key |
 | Retention, legal hold, two-person disposal with certificate | V | `service_retention.py`, migration 0014, docs/RETENTION.md | Media sanitisation and backup expiry are operator duties (documented) |
 | Backup / restore | V | `deploy/docker/backup.sh`, `deploy/docker/restore_drill.sh` (seed, back up, destroy, restore, re-verify; corruption self-test) | PITR/WAL archiving; restore across PostgreSQL major versions |
@@ -132,7 +133,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | Capability | Status | Gap |
 |---|---|---|
 | Signed offline licence, editions, seats, entitlements, 7-day trial, expiry → read-only | V | L1 done: docs/LICENSING.md; unit, API, PG and web e2e tests. A vendor production key is the owner's action. |
-| Billing (Stripe/Paddle), modular, vendor-side | M | L7: provider interface + webhook signature verification. Live keys are **B** (the owner's account). |
+| Billing (Paddle), modular, vendor-side | V | L7e done: `services/billing` (Paddle signature verification checked against the official SDK's test vector, append-only idempotent ledger, licences issued only from the price map), docs/BILLING.md, tests/billing. Automated licence delivery to customers is not built. The Paddle account, live secrets and the vendor key are **B**; terms of sale are **LR**. |
 | Website (product, pricing, downloads, docs, legal) | M | L7. Claims are generated from this ledger. Privacy and terms texts are **LR**. |
 | Desktop apps (Windows, macOS, Linux) | M | L7. Linux builds here. Windows/macOS code signing is **B** (certificates are the owner's). |
 
@@ -168,7 +169,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 4. **L4** Endpoints: enrollment, collectors, signed jobs, and approved actions through the L2 approval model.
 5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts. **Done** (offline exports). **L5b**: email (EML/MBOX) and VPN, firewall, DNS and proxy logs.
 6. **L6** (done: manager review, explanation records, verified/inferred labels; dynamic-analysis VM interface not built, see INVESTIGATION_MANAGER.md) Investigation manager (coverage and missing evidence), unified graph labels, explanation records, dynamic-analysis VM backend interface.
-7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md). **L7b done**: restore drill (docs/DOCKER.md) and SBOM (docs/SBOM.md). **L7c done**: support bundle without evidence (docs/SUPPORT_BUNDLE.md). **L7d done**: signed case export (docs/EXPORT.md) and a gating PostgreSQL CI job.
+7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md). **L7b done**: restore drill (docs/DOCKER.md) and SBOM (docs/SBOM.md). **L7c done**: support bundle without evidence (docs/SUPPORT_BUNDLE.md). **L7d done**: signed case export (docs/EXPORT.md) and a gating PostgreSQL CI job. **L7e done**: Paddle billing webhooks and licence issuance (docs/BILLING.md). Organisations: deferred by decision (one install per customer).
 
 Decisions:
 - **Deployment-per-customer** is the primary tenancy model: self-hosted, or a dedicated cloud instance. It is the strongest separation for

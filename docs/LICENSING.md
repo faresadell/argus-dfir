@@ -12,7 +12,9 @@ disagree. A UI that hides a button is never the control.
 | `individual` | dfir, malware, reporting, incident_response, threat_hunting | 1 | unlimited |
 | `professional` | individual + endpoints, cloud_logs, api, branding | 1 | unlimited |
 | `team` | professional + multi_user | 10 | unlimited |
-| `enterprise` | all, including sso and orgs | as licensed | unlimited |
+| `enterprise` | all, including sso and orgs¹ | as licensed | unlimited |
+
+¹ `orgs` grants nothing yet. The owner chose one install per customer (2026-12); in-instance organisations are deferred.
 
 A licence may override `features`, `seats` and `max_cases` within these vocabularies; the signature covers every field.
 Administrators never use a seat. The trial lasts **at most 7 days**. The verifier rejects a longer trial even when it is correctly signed.
@@ -79,3 +81,8 @@ and no payment data. The vendor service is part of L7 (docs/LAUNCH_PROGRAM.md).
 - `tests/security/test_authorization.py`: the role matrix includes `license_status` (everyone) and `install_license` (admin).
 - `tests/integration/test_postgres_migrations.py`: migration 0012 on PostgreSQL 16, with append-only triggers and checks.
 - Web e2e: the licence page renders the server's real state.
+
+## Paid licences from billing
+
+Paid licences can be issued automatically from Paddle subscriptions by the vendor billing service (docs/BILLING.md). It uses the same
+format and the same vendor key, and it never issues `trial` licences.

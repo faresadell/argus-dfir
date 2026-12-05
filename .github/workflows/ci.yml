@@ -47,6 +47,7 @@ jobs:
           python3 -I -m unittest discover -s tests/api -p "test_api_support_bundle.py"
           python3 -I -m unittest discover -s tests/api -p "test_api_case_export.py"
           python3 -I -m unittest discover -s tests/unit -p "test_export.py"
+          python3 -I -m unittest discover -s tests/billing -p "test_billing.py"
           python3 -I -m unittest discover -s tests/unit -p "test_sbom.py"
           python3 -I -m unittest discover -s tests/integration -p "test_engine_cloud.py"
           python3 -I -m unittest discover -s tests/integration -p "test_engine_sigma.py"
