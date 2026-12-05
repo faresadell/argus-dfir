@@ -1,0 +1,8 @@
+# Fixture builders the mapped capability tests need (the same versions as env/rootfs.lock.json "thirdparty"). Installed with --require-hashes:
+# pip refuses any file whose sha256 differs. The hashes are those of the wheels published on PyPI.
+charset-normalizer==3.5.1 \
+    --hash=sha256:62b55f6722735a6c472f88361cde6640608773d9443cebdbb51abf436a1fcdd3
+pillow==12.3.0 \
+    --hash=sha256:0847a763afefb695bc912d7c131e7e0632d4edc1d8698f58ddabec8e46b8b6d3
+reportlab==5.0.1 \
+    --hash=sha256:1c36e6bb0e71780c72331eba60da7f602e8d4389a8723825af71342e49d791e8
