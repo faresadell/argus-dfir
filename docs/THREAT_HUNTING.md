@@ -29,14 +29,18 @@ A hunt **does not load** in either of these cases:
 - a positive example does not match, or a negative example does;
 - the file has a missing or unknown key.
 
-The shipped library has 9 hunts:
+The shipped library has 13 hunts:
 
 | Id | Title | ATT&CK |
 |---|---|---|
 | `account_created` | Local account created | T1136.001 |
+| `cloud_logging_disabled` | Cloud audit logging changed or disabled | T1562.008 |
+| `cloud_privilege_grant` | Cloud privilege, credential or role grant | T1098 |
+| `cloud_signin_no_mfa` | Cloud or identity-provider sign-in without MFA | T1078.004 |
 | `known_tool_execution` | Execution of dual-use or offensive tools (Prefetch) | T1569.002, T1003, T1567 |
 | `log_cleared` | Windows event log cleared | T1070.001 |
 | `logon_after_failures` | Successful logon after repeated failures | T1110 |
+| `mail_forwarding_rule` | Mailbox forwarding or redirect configured | T1114.003 |
 | `risky_downloads` | Browser download of executable or script files | T1105 |
 | `service_user_writable` | Service installed from a user-writable location | T1543.003 |
 | `sigma_high` | High or critical Sigma detections | T1059 |
@@ -134,7 +138,7 @@ At most 2,000 matches are stored per run. `truncated` says whether more were fou
 
 ## What this does not do
 
-- It does not query endpoints live or hunt in cloud logs that were not ingested (cloud and identity logs are planned for L5).
+- It does not query endpoints live, and it hunts only in cloud and identity logs that were ingested as evidence and analysed (`docs/CLOUD_FORENSICS.md`); it never calls a cloud API.
 - It does not run online threat-intelligence lookups or enrichment. Adding them needs an explicit opt-in design that never sends evidence
   out.
 - Hunt false-positive and false-negative rates are not measured, because no labelled corpus exists. Library hunts are checked only

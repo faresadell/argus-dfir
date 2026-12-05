@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional
 
 from ..auth import Permission
 from ..errors import AuthorizationError, EvidenceIntegrityError, NotFoundError, QueueFullError, ToolUnavailableError, ValidationError
-from .classify import DOCUMENT_TYPES, EVIDENCE_TYPES, LINUX_TYPES, WINDOWS_TYPES
+from .classify import CLOUD_TYPES, DOCUMENT_TYPES, EVIDENCE_TYPES, LINUX_TYPES, WINDOWS_TYPES
 from .agents import Agent, AgentRegistry, AgentSpec, CapabilitySpec
 from .contracts import SHUTDOWN_REASON, ExecutionContext, Task, TaskCancelled, TaskRejected, TaskTimedOut, ToolFailed, ToolUnavailable, TransientError
 from .results import EvidenceRef, Result
@@ -408,7 +408,7 @@ class EvidenceAgent(Agent):
             out = ctx.tools.invoke("evidence.classify", {"evidence_id": ev}).output
             ref = EvidenceRef(ev, out["evidence_sha256"])
             r = Result("ok", f"Signature classification: {out['evidence_type']}", output={"evidence_type": out["evidence_type"], "signature": out["signature"],
-                                                                                         "detail": out["detail"], "family": "windows_artifact" if out["evidence_type"] in WINDOWS_TYPES else "document" if out["evidence_type"] in DOCUMENT_TYPES else "linux_artifact" if out["evidence_type"] in LINUX_TYPES else out["evidence_type"]},
+                                                                                         "detail": out["detail"], "family": "windows_artifact" if out["evidence_type"] in WINDOWS_TYPES else "document" if out["evidence_type"] in DOCUMENT_TYPES else "linux_artifact" if out["evidence_type"] in LINUX_TYPES else "cloud_log" if out["evidence_type"] in CLOUD_TYPES else out["evidence_type"]},
                        evidence_refs=[ref])
             r.observation(f"evidence signature: {out['evidence_type']} ({out['signature']})", basis=[ref],
                           data={"detail": out["detail"], "bytes_read": out["bytes_read"], "size_bytes": out["size_bytes"]})
@@ -582,6 +582,8 @@ def default_engine(svc: Any) -> tuple:
     register_linux_tools(tools, svc)
     from .recovery import register_recovery_tools
     register_recovery_tools(tools, svc)
+    from .cloudagents import register_cloud_tools
+    register_cloud_tools(tools, svc)
     agents = AgentRegistry()
     agents.register(EvidenceAgent())
     agents.register(AnalysisAgent(svc, tools))
@@ -615,4 +617,6 @@ def default_engine(svc: Any) -> tuple:
     agents.register(DocumentAgent(tools))
     from .linuxagents import LinuxArtifactsAgent
     agents.register(LinuxArtifactsAgent(tools))
+    from .cloudagents import CloudLogAgent
+    agents.register(CloudLogAgent(tools))
     return agents, tools

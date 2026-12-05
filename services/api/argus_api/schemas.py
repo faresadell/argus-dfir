@@ -556,7 +556,7 @@ class EngineTaskIn(In):
 
 
 class EngineRequestIn(In):
-    tasks: list[EngineTaskIn] = Field(min_length=1, max_length=64)
+    tasks: list[EngineTaskIn] = Field(min_length=1, max_length=72)
     evidence_ids: list[str] = Field(default_factory=list, max_length=256, description="Evidence of THIS case the tasks may touch (the scope)")
     targets: list[str] = Field(default_factory=list, max_length=64, description="Authorised network/web targets for intrusive tools (exact host/origin or CIDR)")
     authorize_intrusive: bool = False

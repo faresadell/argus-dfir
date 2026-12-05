@@ -105,7 +105,8 @@ class QueryLanguage(unittest.TestCase):
 class Library(unittest.TestCase):
     def test_every_shipped_hunt_validates_with_its_examples(self):
         lib = H.load_library()
-        self.assertGreaterEqual(len(lib), 9)
+        self.assertGreaterEqual(len(lib), 13)
+        self.assertLessEqual({"cloud_logging_disabled", "cloud_signin_no_mfa", "mail_forwarding_rule", "cloud_privilege_grant"}, set(lib))
         for hid, e in lib.items():
             self.assertRegex(e["sha256"], r"^[0-9a-f]{64}$")
             self.assertTrue(e["hunt"]["attack"], hid)

@@ -43,9 +43,9 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | PCAP (native + tshark) | I | `parsers/pcap.py`, `netanalysis.py` | tshark (GPL) redistribution is LR |
 | Executables: PE/ELF, capa, FLOSS, YARA, ATT&CK mapping | V | `parsers/executable.py`, `engine/flare.py`, `malware.py` | No malware corpus, so false negatives are unmeasured |
 | Documents (PDF/qpdf, ExifTool) | V | `docagents.py`, `analysis/qpdf.py` | — |
-| Email (EML/MBOX) | M | — | L5 |
-| Cloud and identity logs (CloudTrail, Azure Activity, M365 UAL, Entra sign-ins, GCP audit) | M | — | L5 |
-| VPN, firewall, DNS, proxy logs | M | — | L5 |
+| Email (EML/MBOX) | M | — | L5b |
+| Cloud and identity logs (CloudTrail, GCP audit, Google Workspace, Okta, Entra sign-in and audit, Azure Activity, M365 UAL) | I (synthetic fixtures in each documented export shape) | `parsers/cloudlogs.py`, `cloudagents.py`, `docs/CLOUD_FORENSICS.md` | Offline exports only (no live API connectors: they need a credential vault); real-tenant export validation missing |
+| VPN, firewall, DNS, proxy logs | M | — | L5b |
 
 ## 3. Investigation engine and agents
 
@@ -53,7 +53,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 |---|---|---|---|
 | Deterministic engine: policy, scheduler, retries, cancellation, hash-chained task events | V | `engine/runtime.py`, `policy.py`, `orchestrator.py` | — |
 | Agent contract (capabilities, JSON schemas, permissions, concurrency) | V | `engine/agents.py` | — |
-| Specialist agents: integrity, malware, disk, Windows, Linux, network, memory, documents, timeline, correlation, reporting | I | `builtin.py`, `winagents.py`, `linuxagents.py`, `malware.py`, `flare.py`, `memanalysis.py`, `netanalysis.py`, `timeline.py`, `correlate.py`, `report.py` | Agents for threat intel, IR, hunting, endpoint and cloud are missing |
+| Specialist agents: integrity, malware, disk, Windows, Linux, network, memory, documents, timeline, correlation, reporting | I | `builtin.py`, `winagents.py`, `linuxagents.py`, `malware.py`, `flare.py`, `memanalysis.py`, `netanalysis.py`, `timeline.py`, `correlate.py`, `report.py` | Cloud log agent added (L5). Agents for threat intel, IR, hunting and endpoint are missing |
 | Investigation planning by content classification | V | `engine/investigate.py`, `classify.py` | Coverage report and missing-evidence detection are missing (L6) |
 | Investigation Manager agent (plan, monitor, coverage, consolidation) | P | `investigate.py` plans; there is no manager review loop | L6 |
 | AI interpretation clearly separated (`ai_assisted` agents may only produce hypotheses) | I | `AgentSpec.ai_assisted`, `results.py` | No LLM provider is integrated; off by default (decision) |
@@ -156,7 +156,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 
 | Playbook | Status | Gap |
 |---|---|---|
-| Ransomware, account compromise, malware, network intrusion, endpoint investigation, containment and recovery | V as response workflows (validation, approvals, closing, report tested through the API) | Endpoint file collection is available (L4) as a separate request; playbook tasks do not trigger it automatically. Cloud steps wait for L5. Containment steps stay guided manual steps, and the playbook says so |
+| Ransomware, account compromise, malware, network intrusion, endpoint investigation, containment and recovery | V as response workflows (validation, approvals, closing, report tested through the API) | Endpoint file collection is available (L4) as a separate request; playbook tasks do not trigger it automatically. Cloud logs can be analysed as evidence (L5); playbook tasks do not start that analysis automatically. Containment steps stay guided manual steps, and the playbook says so |
 | Threat hunting | V for hunts over recorded data (library, query and IOC hunts; web e2e) | A hunt covers what was ingested and investigated. Endpoint data reaches a hunt by collecting it (L4) and investigating it; hunts do not query endpoints live |
 
 ## Build order (dependency-aware)
@@ -165,7 +165,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 2. **L2** Incident response: incidents, playbooks, tasks, an approval model for actions, legal hold and retention.
 3. **L3** Threat hunting: hunts over the normalized artifacts, IOC sets, ATT&CK coverage.
 4. **L4** Endpoints: enrollment, collectors, signed jobs, and approved actions through the L2 approval model.
-5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts.
+5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts. **Done** (offline exports). **L5b**: email (EML/MBOX) and VPN, firewall, DNS and proxy logs.
 6. **L6** Investigation manager (coverage and missing evidence), unified graph labels, explanation records, dynamic-analysis VM backend interface.
 7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle.
 

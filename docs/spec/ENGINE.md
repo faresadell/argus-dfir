@@ -32,7 +32,7 @@ Not implemented (architecture only allows them): memory, network, malware, threa
 Dependent of a failed/timed-out/cancelled dependency -> `failed (dependency_failed)`. A false `condition` -> `cancelled (condition_not_met)`, its dependents `cancelled (dependency_skipped)`; skips do not fail the request.
 
 ## Limits (all enforced, tested)
-max 64 tasks/request; timeout <= 900 s (capability default applies); attempts <= 3 and <= the capability's own cap; retries only for errors marked retryable (`TransientError`), bounded backoff <= 2 s; `max_parallel` (<=16) running tasks per runner; per-agent `max_concurrency`; at most 8 executions may outlive their timeout (then no new task starts); request lease with renewal; `engine_run_pending` is bounded (<=100 requests) and exits.
+max 72 tasks/request; timeout <= 900 s (capability default applies); attempts <= 3 and <= the capability's own cap; retries only for errors marked retryable (`TransientError`), bounded backoff <= 2 s; `max_parallel` (<=16) running tasks per runner; per-agent `max_concurrency`; at most 8 executions may outlive their timeout (then no new task starts); request lease with renewal; `engine_run_pending` is bounded (<=100 requests) and exits.
 
 ## Permission model
 A tool call is allowed only if ALL hold (first failure is recorded as the reason): tool registered and available; agent declares `tool.invoke:<tool>` (or `tool.invoke:*`); the task's grant lists the tool; the grant holds every permission the tool requires and so does the agent; evidence parameters are in the task scope; an intrusive tool additionally needs `authorize_intrusive` with a reason AND every target parameter inside the request's `targets` (exact host/origin or CIDR; no wildcards, no suffix match, no DNS). Empty targets = no intrusive call can pass. Grants are fixed at planning from the request, default empty, and a requester can delegate only permissions it holds (`Permission` values from its roles). No intrusive tool is registered today; the mechanism is tested with a test tool only.
@@ -164,6 +164,8 @@ All of the following run through the same planner/runtime/authorization/audit/re
 ## Document metadata (Sprint 3, batch 1)
 
 `document.metadata` (in-process, <=64 MiB through the analysis gate) + `DocumentAgent` (`document.metadata.analyze`). One planner task per evidence item (`{p}.docmeta`, condition `family == document`; family covers `pdf`, `office_document`, `image`). The classifier now recognises an OOXML package by its first zip entry `[Content_Types].xml` (`office_document`); other zips stay `archive`.
+
+`cloud.audit_log` (in-process, <=64 MiB through the analysis gate, server-side `cloud_logs` entitlement check) + `CloudLogAgent` (`cloud.audit.analyze`). One planner task per evidence item (`{p}.cloud`, condition `family == cloud_log`; evidence type `cloud_audit_log`). Exported CloudTrail, GCP audit, Google Workspace, Okta, Entra sign-in/audit, Azure Activity and M365 UAL logs; offline only. See `docs/CLOUD_FORENSICS.md`.
 - PDF: header version, literal Info strings, dates, `%%EOF` count, counts of risky names (`/JavaScript /JS /OpenAction /AA /Launch /EmbeddedFile /URI /AcroForm /Encrypt /ObjStm ...`), URIs without query/fragment. Compressed object streams are NOT decompressed; the result warns when `/ObjStm` is present.
 - OOXML: core/app properties, macro project, macro-enabled content type, external relationships (attachedTemplate, oleObject, ...) with query strings removed, embeddings, ActiveX. Nothing is fetched or executed; zip entry count and per-part decompressed size are capped.
 - JPEG: EXIF make/model/software/times and GPS. Zone-less EXIF times are recorded as observations, never placed on the timeline.
@@ -176,7 +178,7 @@ All of the following run through the same planner/runtime/authorization/audit/re
 - Rules: `passwd_extra_uid0`, `passwd_inline_hash`, `passwd_odd_home`, `passwd_system_shell`; `cron_suspicious_command`; `history_{download_and_execute,encoded_payload,reverse_shell,anti_forensics,privilege_or_account_change,defense_evasion,persistence_edit}`. Command text is pattern-matched, never run; history can be edited and does not prove execution.
 - Secrets: password hashes are never returned; command text passes through `redact()` (passwords, tokens, Authorization headers, URL credentials AND URL query strings) and is truncated. An E2E asserts none of the fixture secrets reach the report (this caught a real leak of `?key=` query values, now fixed).
 - History times appear on the timeline only when the shell recorded them (`#epoch` / zsh extended). Validation: FIXTURE only.
-- Planner budget: `plan_investigation` refuses explicitly when the tasks exceed `MAX_TASKS_PER_REQUEST` (64) instead of truncating.
+- Planner budget: `plan_investigation` refuses explicitly when the tasks exceed `MAX_TASKS_PER_REQUEST` (72) instead of truncating.
 
 ## Deleted-file content triage (Sprint 3, batch 3)
 

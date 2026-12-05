@@ -17,7 +17,7 @@ from .agents import AgentRegistry
 from .tools import ToolRegistry
 from .tools import AVAILABLE, DEGRADED
 
-MAX_EVIDENCE = 3                       # up to 22 tasks per item (tshark/memory only while usable); plan_investigation refuses explicitly when the total would exceed MAX_TASKS_PER_REQUEST (64)
+MAX_EVIDENCE = 3                       # up to 23 tasks per item (tshark/memory only while usable); plan_investigation refuses explicitly when the total would exceed MAX_TASKS_PER_REQUEST (72)
 FLS_SLOTS = 4                          # partitions listed per disk image; more partitions are reported, not silently dropped (see `output.count`)
 # type -> (capability, tool, node suffix): single-task specialists on in-process parsers; planned only when agent and tool are usable now
 SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), ("sqlite_db", "browser.history.analyze", "browser.history", "browser"),
@@ -116,6 +116,13 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
             planned.append("linux.artifacts.analyze")
         elif i == 0:
             unplanned.append({"capability": "linux.artifacts.analyze", "reason": lx_why})
+        cl_why = _usable(agents, tools, "cloud.audit.analyze", "cloud.audit_log")             # ONE task per item for exported cloud/SaaS/identity audit logs (family == cloud_log)
+        if cl_why is None:
+            tasks.append(_task(f"{p}.cloud", "cloud.audit.analyze", ev, ["cloud.audit_log"], OPEN, depends_on=[f"{p}.classify"],
+                               condition={"node": f"{p}.classify", "path": "/output/family", "equals": "cloud_log"}))
+            planned.append("cloud.audit.analyze")
+        elif i == 0:
+            unplanned.append({"capability": "cloud.audit.analyze", "reason": cl_why})
         doc_why = _usable(agents, tools, "document.metadata.analyze", "document.metadata")      # ONE task per item for PDF/OOXML/JPEG metadata (family == document)
         if doc_why is None:
             tasks.append(_task(f"{p}.docmeta", "document.metadata.analyze", ev, ["document.metadata"], OPEN, depends_on=[f"{p}.classify"],
