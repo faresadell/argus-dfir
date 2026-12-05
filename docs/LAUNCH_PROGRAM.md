@@ -87,7 +87,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 
 | Capability | Status | Where / evidence | Gap |
 |---|---|---|---|
-| Hypothesis hunts from a library: validated at load against positive and negative examples, SHA-256 recorded, definition copied at creation | V | `hunting.py`, `deploy/hunts/` (9 hunts), `service_hunt.py`, docs/THREAT_HUNTING.md, tests/unit/test_hunting.py | Library is small; it grows with L4/L5 data types |
+| Hypothesis hunts from a library: validated at load against positive and negative examples, SHA-256 recorded, definition copied at creation | V | `hunting.py`, `deploy/hunts/` (9 hunts), `service_hunt.py`, docs/THREAT_HUNTING.md, tests/unit/test_hunting.py | Library is small; it grows with L5 data types |
 | Behavioural hunts: a bounded query language (12 operators, no regex, no code) over graph artefacts and engine findings, events and indicators | V | `validate_query`, `run_query` | Event coverage is the engine's recorded sample per evidence item, stated on every run |
 | IOC hunts: offline CSV, STIX 2.1 (simple equality patterns) and MISP import; unusable entries listed with reasons | V | `parse_iocs`, `run_iocs`, migration 0015 | Online enrichment is not built (needs an explicit opt-in design) |
 | Execution status, coverage and missing data: `no_data` is never reported as "no matches"; matches carry exact/text assurance | V | `execute`, `coverage`; web e2e step | — |
@@ -100,13 +100,17 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 
 ## 7. Endpoint investigation and live response (pre-launch scope)
 
-| Capability | Status | Gap |
-|---|---|---|
-| Offline endpoint artifact analysis (Windows/Linux artifacts uploaded as evidence) | I | — |
-| Endpoint enrollment, inventory, scoped credentials, revocation | M | L4 |
-| Remote collection jobs (predefined collectors only, no shell), status, cancel, timeout, audit | M | L4 |
-| Signed collector packages and updates | M | L4: Ed25519 manifest signing. The real signing key is the owner's (same rule as the release key). |
-| Endpoint isolation and other high-impact actions behind policy and two-person approval | P | Approval model is V (L2); action dispatch is L4 |
+| Capability | Status | Where / evidence | Gap |
+|---|---|---|---|
+| Offline endpoint artifact analysis (Windows/Linux artifacts uploaded as evidence) | I | engine adapters | — |
+| Endpoint enrollment: single-use expiring tokens (hash only), endpoint credentials (hash only), inventory, heartbeat, revocation | V | `fleet.py`, `service_fleet.py`, migration 0016, tests/unit/test_endpoints.py, tests/api/test_api_endpoints.py | Endpoints are global to the deployment (no per-team scoping until organisations land in L7) |
+| Governed collection: reviewed profiles only (file globs, no commands or free paths), per-file and total limits, approval for personal-data profiles (two-person rule), cancel, 24 h expiry, audit | V | `deploy/collectors/` (8 profiles), API and agent tests, web e2e step | Profiles are file collection only; registry hives, the systemd journal and locked Windows files are not collected (stated per profile) |
+| Signed jobs: Ed25519 over a canonical body naming the profile SHA-256; the agent pins the key at enrollment and refuses altered, misaddressed, expired or catalogue-mismatched jobs | V | `JobSigner`, agent `check_job`, test_07 in tests/api/test_api_endpoints.py | The job key is per deployment, created on first use (0600); key rotation is not built |
+| Collected files enter as evidence through the normal ingest path: declared hash checked, custody names endpoint, profile and source path; manifest compared with what arrived | V | `endpoint_upload`, `endpoint_complete` | — |
+| Reference agent: reads files only, no listening socket, no symlink following, private spool, HTTPS (HTTP only to loopback) | I | `apps/endpoint-agent/argus_endpoint.py`; exercised on Linux by the API test and web e2e | Tested on Linux only. Windows and macOS runs, service installation and packaged binaries are not done |
+| Signed agent packages and updates | M | — | Needs the owner's signing key (final signing phase), same rule as the release key |
+| Live response beyond file collection (process lists, memory acquisition) | M | — | Not built. There is deliberately no remote shell |
+| Endpoint isolation and other high-impact actions behind policy and two-person approval | P | Approval model is V (L2); `endpoint.action` is licensed but has no implementation | No action is dispatched to endpoints. Needs a reviewed, OS-specific design before it is built |
 
 ## 8. Enterprise
 
@@ -152,8 +156,8 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 
 | Playbook | Status | Gap |
 |---|---|---|
-| Ransomware, account compromise, malware, network intrusion, endpoint investigation, containment and recovery | V as response workflows (validation, approvals, closing, report tested through the API) | Steps that collect from endpoints or cloud become executable in L4/L5; until then they are guided manual steps, and the playbook says so |
-| Threat hunting | V for hunts over recorded data (library, query and IOC hunts; web e2e) | Hunting across endpoints needs L4 collection; until then a hunt covers what was ingested and investigated, and every run says so |
+| Ransomware, account compromise, malware, network intrusion, endpoint investigation, containment and recovery | V as response workflows (validation, approvals, closing, report tested through the API) | Endpoint file collection is available (L4) as a separate request; playbook tasks do not trigger it automatically. Cloud steps wait for L5. Containment steps stay guided manual steps, and the playbook says so |
+| Threat hunting | V for hunts over recorded data (library, query and IOC hunts; web e2e) | A hunt covers what was ingested and investigated. Endpoint data reaches a hunt by collecting it (L4) and investigating it; hunts do not query endpoints live |
 
 ## Build order (dependency-aware)
 

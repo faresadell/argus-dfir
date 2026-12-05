@@ -4,8 +4,8 @@ A hunt tests a hypothesis against what a case has **recorded**. ARGUS runs it ov
 - **graph artefacts**: typed, schema-validated statements built from evidence, such as files with their hashes and names;
 - **completed investigations**: the findings, timeline events and indicators that the engine recorded.
 
-A hunt collects nothing, runs no code, queries no endpoint and looks nothing up online. Hunting across live endpoints needs endpoint
-collection, which is planned for L4 and is not part of this module.
+A hunt collects nothing, runs no code, queries no endpoint and looks nothing up online. To hunt over endpoint data, collect it first
+(docs/ENDPOINTS.md), investigate it, then hunt: the collected files are ordinary evidence of the case.
 
 ## Hunt sources
 
@@ -134,7 +134,7 @@ At most 2,000 matches are stored per run. `truncated` says whether more were fou
 
 ## What this does not do
 
-- It does not hunt on endpoints or in cloud logs that were not ingested (planned for L4 and L5).
+- It does not query endpoints live or hunt in cloud logs that were not ingested (cloud and identity logs are planned for L5).
 - It does not run online threat-intelligence lookups or enrichment. Adding them needs an explicit opt-in design that never sends evidence
   out.
 - Hunt false-positive and false-negative rates are not measured, because no labelled corpus exists. Library hunts are checked only

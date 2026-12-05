@@ -1,0 +1,17 @@
+id: browser_history
+version: "1"
+title: Browser history (Chrome, Edge, Firefox) on Linux
+platform: linux
+description: History databases of Chromium-based browsers and Firefox for users under /home.
+requires_approval: true
+privacy_note: Browsing history is personal data. A second examiner must approve each collection.
+max_files: 200
+max_file_bytes: 268435456
+max_total_bytes: 1073741824
+limitations: A browser that is running keeps recent entries in a write-ahead file (-wal) that is collected beside the database when present; private browsing leaves no history.
+items:
+  - {glob: /home/*/.config/google-chrome/*/History, description: Chrome history}
+  - {glob: /home/*/.config/microsoft-edge/*/History, description: Edge history}
+  - {glob: /home/*/.config/chromium/*/History, description: Chromium history}
+  - {glob: /home/*/.mozilla/firefox/*/places.sqlite, description: Firefox history}
+  - {glob: /home/*/.mozilla/firefox/*/places.sqlite-wal, description: Firefox write-ahead log}

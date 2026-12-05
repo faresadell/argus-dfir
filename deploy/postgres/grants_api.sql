@@ -33,3 +33,7 @@ GRANT SELECT, INSERT ON incidents, incident_events, incident_tasks, incident_tas
 GRANT SELECT, INSERT ON legal_holds, disposal_requests, disposal_events, evidence_disposals TO argus_api;
 -- Threat hunting (migration 0015): append-only.
 GRANT SELECT, INSERT ON ioc_sets, hunts, hunt_events, hunt_runs TO argus_api;
+-- Endpoint fleet (migration 0016): append-only records; only the heartbeat row of endpoint_status is updated.
+GRANT SELECT, INSERT ON endpoint_enrollment_tokens, endpoint_token_revocations, endpoints, endpoint_revocations,
+  collection_jobs, collection_job_events TO argus_api;
+GRANT SELECT, INSERT, UPDATE ON endpoint_status TO argus_api;

@@ -18,6 +18,10 @@ roles are always loaded from the server's records; any user/role header or body 
 cookie-only request is simply unauthenticated. A future browser frontend must keep the token in memory (not in a cookie)
 and send the header itself.
 
+The `/v1/agent/*` routes are for enrolled endpoint agents only (docs/ENDPOINTS.md). They take an endpoint credential
+(`Authorization: Bearer aep_...`, issued once by `POST /v1/agent/enroll`), never a user session, and a user token is refused there. They are
+rate limited per endpoint (`ARGUS_RATE_AGENT_PER_MIN`, default 600).
+
 ## Endpoints (generated from the endpoint table; a test fails if this table drifts)
 | Method | Path | Auth | Summary | Notes |
 |---|---|---|---|---|
@@ -61,6 +65,24 @@ and send the header itself.
 | POST | `/v1/hunts/{hunt_id}/reopen` | Bearer | Reopen a concluded hunt, with a reason | - |
 | POST | `/v1/hunts/{hunt_id}/escalate` | Bearer | Open an incident (category `hunt`) in the same case and link it | - |
 | GET | `/v1/cases/{case_id}/attack-coverage` | Bearer | ATT&CK techniques hunted or detected in a case (absence is not evidence) | - |
+| GET | `/v1/collection-profiles` | Bearer | Reviewed collection profiles of this build (file globs only, SHA-256 per file) | - |
+| POST | `/v1/endpoint-enrollment-tokens` | Bearer | Create a single-use, expiring enrollment token, shown once, with the job public key (admin) | - |
+| GET | `/v1/endpoint-enrollment-tokens` | Bearer | Enrollment tokens and their state; never the token (admin) | - |
+| POST | `/v1/endpoint-enrollment-tokens/{token_id}/revoke` | Bearer | Revoke an enrollment token (admin) | - |
+| GET | `/v1/endpoints` | Bearer | Enrolled endpoints, last heartbeat, status online/offline/revoked | - |
+| GET | `/v1/endpoints/{endpoint_id}` | Bearer | One endpoint | - |
+| POST | `/v1/endpoints/{endpoint_id}/revoke` | Bearer | Revoke an endpoint with a reason; its credential stops working at once (admin) | - |
+| POST | `/v1/cases/{case_id}/collections` | Bearer | Request a signed collection of one reviewed profile from an endpoint into the case | - |
+| GET | `/v1/cases/{case_id}/collections` | Bearer | Collections of a case | - |
+| GET | `/v1/collections` | Bearer | Collections of every case the caller is a member of | - |
+| GET | `/v1/collections/{job_id}` | Bearer | A collection: state, files received as evidence, manifest, events | - |
+| POST | `/v1/collections/{job_id}/decision` | Bearer | Approve or reject a collection that needs approval; never the requester; a rejection needs a note | - |
+| POST | `/v1/collections/{job_id}/cancel` | Bearer | Cancel an unfinished collection, with a note | - |
+| POST | `/v1/agent/enroll` | none (token in body) | Endpoint agent: enroll with a single-use token; returns the endpoint credential once | rate:login |
+| POST | `/v1/agent/heartbeat` | Endpoint credential | Endpoint agent: heartbeat | rate:agent |
+| GET | `/v1/agent/jobs` | Endpoint credential | Endpoint agent: signed jobs ready for this endpoint (marks them delivered) | rate:agent |
+| POST | `/v1/agent/jobs/{job_id}/artifacts` | Endpoint credential | Endpoint agent: upload one file (octet-stream; `path`, `declared_sha256`, `mtime`); the path must belong to the profile | rate:agent |
+| POST | `/v1/agent/jobs/{job_id}/complete` | Endpoint credential | Endpoint agent: finish with a manifest; a mismatch with the files received fails the job | rate:agent |
 | GET | `/v1/retention` | Bearer | Retention policy and every case's retention status, metadata only (admin) | - |
 | GET | `/v1/cases/{case_id}/legal-hold` | Bearer | Legal hold state and append-only history (members; admins) | - |
 | POST | `/v1/cases/{case_id}/legal-hold` | Bearer | Place or release a legal hold with a reason (admin) | - |

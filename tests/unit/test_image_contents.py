@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME_DATA = ("deploy/sigma", "deploy/yara", "deploy/playbooks", "deploy/hunts")
+RUNTIME_DATA = ("deploy/sigma", "deploy/yara", "deploy/playbooks", "deploy/hunts", "deploy/collectors")
 
 
 class ImageContents(unittest.TestCase):

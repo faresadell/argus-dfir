@@ -1,0 +1,14 @@
+id: macos_logs
+version: "1"
+title: macOS text logs
+platform: macos
+description: system.log and install.log, with rotations.
+requires_approval: false
+max_files: 40
+max_file_bytes: 268435456
+max_total_bytes: 1073741824
+limitations: Most macOS logging is in the unified log (logarchive), which is not collected by this profile.
+items:
+  - {glob: /var/log/system.log, description: system log}
+  - {glob: /var/log/system.log.*, description: rotated system logs}
+  - {glob: /var/log/install.log, description: installer log}

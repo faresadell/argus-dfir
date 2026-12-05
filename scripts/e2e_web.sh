@@ -59,7 +59,8 @@ curl -fsS "http://127.0.0.1:$WEB_PORT/api/health" > /dev/null || { echo "e2e: st
 
 set +e
 E2E_BASE="http://127.0.0.1:$WEB_PORT" E2E_ADMIN_PW_FILE="$WORK/admin.pw" E2E_EXAMINER_PW_FILE="$WORK/examiner.pw" \
-  E2E_EVIDENCE_DIR="$WORK/evidence" E2E_SHOTS="${E2E_SHOTS:-}" node "$ROOT/apps/web/e2e/console.e2e.mjs"
+  E2E_EVIDENCE_DIR="$WORK/evidence" E2E_SHOTS="${E2E_SHOTS:-}" E2E_API_URL="http://127.0.0.1:$API_PORT" \
+  E2E_AGENT="$ROOT/apps/endpoint-agent/argus_endpoint.py" node "$ROOT/apps/web/e2e/console.e2e.mjs"
 rc=$?
 set -e
 if [ $rc -ne 0 ]; then

@@ -1,0 +1,16 @@
+id: linux_system_logs
+version: "1"
+title: Linux system logs
+platform: linux
+description: General syslog files, with rotations.
+requires_approval: false
+max_files: 40
+max_file_bytes: 536870912
+max_total_bytes: 2147483648
+limitations: The systemd journal is not collected.
+items:
+  - {glob: /var/log/syslog, description: syslog (Debian/Ubuntu)}
+  - {glob: /var/log/syslog.*, description: rotated syslog}
+  - {glob: /var/log/messages, description: messages (RHEL/Fedora)}
+  - {glob: /var/log/messages-*, description: rotated messages}
+  - {glob: /var/log/kern.log, description: kernel log}

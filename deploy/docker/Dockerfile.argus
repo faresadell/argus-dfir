@@ -38,6 +38,7 @@ COPY deploy/sigma deploy/sigma
 COPY deploy/yara deploy/yara
 COPY deploy/playbooks deploy/playbooks
 COPY deploy/hunts deploy/hunts
+COPY deploy/collectors deploy/collectors
 COPY deploy/docker/bootstrap.sh deploy/docker/healthcheck.py scripts/isolation_probe.py /opt/argus/bin/
 COPY --from=flare /opt/argus-tools/flare /opt/argus-tools/flare
 ENV ARGUS_CAPA_PATH=/opt/argus-tools/flare/venv/bin/capa ARGUS_CAPA_RULES=/opt/argus-tools/flare/capa-rules \

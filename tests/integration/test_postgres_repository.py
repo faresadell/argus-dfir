@@ -235,7 +235,21 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
                      lambda: r.append_hunt_event("h1", "note", {"text": "x"}, "u", "t", "c1"), lambda: r.hunt_events("h1"),
                      lambda: r.record_hunt_run({"id": "r1", "hunt_id": "h1", "case_id": "c1", "status": "no_data", "match_count": 0,
                                                 "examined": 0, "result": {}, "actor": "u", "at": "t"}),
-                     lambda: r.get_hunt_run_row("r1"), lambda: r.hunt_runs_of("h1"), lambda: r.latest_hunt_runs_of_case("c1")):
+                     lambda: r.get_hunt_run_row("r1"), lambda: r.hunt_runs_of("h1"), lambda: r.latest_hunt_runs_of_case("c1"),
+                     # endpoint fleet (migration 0016)
+                     lambda: r.create_enrollment_token({"id": "t1", "token_sha256": "a" * 64, "label": "l", "created_by": "u", "created_at": "t",
+                                                        "expires_at": "t2"}),
+                     lambda: r.enrollment_tokens(), lambda: r.enrollment_token_by_hash("a" * 64), lambda: r.revoke_enrollment_token("t1", "u", "t"),
+                     lambda: r.enroll_endpoint({"id": "e1", "enrollment_token_id": "t1", "credential_sha256": "b" * 64, "hostname": "h", "os": "linux",
+                                                "arch": "x", "agent_version": "1", "enrolled_at": "t"}),
+                     lambda: r.list_endpoints(), lambda: r.get_endpoint_row("e1"), lambda: r.endpoint_by_credential("b" * 64),
+                     lambda: r.revoke_endpoint("e1", "r", "u", "t"), lambda: r.record_heartbeat("e1", "t", "1", {}),
+                     lambda: r.create_collection_job({"id": "j1", "case_id": "c1", "endpoint_id": "e1", "profile_id": "p", "profile_version": "1",
+                                                      "profile_sha256": "c" * 64, "reason": "r", "requires_approval": False, "requested_by": "u",
+                                                      "requested_at": "t", "expires_at": "t2", "signed": {}, "signature": "s"}),
+                     lambda: r.get_collection_job_row("j1"), lambda: r.collection_jobs_of_cases(["c1", "c2"]),
+                     lambda: r.collection_jobs_of_endpoint("e1"), lambda: r.append_collection_event("j1", "delivered", {}, "u", "t", "c1"),
+                     lambda: r.collection_events("j1")):
             try:
                 call()
             except Exception:  # noqa: BLE001 - NotFound on empty fake rows is expected; SQL was already captured

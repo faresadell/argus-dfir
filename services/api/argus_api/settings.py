@@ -43,6 +43,7 @@ class ApiSettings:
     rate_login_ip_per_min: int = 10
     rate_login_user_per_min: int = 5
     rate_sensitive_per_min: int = 30
+    rate_agent_per_min: int = 600
     rate_global_ip_per_min: int = 600
     max_json_bytes: int = 1024 * 1024
     job_queue_max: int = 50
@@ -92,6 +93,7 @@ class ApiSettings:
                 rate_login_ip_per_min=num("ARGUS_RATE_LOGIN_IP_PER_MIN", d.rate_login_ip_per_min, 1, 10000),
                 rate_login_user_per_min=num("ARGUS_RATE_LOGIN_USER_PER_MIN", d.rate_login_user_per_min, 1, 10000),
                 rate_sensitive_per_min=num("ARGUS_RATE_SENSITIVE_PER_MIN", d.rate_sensitive_per_min, 1, 100000),
+                rate_agent_per_min=num("ARGUS_RATE_AGENT_PER_MIN", d.rate_agent_per_min, 1, 100000),
                 rate_global_ip_per_min=num("ARGUS_RATE_GLOBAL_IP_PER_MIN", d.rate_global_ip_per_min, 1, 1000000),
                 max_json_bytes=num("ARGUS_API_MAX_JSON_BYTES", d.max_json_bytes, 1024, 16 * 1024 * 1024),
                 job_queue_max=num("ARGUS_API_JOB_QUEUE_MAX", d.job_queue_max, 1, 10000),

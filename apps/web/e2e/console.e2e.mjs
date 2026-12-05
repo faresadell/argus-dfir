@@ -2,7 +2,8 @@
 // Plain Node + the `playwright` library so it runs wherever a Chromium is available. Every check talks to the real API
 // through the console; nothing is mocked. Evidence is SYNTHETIC. Passwords come from 0600 files and are never printed.
 import { createRequire } from "node:module";
-import { readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 
@@ -21,6 +22,14 @@ const EVIDENCE = process.env.E2E_EVIDENCE_DIR;
 const ADMIN_USER = process.env.E2E_ADMIN_USER || "e2e-admin";
 const EXAMINER_USER = process.env.E2E_EXAMINER_USER || "e2e-examiner";
 const SHOTS = process.env.E2E_SHOTS || "";
+const API_URL = process.env.E2E_API_URL;            // the reference endpoint agent talks to the API directly, as a deployed agent would
+const AGENT = process.env.E2E_AGENT;
+const AGENT_STATE = path.join(EVIDENCE, "..", "agent-state");
+const AGENT_ROOT = path.join(EVIDENCE, "..", "endpoint-root");
+function agent(...args) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/proxy/i.test(k)));
+  return execFileSync("python3", ["-I", AGENT, ...args], { env, encoding: "utf8", timeout: 120000 });
+}
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 const results = [];
@@ -180,6 +189,30 @@ try {
       await page.getByText("Disposal is disabled").waitFor({ timeout: 10000 });
       const r = await inPage(page, `${BASE}/api/v1/retention`);
       expect(r.status === 200 && r.json.disposal_enabled === false && r.json.retention_days == null, `retention ${r.status}`);
+    });
+
+    await step("endpoints: admin creates a single-use enrollment token (shown once) and the real agent enrolls with it", async () => {
+      await page.goto(`${BASE}/endpoints`);
+      await page.getByText("No endpoints enrolled").waitFor({ timeout: 10000 });
+      await page.getByRole("button", { name: "Enrollment token" }).click();
+      const dlg = page.getByRole("dialog");
+      await dlg.getByLabel("Label").fill("e2e web tier");
+      await dlg.getByRole("button", { name: "Create token" }).click();
+      await dlg.getByText("Shown once").waitFor({ timeout: 10000 });
+      const token = await dlg.getByLabel("Enrollment token").inputValue();
+      const key = await dlg.getByLabel("Job public key (pin it on the agent)").inputValue();
+      expect(token.startsWith("aet_") && key.length > 40, "token or key missing");
+      await shot(page, "04c-enrollment-token");
+      await dlg.getByRole("button", { name: "Done" }).click();
+      mkdirSync(path.join(AGENT_ROOT, "var", "log"), { recursive: true });
+      writeFileSync(path.join(AGENT_ROOT, "var", "log", "auth.log"), "Nov 28 10:00:01 web1 sshd[11]: Failed password for root from 203.0.113.7 port 4000 ssh2\n");
+      symlinkSync("/etc/passwd", path.join(AGENT_ROOT, "var", "log", "auth.log.1"));
+      agent("enroll", "--server", API_URL, "--token", token, "--job-key", key, "--hostname", "e2e-web1", "--state", AGENT_STATE);
+      await page.reload();
+      await page.getByRole("cell", { name: /e2e-web1/ }).waitFor({ timeout: 10000 });
+      await page.getByText("used").first().waitFor();
+      const tokens = (await inPage(page, `${BASE}/api/v1/endpoint-enrollment-tokens`)).json;
+      expect(!JSON.stringify(tokens).includes(token), "token listed after creation");
     });
 
     await step("admin is refused case content by the API (separation of duties)", async () => {
@@ -357,6 +390,28 @@ try {
       await none.waitFor({ timeout: 15000 });
       expect(await none.getAttribute("data-run-status") === "no_data", `log_cleared: ${await none.getAttribute("data-run-status")}`);
       await page.getByText("No data to hunt over").first().waitFor();
+    });
+
+    await step("endpoints: an examiner requests a signed collection; the agent collects only the profile's files, symlinks not followed", async () => {
+      await page.goto(`${BASE}/endpoints`);
+      await page.getByRole("button", { name: "Request collection" }).click();
+      const dlg = page.getByRole("dialog");
+      await dlg.getByLabel("Case", { exact: true }).selectOption({ label: "E2E-0001 Synthetic SSH intrusion" });
+      await dlg.getByLabel("Collection profile").selectOption({ label: "Linux authentication logs" });
+      await dlg.getByLabel("Reason").fill("e2e: collect auth logs of the intrusion host");
+      await dlg.getByRole("button", { name: "Request collection" }).click();
+      await page.getByText("ready (not yet picked up)").first().waitFor({ timeout: 10000 });
+      const out = agent("run", "--once", "--state", AGENT_STATE, "--root", AGENT_ROOT);
+      expect(/completed \(1 file\(s\)\)/.test(out), `agent: ${out.trim()}`);
+      await page.reload();
+      await page.getByText("completed").first().waitFor({ timeout: 10000 });
+      await page.getByRole("button", { name: "linux_auth_logs" }).first().click();
+      await page.getByText("/var/log/auth.log.1: symbolic link (not followed)").waitFor();
+      const c = (await inPage(page, `${BASE}/api/v1/collections`)).json[0];
+      expect(c.state === "completed" && c.artifacts.length === 1 && c.artifacts[0].path === "/var/log/auth.log", `collection ${c.state}`);
+      const ev = (await inPage(page, `${BASE}/api/v1/evidence/${c.artifacts[0].evidence_id}/custody`)).json;
+      expect(ev[0].actor.startsWith("endpoint:"), `custody actor ${ev[0].actor}`);
+      await shot(page, "13c-endpoints");
     });
 
     // ---- Detections & behaviour: Sigma over a Windows event log and static analysis of an executable (SYNTHETIC evidence, real engine) ----

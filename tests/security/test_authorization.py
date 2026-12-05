@@ -135,6 +135,20 @@ OPS = {
     "reopen_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.reopen_hunt(p, t.hunt2["id"], "new evidence")),
     "escalate_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.escalate_hunt(p, t.hunt["id"], "high", "p2")),
     "attack_coverage": (Permission.HUNT_READ, lambda t, p: t.svc.attack_coverage(p, t.case.id)),
+    "collection_profiles": (Permission.ENDPOINT_READ, lambda t, p: t.svc.collection_profiles(p)),
+    "create_enrollment_token": (Permission.ENDPOINT_MANAGE, lambda t, p: t.svc.create_enrollment_token(p, "authz", 1)),
+    "list_enrollment_tokens": (Permission.ENDPOINT_MANAGE, lambda t, p: t.svc.list_enrollment_tokens(p)),
+    "revoke_enrollment_token": (Permission.ENDPOINT_MANAGE, lambda t, p: t.svc.revoke_enrollment_token(p, t.tok2["id"])),
+    "list_endpoints": (Permission.ENDPOINT_READ, lambda t, p: t.svc.list_endpoints(p)),
+    "get_endpoint": (Permission.ENDPOINT_READ, lambda t, p: t.svc.get_endpoint(p, t.endpoint["endpoint_id"])),
+    "revoke_endpoint": (Permission.ENDPOINT_MANAGE, lambda t, p: t.svc.revoke_endpoint(p, t.endpoint2["endpoint_id"], "retired")),
+    "request_collection": (Permission.ENDPOINT_COLLECT, lambda t, p: t.svc.request_collection(p, t.case.id, t.endpoint["endpoint_id"],
+                                                                                              "linux_auth_logs", "authz")),
+    "list_case_collections": (Permission.COLLECTION_READ, lambda t, p: t.svc.list_case_collections(p, t.case.id)),
+    "list_my_collections": (Permission.COLLECTION_READ, lambda t, p: t.svc.list_my_collections(p)),
+    "get_collection": (Permission.COLLECTION_READ, lambda t, p: t.svc.get_collection(p, t.coll["id"])),
+    "decide_collection": (Permission.ENDPOINT_COLLECT, lambda t, p: t.svc.decide_collection(p, t.coll2["id"], "approve")),
+    "cancel_collection": (Permission.ENDPOINT_COLLECT, lambda t, p: t.svc.cancel_collection(p, t.coll["id"], "not needed")),
 }
 # run_analysis needs a real tool and a supported file; for it the "allowed" check is only that AUTHORIZATION passes
 # (the synthetic .bin evidence is rejected as an unsupported type, which proves the call got past the gate).
@@ -146,7 +160,8 @@ SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_
                 "revoke_user_sessions", "reset_user_password", "change_password", "logout",
                 "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding",
                 "install_license", "update_incident", "apply_playbook", "decide_incident_task",
-                "request_disposal", "get_disposal", "decide_disposal", "execute_disposal", "conclude_hunt", "reopen_hunt", "escalate_hunt"}
+                "request_disposal", "get_disposal", "decide_disposal", "execute_disposal", "conclude_hunt", "reopen_hunt", "escalate_hunt",
+                "decide_collection"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
@@ -162,12 +177,15 @@ EXPECTED = {
                  "create_incident", "update_incident", "apply_playbook", "add_incident_task", "add_lesson", "update_incident_task",
                  "decide_incident_task", "legal_hold",
                  "hunt_library", "import_ioc_set", "list_ioc_sets", "get_ioc_set", "create_hunt", "list_case_hunts", "list_my_hunts", "get_hunt",
-                 "run_hunt", "list_hunt_runs", "get_hunt_run", "add_hunt_note", "conclude_hunt", "reopen_hunt", "escalate_hunt", "attack_coverage"},
+                 "run_hunt", "list_hunt_runs", "get_hunt_run", "add_hunt_note", "conclude_hunt", "reopen_hunt", "escalate_hunt", "attack_coverage",
+                 "collection_profiles", "list_endpoints", "get_endpoint", "request_collection", "list_case_collections", "list_my_collections",
+                 "get_collection", "decide_collection", "cancel_collection"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
               "revoke_case_access", "case_members", "list_audit_events", "license_status", "install_license",
               "retention_overview", "legal_hold", "set_legal_hold", "request_disposal", "list_disposals", "get_disposal", "decide_disposal",
-              "execute_disposal"},
+              "execute_disposal", "collection_profiles", "create_enrollment_token", "list_enrollment_tokens", "revoke_enrollment_token",
+              "list_endpoints", "get_endpoint", "revoke_endpoint"},
     "norole": set(),
 }
 
@@ -199,6 +217,13 @@ class AuthzBase(ServiceTestCase):
         self.hunt2 = self.svc.create_hunt(self.examiner, self.case.id, "IOC sweep", "ioc", ioc_set_id=self.iocset["id"])
         self.hrun = self.svc.run_hunt(self.examiner, self.hunt["id"])
         self.svc.run_hunt(self.examiner, self.hunt2["id"])
+        tok = self.svc.create_enrollment_token(self.admin, "authz endpoint", 1)
+        self.tok2 = self.svc.create_enrollment_token(self.admin, "authz unused", 1)
+        self.endpoint = self.svc.enroll_endpoint(tok["token"], "host-a", "linux", "x86_64", "1.0.0")
+        self.endpoint2 = self.svc.enroll_endpoint(self.svc.create_enrollment_token(self.admin, "authz second", 1)["token"], "host-b", "linux",
+                                                  "x86_64", "1.0.0")
+        self.coll = self.svc.request_collection(self.examiner, self.case.id, self.endpoint["endpoint_id"], "linux_auth_logs", "authz")
+        self.coll2 = self.svc.request_collection(self.examiner, self.case.id, self.endpoint["endpoint_id"], "linux_shell_history", "authz")
         self.norole = self.auth.authenticate({"username": "norole"})
         self.who = {"examiner": self.examiner, "admin": self.admin, "norole": self.norole}
 
@@ -275,6 +300,8 @@ class AuditIdentity(AuthzBase):
         with self.assertRaises(AuthorizationError):
             self.svc.create_case(self.admin, "denied")
         valid = {p.actor_id for p in (self.examiner, self.examiner2, self.admin)}
+        # endpoint actors are derived server-side from the authenticated endpoint credential (enrollment writes them)
+        valid |= {f"endpoint:{e['endpoint_id']}" for e in (self.endpoint, self.endpoint2)}
         for e in self.audit():
             self.assertIn(e["actor"], valid)
         for ev in self.svc.custody_log(self.examiner, self.rec.id):

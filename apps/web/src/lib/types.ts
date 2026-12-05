@@ -420,3 +420,30 @@ export interface Hunt {
 export interface AttackCoverage {
   techniques: Record<string, { hunts: { hunt_id: string; title: string; status: string }[]; findings: number }>; hunts_run: number; note: string;
 }
+
+// ---- endpoints and governed collection (docs/ENDPOINTS.md) -------------------------------------------------------------------------
+export interface CollectionProfile {
+  id: string; version: string; title: string; platform: "linux" | "windows" | "macos"; description: string; requires_approval: boolean;
+  privacy_note: string; limitations: string; max_files: number; max_file_bytes: number; max_total_bytes: number;
+  items: { glob: string; description: string }[]; sha256: string;
+}
+export interface EnrollmentToken {
+  id: string; label: string; created_by: string; created_at: string; expires_at: string; state?: "active" | "used" | "revoked" | "expired";
+  revoked_at?: string | null; used_by_endpoint?: string | null; token?: string | null; job_public_key?: string | null;
+}
+export interface Endpoint {
+  id: string; enrollment_token_id: string; hostname: string; os: string; arch: string; agent_version: string; enrolled_at: string;
+  last_seen?: string | null; reported_agent_version?: string | null; info: Record<string, unknown>; status: "online" | "offline" | "revoked";
+  revoked_at?: string | null; revocation_reason?: string | null; revoked_by?: string | null;
+}
+export type CollectionState = "pending_approval" | "ready" | "delivered" | "completed" | "failed" | "rejected" | "cancelled" | "expired";
+export interface Collection {
+  id: string; case_id: string; endpoint_id: string; endpoint_hostname?: string | null; profile_id: string; profile_version: string; profile_sha256: string;
+  reason: string; requires_approval: boolean; requested_by: string; requested_at: string; expires_at: string; signature: string; state: CollectionState;
+  approved_by?: string | null; decided_at?: string | null; decision_note?: string | null; delivered_at?: string | null; finished_at?: string | null;
+  cancelled_by?: string | null; failure?: string | null;
+  artifacts: { path: string; evidence_id: string; sha256: string; size_bytes: number; at: string }[];
+  manifest?: { collected?: { path: string; sha256: string }[]; skipped?: { path?: string; glob?: string; reason: string }[];
+    errors?: { path?: string; reason: string }[] } | null;
+  events?: { id: number; kind: string; detail: Record<string, unknown>; actor: string; at: string }[] | null;
+}

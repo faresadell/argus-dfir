@@ -2,8 +2,8 @@
 
 ARGUS runs incident response on top of cases. An incident belongs to exactly one case and inherits that case's members, evidence, findings
 and audit trail. Nothing in this module executes actions on customer systems: response actions are recorded decisions with two-person
-approval. Dispatching an approved action to an enrolled endpoint is part of the endpoint module (L4) and goes through the same approval
-record.
+approval. The endpoint module (docs/ENDPOINTS.md) collects files from enrolled endpoints but dispatches no actions: containment such as
+host isolation is not built, and an approved action is still carried out by a person outside ARGUS and then verified here.
 
 ## Model
 

@@ -31,6 +31,7 @@ class Ctx:
     body: Any = None              # validated request model
     upload_path: Optional[str] = None
     client_ip: str = "unknown"
+    endpoint: Any = None          # the authenticated endpoint (agent routes only)
 
     @property
     def svc(self):
@@ -56,6 +57,7 @@ class Endpoint:
     precheck: Optional[tuple] = None           # (Permission, kind, path-param) checked BEFORE reading a body/queueing
     description: str = ""
     download: Optional[dict] = None
+    agent: bool = False                        # authenticated by an endpoint credential (aep_...), never by a user session
 
 
 def _list(model, items):
@@ -133,6 +135,86 @@ def h_hunt_escalate(c: Ctx):
 
 def h_attack_coverage(c: Ctx):
     return _one(S.AttackCoverageOut, c.svc.attack_coverage(c.principal, c.params["case_id"]))
+
+
+# ---- endpoints and governed collection ---------------------------------------------------------------------------------------------
+def h_collection_profiles(c: Ctx):
+    return _list(S.CollectionProfileOut, c.svc.collection_profiles(c.principal))
+
+
+def h_enroll_token_create(c: Ctx):
+    return _one(S.EnrollmentTokenOut, c.svc.create_enrollment_token(c.principal, c.body.label, c.body.ttl_hours))
+
+
+def h_enroll_tokens(c: Ctx):
+    return _list(S.EnrollmentTokenOut, c.svc.list_enrollment_tokens(c.principal))
+
+
+def h_enroll_token_revoke(c: Ctx):
+    return _one(S.EnrollmentTokenOut, c.svc.revoke_enrollment_token(c.principal, c.params["token_id"]))
+
+
+def h_endpoints(c: Ctx):
+    return _list(S.EndpointOut, c.svc.list_endpoints(c.principal))
+
+
+def h_endpoint_get(c: Ctx):
+    return _one(S.EndpointOut, c.svc.get_endpoint(c.principal, c.params["endpoint_id"]))
+
+
+def h_endpoint_revoke(c: Ctx):
+    return _one(S.EndpointOut, c.svc.revoke_endpoint(c.principal, c.params["endpoint_id"], c.body.reason))
+
+
+def h_collection_request(c: Ctx):
+    b = c.body
+    return _one(S.CollectionOut, c.svc.request_collection(c.principal, c.params["case_id"], b.endpoint_id, b.profile_id, b.reason))
+
+
+def h_collections_case(c: Ctx):
+    return _list(S.CollectionOut, c.svc.list_case_collections(c.principal, c.params["case_id"]))
+
+
+def h_collections_mine(c: Ctx):
+    return _list(S.CollectionOut, c.svc.list_my_collections(c.principal))
+
+
+def h_collection_get(c: Ctx):
+    return _one(S.CollectionOut, c.svc.get_collection(c.principal, c.params["job_id"]))
+
+
+def h_collection_decision(c: Ctx):
+    return _one(S.CollectionOut, c.svc.decide_collection(c.principal, c.params["job_id"], c.body.decision, c.body.note))
+
+
+def h_collection_cancel(c: Ctx):
+    return _one(S.CollectionOut, c.svc.cancel_collection(c.principal, c.params["job_id"], c.body.note))
+
+
+def h_agent_enroll(c: Ctx):
+    b = c.body
+    return _one(S.AgentEnrollOut, c.svc.enroll_endpoint(b.token, b.hostname, b.os, b.arch, b.agent_version))
+
+
+def h_agent_heartbeat(c: Ctx):
+    return _one(S.AgentHeartbeatOut, c.svc.endpoint_heartbeat(c.endpoint, c.body.agent_version, c.body.info))
+
+
+def h_agent_jobs(c: Ctx):
+    return _list(S.AgentJobOut, c.svc.endpoint_jobs(c.endpoint))
+
+
+def h_agent_upload(c: Ctx):
+    q = c.query
+    if not q.get("path"):
+        raise ApiError(422, "validation_error", "path is required")
+    return _one(S.AgentUploadOut, c.svc.endpoint_upload(c.endpoint, c.params["job_id"], q["path"], q.get("declared_sha256"), c.upload_path,
+                                                        mtime=q.get("mtime")))
+
+
+def h_agent_complete(c: Ctx):
+    m = c.body.model_dump(exclude_none=True)
+    return _one(S.AgentCompleteOut, c.svc.endpoint_complete(c.endpoint, c.params["job_id"], m))
 
 
 # ---- legal hold, retention, disposal ------------------------------------------------------------------------------------------------
@@ -855,6 +937,47 @@ ENDPOINTS: list[Endpoint] = [
       h_hunt_escalate, body=S.HuntEscalateIn, response=S.HuntOut, rate="sensitive"),
     E("GET", "/v1/cases/{case_id}/attack-coverage", "attack_coverage", "ATT&CK techniques hunted or detected in a case (absence is not evidence)",
       "hunting", h_attack_coverage, response=S.AttackCoverageOut),
+    E("GET", "/v1/collection-profiles", "collection_profiles", "Reviewed collection profiles shipped with this build (file globs only; SHA-256 per file)",
+      "endpoints", h_collection_profiles, response=S.CollectionProfileOut, is_list=True),
+    E("POST", "/v1/endpoint-enrollment-tokens", "enrollment_token_create", "Create a single-use, expiring enrollment token (shown once; admin)",
+      "endpoints", h_enroll_token_create, body=S.EnrollmentTokenIn, status=201, response=S.EnrollmentTokenOut, rate="sensitive"),
+    E("GET", "/v1/endpoint-enrollment-tokens", "enrollment_tokens", "Enrollment tokens and their state (never the token; admin)", "endpoints",
+      h_enroll_tokens, response=S.EnrollmentTokenOut, is_list=True),
+    E("POST", "/v1/endpoint-enrollment-tokens/{token_id}/revoke", "enrollment_token_revoke", "Revoke an unused enrollment token (admin)", "endpoints",
+      h_enroll_token_revoke, response=S.EnrollmentTokenOut, rate="sensitive"),
+    E("GET", "/v1/endpoints", "endpoints_list", "Enrolled endpoints with their last heartbeat and status", "endpoints", h_endpoints,
+      response=S.EndpointOut, is_list=True),
+    E("GET", "/v1/endpoints/{endpoint_id}", "endpoints_get", "One endpoint", "endpoints", h_endpoint_get, response=S.EndpointOut),
+    E("POST", "/v1/endpoints/{endpoint_id}/revoke", "endpoints_revoke", "Revoke an endpoint: its credential stops working at once (admin)",
+      "endpoints", h_endpoint_revoke, body=S.EndpointRevokeIn, response=S.EndpointOut, rate="sensitive"),
+    E("POST", "/v1/cases/{case_id}/collections", "collection_request",
+      "Request a signed collection of one reviewed profile from an endpoint into a case (no commands, no free paths)", "endpoints",
+      h_collection_request, body=S.CollectionRequestIn, status=201, response=S.CollectionOut, rate="sensitive"),
+    E("GET", "/v1/cases/{case_id}/collections", "collections_case", "Collections of a case", "endpoints", h_collections_case,
+      response=S.CollectionOut, is_list=True),
+    E("GET", "/v1/collections", "collections_mine", "Collections of every case the caller is a member of", "endpoints", h_collections_mine,
+      response=S.CollectionOut, is_list=True),
+    E("GET", "/v1/collections/{job_id}", "collection_get", "A collection: state, files received (as evidence), manifest and events", "endpoints",
+      h_collection_get, response=S.CollectionOut),
+    E("POST", "/v1/collections/{job_id}/decision", "collection_decision",
+      "Approve or reject a collection that needs approval (two-person rule; a rejection needs a note)", "endpoints", h_collection_decision,
+      body=S.CollectionDecisionIn, response=S.CollectionOut, rate="sensitive"),
+    E("POST", "/v1/collections/{job_id}/cancel", "collection_cancel", "Cancel a collection that has not finished, with a note", "endpoints",
+      h_collection_cancel, body=S.CollectionCancelIn, response=S.CollectionOut, rate="sensitive"),
+    E("POST", "/v1/agent/enroll", "agent_enroll", "Endpoint agent: enroll with a single-use token; returns the endpoint credential once",
+      "agent", h_agent_enroll, auth=False, body=S.AgentEnrollIn, status=201, response=S.AgentEnrollOut, rate="login"),
+    E("POST", "/v1/agent/heartbeat", "agent_heartbeat", "Endpoint agent: heartbeat", "agent", h_agent_heartbeat, auth=False, agent=True,
+      body=S.AgentHeartbeatIn, response=S.AgentHeartbeatOut),
+    E("GET", "/v1/agent/jobs", "agent_jobs", "Endpoint agent: signed collection jobs ready for this endpoint", "agent", h_agent_jobs, auth=False,
+      agent=True, response=S.AgentJobOut, is_list=True),
+    E("POST", "/v1/agent/jobs/{job_id}/artifacts", "agent_upload",
+      "Endpoint agent: upload one collected file (octet-stream; the path must belong to the job's profile)", "agent", h_agent_upload, auth=False,
+      agent=True, upload=True, status=201, response=S.AgentUploadOut,
+      query=(("path", "logical path on the endpoint, forward slashes"), ("declared_sha256", "required; checked against the server's hash"),
+             ("mtime", "source modification time (ISO 8601), recorded as reported"))),
+    E("POST", "/v1/agent/jobs/{job_id}/complete", "agent_complete",
+      "Endpoint agent: finish a job with its manifest (compared with the files received; a mismatch fails the job)", "agent", h_agent_complete,
+      auth=False, agent=True, body=S.AgentCompleteIn, response=S.AgentCompleteOut),
     E("GET", "/v1/retention", "retention", "Retention policy and the retention status of every case (metadata only; admin)", "retention",
       h_retention, response=S.RetentionOverviewOut),
     E("GET", "/v1/cases/{case_id}/legal-hold", "legal_hold_get", "Legal hold state and its append-only history", "retention", h_legal_hold_get,

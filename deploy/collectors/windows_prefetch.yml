@@ -1,0 +1,12 @@
+id: windows_prefetch
+version: "1"
+title: Windows Prefetch
+platform: windows
+description: Prefetch files, which record program execution (name, run count, last run times).
+requires_approval: false
+max_files: 1024
+max_file_bytes: 4194304
+max_total_bytes: 536870912
+limitations: Prefetch is disabled by default on many servers and on some SSD configurations; an empty folder is not evidence that nothing ran.
+items:
+  - {glob: C:/Windows/Prefetch/*.pf, description: Prefetch files}

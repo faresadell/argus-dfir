@@ -1105,3 +1105,187 @@ class AttackCoverageOut(Out):
 
 
 REQUEST_MODELS.extend([IocSetIn, HuntCreateIn, HuntNoteIn, HuntConcludeIn, HuntReopenIn, HuntEscalateIn])
+
+
+# ---- endpoints and governed collection (service_fleet.py; docs/ENDPOINTS.md) ------------------------------------------------------------
+class EnrollmentTokenIn(In):
+    label: str = Field(min_length=1, max_length=200)
+    ttl_hours: int = Field(default=24, ge=1, le=168)
+
+
+class EndpointRevokeIn(In):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class CollectionRequestIn(In):
+    endpoint_id: str = Field(pattern=_ID128)
+    profile_id: str = Field(pattern=r"^[a-z0-9_]{3,64}$")
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class CollectionDecisionIn(In):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=2000)
+
+
+class CollectionCancelIn(In):
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class AgentEnrollIn(In):
+    token: str = Field(min_length=40, max_length=80)
+    hostname: str = Field(min_length=1, max_length=255)
+    os: Literal["linux", "windows", "macos"]
+    arch: str = Field(min_length=1, max_length=32)
+    agent_version: str = Field(min_length=1, max_length=64)
+
+
+class AgentHeartbeatIn(In):
+    agent_version: str = Field(min_length=1, max_length=64)
+    info: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentManifestEntryIn(In):
+    path: Optional[str] = Field(default=None, max_length=1024)
+    glob: Optional[str] = Field(default=None, max_length=512)
+    sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+    reason: Optional[str] = Field(default=None, max_length=600)
+
+
+class AgentCompleteIn(In):
+    collected: list[AgentManifestEntryIn] = Field(default_factory=list, max_length=10000)
+    skipped: list[AgentManifestEntryIn] = Field(default_factory=list, max_length=10000)
+    errors: list[AgentManifestEntryIn] = Field(default_factory=list, max_length=10000)
+
+
+class CollectionItemOut(Out):
+    glob: str
+    description: str = ""
+
+
+class CollectionProfileOut(Out):
+    id: str
+    version: str
+    title: str
+    platform: str
+    description: str
+    requires_approval: bool
+    privacy_note: str = ""
+    limitations: str = ""
+    max_files: int
+    max_file_bytes: int
+    max_total_bytes: int
+    items: list[CollectionItemOut]
+    sha256: str
+
+
+class EnrollmentTokenOut(Out):
+    id: str
+    label: str
+    created_by: str
+    created_at: str
+    expires_at: str
+    state: Optional[str] = None
+    revoked_at: Optional[str] = None
+    used_by_endpoint: Optional[str] = None
+    token: Optional[str] = None               # only in the creation response, shown once
+    job_public_key: Optional[str] = None
+
+
+class EndpointOut(Out):
+    id: str
+    enrollment_token_id: str
+    hostname: str
+    os: str
+    arch: str
+    agent_version: str
+    enrolled_at: str
+    last_seen: Optional[str] = None
+    reported_agent_version: Optional[str] = None
+    info: dict = {}
+    status: Literal["online", "offline", "revoked"]
+    revoked_at: Optional[str] = None
+    revocation_reason: Optional[str] = None
+    revoked_by: Optional[str] = None
+
+
+class CollectionArtifactOut(Out):
+    path: str
+    evidence_id: str
+    sha256: str
+    size_bytes: int
+    at: str
+
+
+class CollectionEventOut(Out):
+    id: int
+    kind: str
+    detail: dict
+    actor: str
+    at: str
+
+
+class CollectionOut(Out):
+    id: str
+    case_id: str
+    endpoint_id: str
+    endpoint_hostname: Optional[str] = None
+    profile_id: str
+    profile_version: str
+    profile_sha256: str
+    reason: str
+    requires_approval: bool
+    requested_by: str
+    requested_at: str
+    expires_at: str
+    signature: str
+    state: Literal["pending_approval", "ready", "delivered", "completed", "failed", "rejected", "cancelled", "expired"]
+    approved_by: Optional[str] = None
+    decided_at: Optional[str] = None
+    decision_note: Optional[str] = None
+    delivered_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    cancelled_by: Optional[str] = None
+    failure: Optional[str] = None
+    artifacts: list[CollectionArtifactOut]
+    manifest: Optional[dict] = None
+    events: Optional[list[CollectionEventOut]] = None
+
+
+class AgentEnrollOut(Out):
+    endpoint_id: str
+    credential: str
+    job_public_key: str
+
+
+class AgentHeartbeatOut(Out):
+    endpoint_id: str
+    server_time: str
+
+
+class AgentUploadedOut(Out):
+    path: str
+    sha256: str
+
+
+class AgentJobOut(Out):
+    job: dict
+    signature: str
+    uploaded: list[AgentUploadedOut]
+
+
+class AgentUploadOut(Out):
+    evidence_id: str
+    sha256: str
+    size_bytes: int
+
+
+class AgentCompleteOut(Out):
+    id: str
+    state: str
+    failure: Optional[str] = None
+    artifacts: list[CollectionArtifactOut]
+
+
+REQUEST_MODELS.extend([EnrollmentTokenIn, EndpointRevokeIn, CollectionRequestIn, CollectionDecisionIn, CollectionCancelIn, AgentEnrollIn,
+                       AgentHeartbeatIn, AgentCompleteIn])

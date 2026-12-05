@@ -82,6 +82,17 @@ class Api:
         except AuthenticationError:
             raise ApiError(401, "authentication_required", "authentication required", {"WWW-Authenticate": "Bearer"})
 
+    async def authenticate_endpoint(self, request: Request):
+        h = request.headers.get("authorization", "")
+        scheme, _, token = h.partition(" ")
+        token = token.strip()
+        if scheme.lower() != "bearer" or not token.startswith("aep_") or len(token) > 128:
+            raise ApiError(401, "authentication_required", "endpoint authentication required", {"WWW-Authenticate": "Bearer"})
+        try:
+            return await run_in_threadpool(self.svc.authenticate_endpoint, token)
+        except AuthenticationError:
+            raise ApiError(401, "authentication_required", "endpoint authentication required", {"WWW-Authenticate": "Bearer"})
+
     async def read_json(self, request: Request, model):
         if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             raise ApiError(415, "unsupported_media_type", "Content-Type must be application/json")
@@ -146,6 +157,10 @@ class Api:
             raise ApiError(422, "validation_error", "filename must be 1-255 characters")
         if "source_description" in q and len(q["source_description"]) > 2000:
             raise ApiError(422, "validation_error", "source_description too long")
+        if "path" in q and not (2 <= len(q["path"]) <= 1024):
+            raise ApiError(422, "validation_error", "path must be 2-1024 characters")
+        if "mtime" in q and len(q["mtime"]) > 40:
+            raise ApiError(422, "validation_error", "mtime too long")
         if "declared_sha256" in q and not _SHA256.match(q["declared_sha256"]):
             raise ApiError(422, "validation_error", "declared_sha256 must be 64 hex characters")
         fmts = ("json", "pdf", "html", "timesketch") if ep.op == "engine_report" else ("json", "pdf", "html")
@@ -167,7 +182,12 @@ class Api:
             if ep.rate == "login":
                 self.limit("login-ip", ip, self.settings.rate_login_ip_per_min)
             principal = None
-            if ep.auth:
+            endpoint = None
+            if ep.agent:
+                endpoint = await self.authenticate_endpoint(request)
+                st.actor = f"endpoint:{endpoint['id']}"
+                self.limit("agent", endpoint["id"], self.settings.rate_agent_per_min)
+            elif ep.auth:
                 principal = await self.authenticate(request)
                 st.actor = principal.actor_id
                 if ep.rate == "sensitive":
@@ -183,7 +203,7 @@ class Api:
             body = await self.read_json(request, ep.body) if ep.body else None
             if ep.upload:
                 upload_path = await self.spool_upload(request)
-            ctx = Ctx(self, principal, params, query, body, upload_path, ip)
+            ctx = Ctx(self, principal, params, query, body, upload_path, ip, endpoint)
             result = await run_in_threadpool(ep.handler, ctx)
             if isinstance(result, Response):
                 return result

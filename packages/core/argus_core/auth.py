@@ -71,6 +71,10 @@ class Permission(str, enum.Enum):
     HUNT_READ = "hunt.read"
     HUNT_WRITE = "hunt.write"
     HUNT_RUN = "hunt.run"
+    ENDPOINT_READ = "endpoint.read"
+    ENDPOINT_MANAGE = "endpoint.manage"
+    ENDPOINT_COLLECT = "endpoint.collect"
+    COLLECTION_READ = "collection.read"          # collections are case content: examiners only
     SELF_SERVICE = "account.self"
 
 
@@ -84,11 +88,12 @@ ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
                               Permission.FINDING_READ, Permission.REPORT_GENERATE, Permission.REPORT_READ, Permission.GRAPH_REQUEST,
                               Permission.GRAPH_READ, Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE,
                               Permission.INCIDENT_READ, Permission.INCIDENT_WRITE, Permission.INCIDENT_APPROVE, Permission.LEGAL_HOLD_READ,
-                              Permission.HUNT_READ, Permission.HUNT_WRITE, Permission.HUNT_RUN}),
+                              Permission.HUNT_READ, Permission.HUNT_WRITE, Permission.HUNT_RUN,
+                              Permission.ENDPOINT_READ, Permission.ENDPOINT_COLLECT, Permission.COLLECTION_READ}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
                            Permission.AUDIT_VERIFY, Permission.AUDIT_READ, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
                            Permission.LICENSE_MANAGE, Permission.SELF_SERVICE, Permission.LEGAL_HOLD_READ, Permission.LEGAL_HOLD_MANAGE,
-                           Permission.RETENTION_MANAGE}),
+                           Permission.RETENTION_MANAGE, Permission.ENDPOINT_READ, Permission.ENDPOINT_MANAGE}),
 })
 
 # Permissions an admin may use on ANY case (integrity oversight and access administration). Every other permission
