@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import licensing
 from .anchors import AnchorLog, analyze as analyze_anchors
 from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
@@ -81,7 +82,8 @@ class EvidenceService:
                  work_dir: Optional[str] = None, inprocess_analysis: bool = True, max_queued_jobs: int = 50,
                  job_max_attempts: int = 3, worker_report_ttl_s: int = 180,
                  max_pending_graph: int = 20, engine_agents=None, engine_tools=None, max_pending_engine: int = 50,
-                 engine_adapter_mode: Optional[str] = None) -> None:
+                 engine_adapter_mode: Optional[str] = None, license_keys: Optional[dict] = None,
+                 license_required: bool = False) -> None:
         if not isinstance(authenticator, Authenticator):
             raise AuthenticationError("an Authenticator is required (there is no anonymous mode)")
         self.repo, self.store, self.anchors, self.authenticator = repo, store, anchors, authenticator
@@ -92,6 +94,9 @@ class EvidenceService:
         self.job_max_attempts, self.worker_report_ttl_s = job_max_attempts, worker_report_ttl_s
         self.max_pending_graph = max_pending_graph
         self.max_pending_engine = max_pending_engine
+        # Licensing (licensing.py): verifying keys and whether a licence is mandatory (production). Enforced in _authorize.
+        self.license_keys = dict(license_keys or {})
+        self.license_required = bool(license_required)
         if engine_adapter_mode not in (None, "worker", "inprocess", "disabled"):
             raise ValidationError("engine_adapter_mode must be worker, inprocess or disabled")
         # How engine analysis tools execute: through the durable worker queue (API deployments), in this process (CLI/dev) or not at all (policy).
@@ -119,6 +124,8 @@ class EvidenceService:
             from .repository_pg import PostgresRepository  # lazy: needs psycopg
             repo = PostgresRepository(cfg.database_url)
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
+        kw.setdefault("license_keys", licensing.trusted_keys(cfg.license_keys_file))
+        kw.setdefault("license_required", cfg.env == "production")
         return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
 
     _SCOPED = ("case", "evidence", "run", "finding", "report", "job", "graph_request", "artifact", "entity", "relationship",
@@ -179,6 +186,70 @@ class EvidenceService:
                 self._deny(principal, permission, target_kind, target, "unknown_or_no_access")
             if not self.repo.has_case_access(case_id, principal.actor_id):
                 self._deny(principal, permission, target_kind, target, "unknown_or_no_access")
+        self._license_gate(principal, permission, target_kind, target)
+
+    # ---- licensing (licensing.py; docs/LICENSING.md) ---------------------------------------------------------------
+    def license_state(self) -> dict:
+        """Current licence state from the newest installed document. A stored document that no longer verifies (key removed, tampered row)
+        yields state `invalid`, which is read-only: it never falls back to development mode."""
+        row = self.repo.latest_license()
+        lic, err = None, None
+        if row is not None:
+            try:
+                lic = licensing.verify(row["document"], self.license_keys)
+            except ValidationError as e:
+                err = f"installed licence does not verify: {e}"
+        st = licensing.evaluate(lic, now=self.clock(), newest_audit_at=self.repo.newest_audit_at(), production=self.license_required,
+                                error=err)
+        if row is not None:
+            st["installed_at"], st["installed_by"], st["document_sha256"] = row["installed_at"], row["installed_by"], row["document_sha256"]
+        return st
+
+    def _license_gate(self, principal, permission: Permission, target_kind, target) -> None:
+        if permission.value not in licensing.WRITE_PERMISSIONS:
+            return
+        st = self.license_state()
+        try:
+            licensing.check(st, permission.value)
+        except licensing.LicenseError as e:
+            self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "license_denied", target_kind or "-", target or "-",
+                                                {"permission": permission.value, "state": st["state"], "code": e.code}))
+            raise
+
+    def _seats_in_use(self) -> int:
+        return sum(1 for u in self.repo.list_users() if not u.disabled and any(r != "admin" for r in u.roles))
+
+    def _check_seat(self, extra: int = 1) -> None:
+        st = self.license_state()
+        lic = st.get("license")
+        if st["state"] == "development" or not lic or lic.get("seats") is None:
+            return
+        if self._seats_in_use() + extra > lic["seats"]:
+            raise licensing.LicenseError(f"seat limit reached ({lic['seats']} examiner seat(s) licensed); existing accounts are unaffected",
+                                         code="license_seats")
+
+    @requires(Permission.SELF_SERVICE)
+    def license_status(self, principal: Principal) -> dict:
+        st = self.license_state()
+        lic = st.get("license") or {}
+        st["usage"] = {"seats_used": self._seats_in_use(), "seats_licensed": lic.get("seats"), "cases": self.repo.count_cases(),
+                       "max_cases": lic.get("max_cases")}
+        return st
+
+    @requires(Permission.LICENSE_MANAGE)
+    def install_license(self, principal: Principal, document: str) -> dict:
+        """Verify and record a licence. An expired or not-yet-valid licence is refused here (installing it could only reduce access);
+        a valid one becomes current at once."""
+        if not isinstance(document, str):
+            raise ValidationError("licence document must be text")
+        lic = licensing.verify(document, self.license_keys)
+        st = licensing.evaluate(lic, now=self.clock(), newest_audit_at=self.repo.newest_audit_at(), production=True)
+        if st["state"] != "active":
+            raise ValidationError(f"licence not installed: {st['reason']}")
+        self._anchor(self.repo.record_license_install(license_id=lic.license_id, document=document, actor=principal.actor_id, at=self.clock(),
+                                                      details={"plan": lic.plan, "customer": lic.customer, "not_after": lic.not_after.isoformat(),
+                                                               "key_id": lic.key_id}))
+        return self.license_status(principal)
 
     def _anchor(self, appended: Appended) -> None:
         """Write the external anchor lines for entries that are ALREADY committed. Phase 18: an OSError here (full disk, permissions, anchor medium
@@ -216,6 +287,9 @@ class EvidenceService:
         actor = principal.actor_id
         if not isinstance(name, str) or not name.strip():
             raise ValidationError("case name required")
+        lic = self.license_state().get("license")
+        if lic and lic.get("max_cases") is not None and self.repo.count_cases() >= lic["max_cases"]:
+            raise licensing.LicenseError(f"case limit reached ({lic['max_cases']} cases licensed)", code="license_cases")
         case = Case(str(uuid.uuid4()), name.strip(), description, actor, self.clock())
         self._anchor(self.repo.create_case(case))
         return case
@@ -1345,6 +1419,8 @@ class EvidenceService:
 
     @requires(Permission.USER_MANAGE, "user")
     def create_user(self, principal: Principal, username: str, password: str, role: str) -> dict:
+        if role != "admin":
+            self._check_seat()
         return self._public_user(self._accounts().create_user(principal.actor_id, username, password, [role]))
 
     @requires(Permission.USER_MANAGE, "user")
@@ -1359,11 +1435,18 @@ class EvidenceService:
     @requires(Permission.USER_MANAGE, "user", "subject_id")
     def set_user_role(self, principal: Principal, subject_id: str, role: str) -> None:
         self._not_self(principal, subject_id, "cannot_change_own_role")
+        u = self.repo.get_user(subject_id)
+        if role != "admin" and not u.disabled and all(r == "admin" for r in u.roles):
+            self._check_seat()
         self._accounts().set_roles(principal.actor_id, subject_id, [role])
 
     @requires(Permission.USER_MANAGE, "user", "subject_id")
     def set_user_disabled(self, principal: Principal, subject_id: str, disabled: bool) -> None:
         self._not_self(principal, subject_id, "cannot_disable_self")
+        if not disabled:
+            u = self.repo.get_user(subject_id)
+            if u.disabled and any(r != "admin" for r in u.roles):
+                self._check_seat()
         self._accounts().set_disabled(principal.actor_id, subject_id, bool(disabled))
 
     @requires(Permission.USER_MANAGE, "user", "subject_id")

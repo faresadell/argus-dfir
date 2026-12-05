@@ -25,3 +25,5 @@ GRANT SELECT, INSERT ON engine_requests, engine_tasks, engine_task_events TO arg
 GRANT UPDATE (cancel_requested) ON engine_requests TO argus_api;
 -- Case lifecycle (migration 0011): the API appends status/detail changes; never updates or deletes.
 GRANT SELECT, INSERT ON case_events TO argus_api;
+-- Licensing (migration 0012): the API appends licence installations; never updates or deletes.
+GRANT SELECT, INSERT ON license_installs TO argus_api;

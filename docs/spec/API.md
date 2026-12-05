@@ -30,6 +30,8 @@ and send the header itself.
 | POST | `/v1/auth/logout` | Bearer | Revoke the current session | - |
 | GET | `/v1/auth/session` | Bearer | Who am I (resolved server-side from the token) | - |
 | POST | `/v1/auth/password` | Bearer | Change own password; revokes all own sessions | rate:sensitive |
+| GET | `/v1/license` | Bearer | Licence state, plan, entitlements and usage (verified offline; never phones home) | - |
+| POST | `/v1/license` | Bearer | Install a vendor-signed licence (admin); the signature is verified before it is recorded | - |
 | GET | `/v1/users` | Bearer | List accounts (admin) | - |
 | POST | `/v1/users` | Bearer | Create an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/role` | Bearer | Set the single role of an account (admin) | rate:sensitive |
@@ -190,3 +192,16 @@ New endpoints under tag `engine` (all require a session; `engine.read` / `engine
 - **Dashboard.** `GET /v1/dashboard` (`case.read`): counts over the caller's own cases only (case status, evidence count/bytes/quarantined,
   investigations by status, the 10 most recent investigations, and findings by severity/unreviewed taken from the latest completed
   investigation of each case). Nothing is estimated; an admin who is a member of no case gets zeros.
+
+
+## Licensing (migration 0012)
+
+- `GET /v1/license` (any signed-in user): `state` (`active`, `expired`, `clock_rollback`, `unlicensed`, `invalid`, `development`), `writable`,
+  the plan's `features`, the verified licence fields, and `usage` (seats in use, cases). The document itself and the signature are not returned.
+- `POST /v1/license` `{"document": "<signed JSON>"}` (permission `license.manage`, admins). The signature and structure are verified against
+  the build's trusted vendor keys before anything is recorded. Licences that are expired or not yet valid are refused (`422`).
+  Installations are append-only (`license_installs`) and audited (`license_installed`).
+- Enforcement is in the service (so the CLI and the API agree). In a read-only state, write operations fail with `403` and code
+  `license_<state>`. A plan that lacks a feature, a full seat count or a reached case limit fails with `402` and code `license_feature`,
+  `license_seats` or `license_cases`. Reading, integrity verification, audit, custody, account administration and licence
+  installation are never blocked. Refusals are audited (`license_denied`). Details: docs/LICENSING.md.

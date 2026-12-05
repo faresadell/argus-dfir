@@ -696,3 +696,46 @@ class EngineToolStatusOut(Out):
     version: str
     status: str
     detail: str
+
+
+# ---- licensing (L1) ----------------------------------------------------------------------------------------------
+class LicenseInstallIn(In):
+    document: str = Field(min_length=2, max_length=65536)
+
+
+class LicenseInfoOut(Out):
+    license_id: str
+    customer: str
+    plan: str
+    deployment: str
+    seats: Optional[int] = None
+    max_cases: Optional[int] = None
+    features: list[str]
+    issued_at: str
+    not_before: str
+    not_after: str
+    key_id: str
+
+
+class LicenseUsageOut(Out):
+    seats_used: int
+    seats_licensed: Optional[int] = None
+    cases: int
+    max_cases: Optional[int] = None
+
+
+class LicenseStatusOut(Out):
+    state: str
+    writable: bool
+    features: list[str]
+    reason: str
+    checked_at: str
+    days_left: Optional[float] = None
+    license: Optional[LicenseInfoOut] = None
+    installed_at: Optional[str] = None
+    installed_by: Optional[str] = None
+    document_sha256: Optional[str] = None
+    usage: LicenseUsageOut
+
+
+REQUEST_MODELS.append(LicenseInstallIn)

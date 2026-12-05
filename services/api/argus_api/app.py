@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from argus_core.licensing import LicenseError
 from argus_core.errors import (ArgusError, AuthenticationError, AuthorizationError, EvidenceIntegrityError,
                                NotFoundError, QueueFullError, QuotaExceededError, ToolUnavailableError, ValidationError)
 from argus_core.store import write_owner_record
@@ -211,6 +212,8 @@ class Api:
                                   {"WWW-Authenticate": "Bearer"})
         if isinstance(e, AuthorizationError):  # also "unknown id" and "not a member": indistinguishable by design
             return error_response(403, "access_denied", "access denied", rid)
+        if isinstance(e, LicenseError):
+            return error_response(402 if e.code in ("license_feature", "license_seats", "license_cases") else 403, e.code, str(e)[:300], rid)
         if isinstance(e, NotFoundError):
             return error_response(404, "not_found", "resource not found", rid)
         if isinstance(e, ValidationError):

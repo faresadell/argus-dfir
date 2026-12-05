@@ -13,6 +13,8 @@ Variables (see .env.example):
   ARGUS_LOGIN_LOCKOUT_SECONDS >=60 (default 900)
   ARGUS_ARGON2_MEMORY_KIB / ARGUS_ARGON2_ITERATIONS / ARGUS_ARGON2_LANES   (defaults 65536 / 3 / 4; production floor 19456 KiB, t>=2)
 
+  ARGUS_LICENSE_PUBLIC_KEYS licence verification keys (development/test builds only; a release build embeds the vendor key)
+
 Passwords should come from PGPASSFILE / PGPASSWORD / the secret file, not from the repository.
 """
 from __future__ import annotations
@@ -95,6 +97,7 @@ class Config:
     database_url: Optional[str] = field(default=None, repr=False)
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD
     auth: AuthSettings = field(default_factory=AuthSettings)
+    license_keys_file: Optional[str] = None
 
     def __repr__(self) -> str:  # never print credentials
         url = redact_url(self.database_url) if self.database_url else None
@@ -134,7 +137,7 @@ class Config:
         if backend == "postgres":
             url = cls._database_url(e)
             cls._check_url(url, env)
-        return cls(env, backend, Path(data_dir), url, max_bytes, AuthSettings.from_env(e, env))
+        return cls(env, backend, Path(data_dir), url, max_bytes, AuthSettings.from_env(e, env), e.get("ARGUS_LICENSE_PUBLIC_KEYS") or None)
 
     @staticmethod
     def _database_url(e: Mapping[str, str]) -> str:

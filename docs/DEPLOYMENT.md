@@ -33,6 +33,10 @@ The OS-level separation (different Unix users and directories) is a procedure he
 - Optional sandbox hardening (default off): `ARGUS_WORKER_USERNS=1`, `ARGUS_WORKER_SECCOMP=allowlist` — see `docs/spec/WORKER.md` §5 for what is verified.
 - Worker storage limits: `ARGUS_WORKER_RAW_QUOTA_MB`, `ARGUS_WORKER_SWEEP_MIN_AGE_SECONDS` (must exceed the longest job), see WORKER.md §10a.
 
+- **Licence (production).** A production instance without a valid licence is **read-only**: data stays readable and verifiable, but nothing new can be
+  created. After the first admin signs in, install the vendor-signed licence (console → Licence, or `POST /v1/license`). Migration 0012 and
+  `GRANT SELECT, INSERT ON license_installs TO argus_api` are required. See [LICENSING.md](LICENSING.md).
+
 ## 4. Database setup and migrations (tested on PG16)
 ```
 CREATE ROLE argus_owner LOGIN NOSUPERUSER;  CREATE DATABASE argus OWNER argus_owner;        -- passwords from your secret manager

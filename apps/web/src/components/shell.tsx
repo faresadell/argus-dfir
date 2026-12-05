@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Activity, Briefcase, ChevronRight, Cpu, Gauge, Globe, KeyRound, LogOut, Menu, Moon, ScrollText, ShieldCheck, Sun, Users, Wrench,
+  Activity, Briefcase, ChevronRight, Cpu, Gauge, Globe, KeyRound, LogOut, Menu, Moon, ScrollText, ShieldCheck, Sun, Users, Wrench, FileKey2,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { isAdmin, isExaminer, useMe } from "@/lib/session";
@@ -75,6 +75,7 @@ export function Shell({ children }: { children: ReactNode }) {
       items: [
         { href: "/admin/users", label: t("nav.users"), icon: <Users size={17} />, show: isAdmin(me) },
         { href: "/admin/audit", label: t("nav.audit"), icon: <ScrollText size={17} />, show: isAdmin(me) },
+        { href: "/license", label: t("nav.license"), icon: <FileKey2 size={17} />, show: true },
         { href: "/account", label: t("nav.account"), icon: <KeyRound size={17} />, show: true },
       ],
     },

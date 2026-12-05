@@ -168,6 +168,13 @@ try {
       await shot(page, "04-system");
     });
 
+    await step("licence page shows the server's real licence state (development: no licence installed)", async () => {
+      await page.goto(`${BASE}/license`);
+      await page.getByText("Development mode").first().waitFor({ timeout: 15000 });
+      await page.getByRole("button", { name: "Verify and install" }).waitFor({ timeout: 5000 });
+      await shot(page, "04b-license");
+    });
+
     await step("admin is refused case content by the API (separation of duties)", async () => {
       const r = await inPage(page, `${BASE}/api/v1/engine/agents`, { expectFailure: true });
       expect(r.status === 403, `status ${r.status}`);

@@ -83,6 +83,8 @@ OPS = {
     "cancel_engine_request": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.cancel_engine_request(p, t.ereq["id"])),
     "create_user": (Permission.USER_MANAGE, lambda t, p: t.svc.create_user(p, "someone.new", "long enough pass", "examiner")),
     "list_users": (Permission.USER_MANAGE, lambda t, p: t.svc.list_users(p)),
+    "license_status": (Permission.SELF_SERVICE, lambda t, p: t.svc.license_status(p)),
+    "install_license": (Permission.LICENSE_MANAGE, lambda t, p: t.svc.install_license(p, "{}")),
     "set_user_role": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_role(p, "u-other", "examiner")),
     "set_user_disabled": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_disabled(p, "u-other", True)),
     "revoke_user_sessions": (Permission.USER_MANAGE, lambda t, p: t.svc.revoke_user_sessions(p, "u-other")),
@@ -105,7 +107,8 @@ OPS = {
 UNKNOWN_ID_OPS = {"get_artifact", "artifact_provenance", "get_entity", "get_relationship"}
 SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_user_role", "set_user_disabled",
                 "revoke_user_sessions", "reset_user_password", "change_password", "logout",
-                "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding"}
+                "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding",
+                "install_license"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
@@ -116,10 +119,10 @@ EXPECTED = {
                  "artifact_provenance", "graph_freshness", "get_memberships", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline",
                  "engine_list_agents", "engine_list_tools", "engine_tool_status", "submit_engine_request", "submit_investigation", "get_engine_request",
                  "list_engine_requests", "engine_report", "review_engine_finding", "engine_finding_reviews", "get_engine_task", "cancel_engine_request", "engine_run_pending", "engine_serve",
-                 "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard"},
+                 "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard", "license_status"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
-              "revoke_case_access", "case_members", "list_audit_events"},
+              "revoke_case_access", "case_members", "list_audit_events", "license_status", "install_license"},
     "norole": set(),
 }
 

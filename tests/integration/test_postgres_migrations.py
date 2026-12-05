@@ -73,6 +73,7 @@ GRAPH_TABLES = ("graph_requests", "graph_runs", "artifacts", "artifact_sources",
                 "relationship_support")
 ENGINE_TABLES = ("engine_requests", "engine_tasks", "engine_task_events")
 CASE_TABLES = ("case_events",)  # migration 0011
+LICENSE_TABLES = ("license_installs",)  # migration 0012
 PHASE3_TABLES = ("case_access_events", "analysis_runs", "observations", "findings", "finding_observations",
                  "finding_reviews", "reports")
 
@@ -87,7 +88,7 @@ class MigrationRunnerTests(PgBase):
             digest = __import__("hashlib").sha256(f.read_bytes()).hexdigest()
             expected.append(f"{int(f.name[:4])}|{f.name}|{digest}")
         self.assertEqual(out.strip().splitlines(), expected)
-        self.assertEqual(len(expected), 11)
+        self.assertEqual(len(expected), 12)
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skip   0001_initial.sql", r.stdout)
@@ -101,7 +102,8 @@ class MigrationRunnerTests(PgBase):
         self.assertIn("skip   0009_raw_output_crosscheck_stream.sql", r.stdout)
         self.assertIn("skip   0010_engine.sql", r.stdout)
         self.assertIn("skip   0011_case_lifecycle.sql", r.stdout)
-        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "11")
+        self.assertIn("skip   0012_licensing.sql", r.stdout)
+        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "12")
 
     def test_modified_applied_migration_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -144,12 +146,13 @@ class SchemaObjectsTests(PgBase):
     def test_tables_triggers_and_indexes_exist(self):
         tables = set(self.ok("SELECT tablename FROM pg_tables WHERE schemaname='public'").split())
         self.assertEqual(tables, {"cases", "evidence_items", "integrity_checks", "custody_events", "audit_log",
-                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES) | set(CASE_TABLES))
+                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES) | set(CASE_TABLES) | set(LICENSE_TABLES))
         triggers = set(self.ok("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal").split())
         for t in ("custody_events_append_only", "custody_events_no_truncate", "audit_log_append_only",
                   "audit_log_no_truncate", "integrity_checks_append_only", "integrity_checks_no_truncate",
                   "evidence_items_no_delete", "evidence_items_no_truncate", "evidence_items_update_guard",
-                  "custody_events_link_guard", "audit_log_link_guard", "case_events_append_only", "case_events_no_truncate"):
+                  "custody_events_link_guard", "audit_log_link_guard", "case_events_append_only", "case_events_no_truncate",
+                  "license_installs_append_only", "license_installs_no_truncate"):
             self.assertIn(t, triggers)
         indexes = set(self.ok("SELECT indexname FROM pg_indexes WHERE schemaname='public'").split())
         for i in ("evidence_items_case_idx", "evidence_items_sha256_idx", "integrity_checks_evidence_idx",
@@ -191,6 +194,15 @@ class ConstraintTests(PgBase):
 
 
 class AppendOnlyTests(PgBase):
+    def test_license_installs_are_append_only(self):
+        self.ok("INSERT INTO license_installs(license_id,document,document_sha256,installed_by,installed_at) "
+                f"VALUES ('L-1','{{}}','{'a' * 64}','admin','2027-01-01T00:00:00+00:00');")
+        self.rejected("UPDATE license_installs SET license_id='L-2'", "append-only")
+        self.rejected("DELETE FROM license_installs", "append-only")
+        self.rejected("TRUNCATE license_installs", "append-only")
+        self.rejected(f"INSERT INTO license_installs(license_id,document,document_sha256,installed_by,installed_at) "
+                      f"VALUES ('L-3','{{}}','not-a-hash','admin','t');", "violates check constraint")
+
     def test_update_delete_truncate_rejected_even_for_superuser(self):
         self.seed()
         for table, update in (("custody_events", "SET actor='x'"), ("audit_log", "SET actor='x'"),

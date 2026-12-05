@@ -1,0 +1,3 @@
+# Vendor licence-verification PUBLIC keys embedded in a release build: one "<key_id> <base64 raw Ed25519 public key>" per line.
+# Empty in this repository on purpose. The vendor adds its public key here when it builds a release; the matching private key never
+# enters the repository. While this file holds no key, ARGUS_LICENSE_PUBLIC_KEYS may supply keys (development and tests only).

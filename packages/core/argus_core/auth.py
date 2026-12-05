@@ -61,6 +61,7 @@ class Permission(str, enum.Enum):
     ENGINE_SUBMIT = "engine.submit"
     ENGINE_READ = "engine.read"
     USER_MANAGE = "user.manage"
+    LICENSE_MANAGE = "license.manage"
     SELF_SERVICE = "account.self"
 
 
@@ -75,7 +76,7 @@ ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
                               Permission.GRAPH_READ, Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
                            Permission.AUDIT_VERIFY, Permission.AUDIT_READ, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
-                           Permission.SELF_SERVICE}),
+                           Permission.LICENSE_MANAGE, Permission.SELF_SERVICE}),
 })
 
 # Permissions an admin may use on ANY case (integrity oversight and access administration). Every other permission

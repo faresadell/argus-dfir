@@ -163,6 +163,14 @@ def h_user_reset(c: Ctx):
 
 
 # ---- cases ---------------------------------------------------------------------------------------------------------------
+def h_license(c: Ctx):
+    return _one(S.LicenseStatusOut, c.svc.license_status(c.principal))
+
+
+def h_license_install(c: Ctx):
+    return _one(S.LicenseStatusOut, c.svc.install_license(c.principal, c.body.document))
+
+
 def h_cases(c: Ctx):
     return _list(S.CaseStateOut, c.svc.list_case_states(c.principal))
 
@@ -616,6 +624,10 @@ ENDPOINTS: list[Endpoint] = [
     E("POST", "/v1/auth/password", "change_password", "Change own password; revokes all own sessions", "auth",
       h_password, body=S.PasswordChangeIn, status=204, rate="sensitive"),
     # accounts
+    E("GET", "/v1/license", "license_status", "Licence state, plan, entitlements and usage (verified offline; never phones home)", "license",
+      h_license, response=S.LicenseStatusOut),
+    E("POST", "/v1/license", "license_install", "Install a vendor-signed licence (admin); the signature is verified before it is recorded",
+      "license", h_license_install, body=S.LicenseInstallIn, response=S.LicenseStatusOut),
     E("GET", "/v1/users", "users_list", "List accounts (admin)", "accounts", h_users, response=S.UserOut, is_list=True),
     E("POST", "/v1/users", "users_create", "Create an account (admin)", "accounts", h_user_create, body=S.UserCreateIn,
       status=201, response=S.UserOut, rate="sensitive"),
