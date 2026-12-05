@@ -186,6 +186,7 @@ export interface Correlation {
   evidence_ids: string[];
   members: string[];
   window_utc?: string[];
+  link?: "verified" | "inferred";                 // verified only for exact-identity rules (same hash); added in L6
 }
 
 export interface EngineResult {
@@ -352,13 +353,35 @@ export interface InvestigationReport {
   tools_used: { tool: string; version: string }[];
   tool_availability: { tool: string; version: string; status: string; detail: string }[];
   coverage: { tasks_by_state: Record<string, number>; not_completed: { node: string; state: string; error_code: string | null }[] };
-  findings: { item_id: string; title: string; severity: Severity; review_status: string; rule?: string }[];
+  findings: { item_id: string; title: string; severity: Severity; review_status: string; rule?: string; explanation?: FindingExplanation }[];
+  manager_review?: ManagerReview;
   limitations: string[];
   unavailable_capabilities: { tool: string; status: string; detail: string }[];
   timeline?: { when_utc: string; kind: string; description: string; uncertain?: boolean }[];
   timeline_unplaced?: { kind: string; description: string; note: string }[];
   conclusion: string;
   sha256: string;
+}
+
+export interface FindingExplanation {
+  method: "deterministic_rule" | "deterministic_check";
+  rule: string;
+  catalogued: boolean;
+  rule_entry: { nature?: string; logic?: string; thresholds?: string; benign?: string; limits?: string; link?: string; note?: string };
+  nature_meaning: string;
+  link?: "verified" | "inferred" | null;
+  produced_by: { agent: string; task_node: string; task_id: string };
+  tools: { tool: string; version: string }[];
+  evidence: { evidence_id: string; sha256: string; locator?: string | null }[];
+  severity_basis: string;
+}
+
+export interface ManagerReview {
+  note: string;
+  coverage: { evidence_id: string; classification: string; status: "analysed" | "partially_analysed" | "not_analysed"; reason: string; rule_findings: number }[];
+  gaps: string[];
+  recommendations: { id: string; kind: "collect" | "rerun" | "manual_review"; text: string; because_findings: string[]; because_evidence: string[] }[];
+  pivots: { kind: string; value: string; evidence_ids: string[]; finding_ids: string[]; meaning: string }[];
 }
 
 export interface ApiErrorBody {

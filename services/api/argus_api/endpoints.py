@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 from starlette.responses import Response
 
 from argus_core.auth import Permission
+from argus_core.graph.view import EPISTEMIC, membership_epistemic
 from argus_core.errors import AuthenticationError, AuthorizationError, ValidationError
 
 from . import schemas as S
@@ -721,12 +722,14 @@ def h_artifact_provenance(c: Ctx):
 
 def _mem_out(fr, m):
     d = S.MembershipOut.model_validate(m).model_dump(mode="json")
+    d["epistemic"] = membership_epistemic(m.rule_id)
     d["freshness"] = fr.membership(m)
     return d
 
 
 def _rel_out(fr, r):
     d = S.RelationshipOut.model_validate(r).model_dump(mode="json")
+    d["epistemic"] = EPISTEMIC[r.assurance]
     d["freshness"] = fr.relationship(r)
     return d
 
@@ -766,7 +769,7 @@ def h_relationship_get(c: Ctx):
     fr = _fr(c, r.case_id)
     return {"relationship": _rel_out(fr, r), "supports": [_art_out(fr, a) for a in d["supports"]],
             "independent_sources": d["independent_sources"], "source_observation_ids": d["source_observation_ids"],
-            "interpretation": d["interpretation"]}
+            "interpretation": d["interpretation"], "epistemic": d["epistemic"]}
 
 
 def _int_q(q: dict, name: str, default: int) -> int:

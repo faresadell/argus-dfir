@@ -69,6 +69,12 @@ export function CorrelationView({ result, evidence, caseId }: { result: EngineRe
               <div className="hint"><code>{c.rule}</code>{c.window_utc && ` · window ${utc(c.window_utc[0])} → ${utc(c.window_utc[1])}`}</div>
             </div>
             <div className="row nowrap" style={{ gap: 12 }}>
+              {c.link && (
+                <span className={`badge badge-${c.link === "verified" ? "ok" : "warn"}`}
+                      title={c.link === "verified" ? "Exact identity (same hash): a fact about the records" : "Matched under the rule's conditions: circumstantial, not proof"}>
+                  {c.link}
+                </span>
+              )}
               <Sev s={c.severity} />
               <Confidence v={c.confidence} />
             </div>

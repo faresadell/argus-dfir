@@ -67,6 +67,7 @@ class Network(GraphCase):
         v = self.svc.get_relationship(self.alice, r.id)
         self.assertEqual(v["independent_sources"], 2)                                # two distinct evidence items
         self.assertIn("Circumstantial, not proof", v["interpretation"])
+        self.assertEqual(v["epistemic"], "inferred")                                 # bounded inference is never labelled verified
         self.assertTrue(v["source_observation_ids"])
 
     def test_pairs_outside_the_window_or_on_one_host_or_with_other_ports_do_not_match(self):
@@ -410,6 +411,7 @@ class Reports(GraphCase):
         for r in c["relationships"]:
             self.assertTrue(r["supporting_artifacts"])
             self.assertIn(r["assurance"], ("bounded_inference", "conflict"))
+            self.assertEqual(r["epistemic"], {"bounded_inference": "inferred", "conflict": "conflict"}[r["assurance"]])
             self.assertEqual(r["independent_sources"], 2)
             for a in r["supporting_artifacts"]:
                 self.assertTrue(a["observation_ids"] and a["tool"] == "test-sys")

@@ -5,7 +5,54 @@ import { Clock, Download, Eye, FileJson, FileText, FileType2 } from "lucide-reac
 import { Async, Card, Empty, Hash, KV, Notice, Sev, StatusBadge, Time } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 import { capLabel } from "@/lib/format";
-import type { InvestigationReport } from "@/lib/types";
+import type { InvestigationReport, ManagerReview } from "@/lib/types";
+
+const COVER_TONE: Record<string, string> = { analysed: "ok", partially_analysed: "warn", not_analysed: "danger" };
+
+function ReviewCard({ m }: { m: ManagerReview }) {
+  return (
+    <Card title="Investigation review" hint={m.note}>
+      <div className="stack">
+        <table className="table" aria-label="Coverage per evidence item">
+          <thead><tr><th>Evidence</th><th>Type</th><th>Status</th><th>Why</th></tr></thead>
+          <tbody>
+            {m.coverage.map((c) => (
+              <tr key={c.evidence_id}>
+                <td><code>{c.evidence_id.slice(0, 8)}</code></td>
+                <td>{c.classification}</td>
+                <td><span className={`badge badge-${COVER_TONE[c.status]}`}>{c.status.replace(/_/g, " ")}</span></td>
+                <td className="small">{c.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div>
+          <h4 style={{ margin: "4px 0" }}>Recommended next steps <span className="muted small">(suggestions, not findings)</span></h4>
+          {m.recommendations.length === 0 ? (
+            <p className="small muted">No recommendation follows from the recorded results.</p>
+          ) : (
+            <ol className="small" style={{ margin: 0, paddingInlineStart: 18 }}>
+              {m.recommendations.map((x) => (
+                <li key={x.id}><span className="badge">{x.kind.replace(/_/g, " ")}</span> {x.text}</li>
+              ))}
+            </ol>
+          )}
+        </div>
+        {m.pivots.length > 0 && (
+          <div>
+            <h4 style={{ margin: "4px 0" }}>Values shared across evidence</h4>
+            <ul className="small" style={{ margin: 0, paddingInlineStart: 18 }}>
+              {m.pivots.map((p) => (
+                <li key={p.kind + p.value}><code>{p.kind}</code> {p.value} — in {p.evidence_ids.length} evidence items</li>
+              ))}
+            </ul>
+            <p className="small muted">{m.pivots[0]?.meaning}</p>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
 
 function Preview({ requestId }: { requestId: string }) {
   const [html, setHtml] = useState<string | null>(null);
@@ -95,6 +142,7 @@ export function ReportView({ requestId, finished }: { requestId: string; finishe
             </div>
           </Card>
           {preview && <Preview requestId={requestId} />}
+          {r.manager_review && <ReviewCard m={r.manager_review} />}
           <div className="grid grid-2">
             <Card title="Findings in this report" flush>
               {r.findings.length === 0 ? (
@@ -105,7 +153,23 @@ export function ReportView({ requestId, finished }: { requestId: string; finishe
                     {r.findings.map((f) => (
                       <tr key={f.item_id}>
                         <td><Sev s={f.severity} /></td>
-                        <td>{f.title}</td>
+                        <td>
+                          {f.title}
+                          {f.explanation && (
+                            <details className="small">
+                              <summary>How this was produced</summary>
+                              <div className="stack-sm" style={{ paddingTop: 4 }}>
+                                <div><b>Rule:</b> <code>{f.explanation.rule || "check"}</code>{f.explanation.link && <> · link <span className={`badge badge-${f.explanation.link === "verified" ? "ok" : "warn"}`}>{f.explanation.link}</span></>}</div>
+                                <div>{f.explanation.rule_entry.logic || f.explanation.rule_entry.note}</div>
+                                {f.explanation.rule_entry.thresholds && <div><b>Thresholds:</b> {f.explanation.rule_entry.thresholds}</div>}
+                                {f.explanation.rule_entry.benign && <div><b>Also caused by:</b> {f.explanation.rule_entry.benign}</div>}
+                                {f.explanation.rule_entry.limits && <div><b>Limits:</b> {f.explanation.rule_entry.limits}</div>}
+                                <div className="muted">{f.explanation.nature_meaning}</div>
+                                <div className="muted">{f.explanation.produced_by.agent} · {f.explanation.tools.map((t) => `${t.tool} ${t.version}`).join(", ") || "no tool recorded"} · {f.explanation.severity_basis}</div>
+                              </div>
+                            </details>
+                          )}
+                        </td>
                         <td><StatusBadge value={f.review_status} pulse={false} /></td>
                       </tr>
                     ))}

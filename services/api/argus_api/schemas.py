@@ -481,6 +481,7 @@ class MembershipOut(Out):
     rule_id: str
     rule_version: str
     basis: str
+    epistemic: str = "inferred"                    # verified (exact identity key) | inferred (rule conditions); from the rule's declared assurance
     freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
 
 
@@ -495,6 +496,7 @@ class RelationshipOut(Out):
     src_entity_id: str
     dst_entity_id: str
     assurance: str
+    epistemic: str = "inferred"                    # verified | inferred | conflict, derived from assurance (exact_identity -> verified)
     explanation: dict[str, Any]
     supports: list[str]
     freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
@@ -512,6 +514,7 @@ class RelationshipDetailOut(BaseModel):
     independent_sources: int
     source_observation_ids: list[str]
     interpretation: str
+    epistemic: str
 
 
 class TimelineOut(BaseModel):

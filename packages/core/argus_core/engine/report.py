@@ -13,9 +13,10 @@ from datetime import datetime
 from typing import Any, Optional
 
 from ..errors import ToolUnavailableError
+from .manager import explanation, review
 from .schema import canonical
 
-REPORT_VERSION = 1
+REPORT_VERSION = 2                     # 2: manager_review (coverage, gaps, recommendations, pivots) and a per-finding explanation record
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 SENSITIVE = re.compile(r"(?i)(password|passwd|secret|token|api[_-]?key|authorization|cookie)\s*[=:]\s*\S+")
 SEV = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, None: 5}
@@ -32,11 +33,13 @@ def build_report(*, case: dict, evidence: list, request: dict, tasks: list, cons
     classes: dict = {}
     cover: dict = {e["id"]: [] for e in evidence}
     ran: dict = {}
+    prov_by_node: dict = {}
     for t in tasks:
         ev = (t["spec"].get("inputs") or {}).get("evidence_id")
         res = (t.get("result") or {}).get("result") or {}
         if t["capability"] == "evidence.classify" and t["state"] == "completed":
             classes[ev] = res.get("output", {})
+        prov_by_node[t["node"]] = list(res.get("provenance", []))
         for p in res.get("provenance", []):
             ran[(p.get("tool_id") or p.get("tool") or "?", str(p.get("version") or p.get("tool_version") or "?"))] = True
         if ev in cover:
@@ -49,7 +52,8 @@ def build_report(*, case: dict, evidence: list, request: dict, tasks: list, cons
     findings = sorted(cons.get("findings", []), key=lambda f: (SEV.get(f.get("severity"), 5), f["title"]))
     fnd = [{"item_id": f["item_id"], "title": clean(f["title"]), "detail": clean(f.get("detail", ""), 1200), "severity": f.get("severity"), "confidence": f.get("confidence"),
             "origin": f.get("source", {}).get("agent", ""), "basis": f.get("basis", []), "review_status": (reviews or {}).get(f["item_id"], [{}])[-1].get("decision", "unreviewed"), "review_history": (reviews or {}).get(f["item_id"], []), "rule": f.get("data", {}).get("rule", ""),
-            "correlation_id": f.get("data", {}).get("correlation_id", "")} for f in findings]
+            "correlation_id": f.get("data", {}).get("correlation_id", ""),
+            "explanation": explanation(f, f.get("source", {}), prov_by_node, (reviews or {}).get(f["item_id"], [{}])[-1].get("decision", "unreviewed"))} for f in findings]
     sev: dict = {}
     for f in fnd:
         sev[f["severity"] or "unrated"] = sev.get(f["severity"] or "unrated", 0) + 1
@@ -78,10 +82,11 @@ def build_report(*, case: dict, evidence: list, request: dict, tasks: list, cons
                       "locator": e.get("source_field", "")} for e in cons.get("timeline", [])][:500],
         "timeline_unplaced": [{"kind": e["kind"], "description": clean(e["description"], 300), "source_timestamp": clean(e["source_timestamp"], 80), "note": "no UTC placement without an assumption"}
                               for e in cons.get("timeline_unplaced", [])][:200],
-        "correlations": [{k: c[k] for k in ("correlation_id", "rule", "title", "explanation", "not_established", "confidence", "severity", "evidence_ids", "members", "window_utc")}
+        "correlations": [{k: c[k] for k in ("correlation_id", "rule", "title", "explanation", "not_established", "confidence", "severity", "evidence_ids", "members", "window_utc")} | {"link": c.get("link", "inferred")}
                          for c in cons.get("correlations", [])],
         "limitations": sorted({clean(w["warning"], 400) for w in cons.get("warnings", [])}),
         "unavailable_capabilities": [t for t in [{"tool": t["id"], "status": t["availability"], "detail": clean(t["availability_detail"], 200)} for t in tools] if t["status"] not in ("available", "degraded")],
+        "manager_review": review(ev_rows, findings, len(cons.get("timeline_unplaced", []))),
         "analyst_notes": [],
         "conclusion": ("No findings were produced. This reflects only what the executed analyses could examine (see coverage and limitations); it does not show the evidence is clean."
                        if not fnd else f"{len(fnd)} finding(s) are reported, {unrev} not yet reviewed by an analyst, {len(fp)} marked false positive by an analyst (kept in the report with their history). Each cites the evidence it rests on; hypotheses and unexamined data are not included."),
@@ -137,6 +142,18 @@ def render_html(r: dict) -> str:
     if r["timeline_unplaced"]:
         h.append("<h3>Unplaced events</h3>" + table(["Event", "Source timestamp", "Note"], [[t["description"], t["source_timestamp"], t["note"]] for t in r["timeline_unplaced"]]))
     h.append("<h2>Correlations</h2>" + table(["Correlation", "Explanation", "Not established", "Confidence"], [[c["title"], c["explanation"], c["not_established"], c["confidence"]] for c in r["correlations"]]))
+    mr = r.get("manager_review") or {}
+    if mr:
+        h.append("<h2>Investigation review</h2><p>" + _e(mr["note"]) + "</p>" + table(["Evidence", "Type", "Status", "Reason", "Rule findings"],
+                 [[c["evidence_id"], c["classification"], c["status"].replace("_", " "), c["reason"], c["rule_findings"]] for c in mr["coverage"]]))
+        h.append("<h3>Recommended next steps (not findings)</h3>" + table(["Id", "Kind", "Recommendation", "Because of"],
+                 [[x["id"], x["kind"], x["text"], ", ".join(x["because_findings"] + x["because_evidence"])] for x in mr["recommendations"]]))
+        h.append("<h3>Shared values across evidence</h3>" + table(["Kind", "Value", "Evidence", "Meaning"], [[p["kind"], p["value"], ", ".join(p["evidence_ids"]), p["meaning"]] for p in mr["pivots"]]))
+    if r["findings"] and "explanation" in r["findings"][0]:
+        h.append("<h3>How each finding was produced</h3>" + table(["Finding", "Rule", "What the rule checks", "Thresholds", "Also caused by", "Limits", "Agent / tools"],
+                 [[f["title"], f["rule"] or "(check)", (f["explanation"]["rule_entry"].get("logic") or f["explanation"]["rule_entry"].get("note", "")),
+                   f["explanation"]["rule_entry"].get("thresholds", ""), f["explanation"]["rule_entry"].get("benign", ""), f["explanation"]["rule_entry"].get("limits", ""),
+                   f["explanation"]["produced_by"]["agent"] + " / " + ", ".join(f"{t['tool']} {t['version']}" for t in f["explanation"]["tools"])] for f in r["findings"]]))
     h.append("<h2>Limitations</h2>" + ("<ul>" + "".join(f"<li>{_e(x)}</li>" for x in r["limitations"]) + "</ul>" if r["limitations"] else "<p><i>None recorded.</i></p>"))
     h.append("<h2>Unavailable capabilities</h2>" + table(["Tool", "Status", "Detail"], [[t["tool"], t["status"], t["detail"]] for t in r["unavailable_capabilities"]]))
     h.append("<h2>Skipped analysis</h2>" + table(["Task", "Reason"], [[s["node"], s["reason"]] for s in r["coverage"]["skipped"]]))
@@ -187,6 +204,13 @@ def render_pdf(r: dict) -> bytes:
     if r["timeline_unplaced"]:
         sec("Unplaced timeline events", head=["Event", "Source timestamp"], rows=[[t["description"], t["source_timestamp"]] for t in r["timeline_unplaced"]])
     sec("Correlations", head=["Correlation", "Explanation", "Not established"], rows=[[c["title"], c["explanation"], c["not_established"]] for c in r["correlations"]], widths=[W * .25, W * .5, W * .25])
+    mr = r.get("manager_review") or {}
+    if mr:
+        sec("Investigation review", mr["note"], head=["Evidence", "Type", "Status", "Reason"], rows=[[c["evidence_id"], c["classification"], c["status"].replace("_", " "), c["reason"]] for c in mr["coverage"]], widths=[W * .25, W * .15, W * .15, W * .45])
+        sec("Recommended next steps (not findings)", head=["Id", "Kind", "Recommendation"], rows=[[x["id"], x["kind"], x["text"]] for x in mr["recommendations"]], widths=[W * .07, W * .13, W * .8])
+        sec("Shared values across evidence", head=["Kind", "Value", "Evidence"], rows=[[p["kind"], p["value"], ", ".join(p["evidence_ids"])] for p in mr["pivots"]], widths=[W * .12, W * .3, W * .58])
+    if r["findings"] and "explanation" in r["findings"][0]:
+        sec("How each finding was produced", head=["Finding", "Rule", "What the rule checks", "Limits"], rows=[[f["title"], f["rule"] or "(check)", f["explanation"]["rule_entry"].get("logic") or f["explanation"]["rule_entry"].get("note", ""), f["explanation"]["rule_entry"].get("limits", "")] for f in r["findings"]], widths=[W * .28, W * .17, W * .33, W * .22])
     sec("Limitations", "\n".join("- " + x for x in r["limitations"]) or "None recorded.")
     sec("Unavailable capabilities", head=["Tool", "Status", "Detail"], rows=[[t["tool"], t["status"], t["detail"]] for t in r["unavailable_capabilities"]])
     sec("Skipped analysis", head=["Task", "Reason"], rows=[[s["node"], s["reason"]] for s in r["coverage"]["skipped"]])

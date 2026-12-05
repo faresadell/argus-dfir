@@ -357,6 +357,11 @@ try {
         if (fmt === "timesketch") tsLines = (r.text || "").split("\n").filter(Boolean).length;
       }
       await page.getByRole("link", { name: "Timesketch" }).waitFor();
+      // L6: the manager review states coverage per item, and each finding explains the rule, its limits and the tools that produced it
+      await page.getByText("Investigation review").first().waitFor({ timeout: 10000 });
+      await page.getByRole("table", { name: "Coverage per evidence item" }).getByText(/^analysed$/).first().waitFor();
+      await page.getByText("How this was produced").first().click();
+      await page.getByText(/^Limits:/).first().waitFor();
       // the export-status card must state exactly what the download contains (counted from the real file)
       const card = page.getByText(tsLines ? `${tsLines} event(s) will be exported as JSONL` : "Nothing to export");
       await card.first().waitFor({ timeout: 10000 });

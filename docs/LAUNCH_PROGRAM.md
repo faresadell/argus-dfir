@@ -26,7 +26,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | Tool confinement (private 0400 copy, Landlock, seccomp, rlimits, netns, timeout) | V | `engine/sandboxed.py`, docs/ISOLATION.md, tests/isolation | macOS and Windows have no backend |
 | Worker sandbox (runc, OCI, seccomp) | I | `sandbox/` | Rootless runc needs host support (SV) |
 | Machine-readable isolation profile per result | V | `isolation` record in every tool result | — |
-| Disposable VM for behavioural (dynamic) analysis, snapshot/rollback, sinkholed network | M | — | Needs a hypervisor (KVM). This container has none, so it is **B** for verification here. Design and interface are in L6. |
+| Disposable VM for behavioural (dynamic) analysis, snapshot/rollback, sinkholed network | M | — | Needs a hypervisor (KVM). This container has none, so it is **B** for verification here. Not built in L6: the requirements (isolation design, isolation verification, legal review of the sandbox product) are stated in `docs/INVESTIGATION_MANAGER.md`. ARGUS never executes evidence. |
 | Static analysis never executes the sample | V | the capa/FLOSS/yara adapters are static; FLOSS emulation is opt-in | — |
 | Evidence integrity re-verified after analysis | V | `input_copy_unchanged`, `evidence_sha256_before` | — |
 
@@ -54,17 +54,17 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | Deterministic engine: policy, scheduler, retries, cancellation, hash-chained task events | V | `engine/runtime.py`, `policy.py`, `orchestrator.py` | — |
 | Agent contract (capabilities, JSON schemas, permissions, concurrency) | V | `engine/agents.py` | — |
 | Specialist agents: integrity, malware, disk, Windows, Linux, network, memory, documents, timeline, correlation, reporting | I | `builtin.py`, `winagents.py`, `linuxagents.py`, `malware.py`, `flare.py`, `memanalysis.py`, `netanalysis.py`, `timeline.py`, `correlate.py`, `report.py` | Cloud log agent added (L5). Agents for threat intel, IR, hunting and endpoint are missing |
-| Investigation planning by content classification | V | `engine/investigate.py`, `classify.py` | Coverage report and missing-evidence detection are missing (L6) |
-| Investigation Manager agent (plan, monitor, coverage, consolidation) | P | `investigate.py` plans; there is no manager review loop | L6 |
+| Investigation planning by content classification | V | `engine/investigate.py`, `classify.py` | — (coverage and missing-evidence review added in L6, see the manager row) |
+| Investigation Manager (plan, coverage, gaps, next-evidence recommendations, cross-evidence pivots) | V (unit + integration + e2e) | `investigate.py` plans; `engine/manager.py` reviews every finished request (`manager_review` in the report, console review card); `docs/INVESTIGATION_MANAGER.md` | Rule-based recommendations only; no automatic collection; per-request, not per-case |
 | AI interpretation clearly separated (`ai_assisted` agents may only produce hypotheses) | I | `AgentSpec.ai_assisted`, `results.py` | No LLM provider is integrated; off by default (decision) |
 | Findings carry the evidence ref, tool, run id and basis | V | `results.py` `EvidenceRef`, observations | — |
-| Fact / observation / hypothesis / finding distinction | I | `results.py` | Explanation record for every finding (L6) |
+| Fact / observation / hypothesis / finding distinction, explanation per finding | V | `results.py`; `engine/rule_catalog.py` (every emitted rule catalogued, enforced by a test); `findings[].explanation` in the report | — |
 
 ## 4. Intelligence and graph
 
 | Capability | Status | Where | Gap |
 |---|---|---|---|
-| Normalized artifacts, entities, relationships with provenance | V | `graph/` | Verified vs inferred edge labels need to be explicit (L6) |
+| Normalized artifacts, entities, relationships with provenance; verified vs inferred labels | V | `graph/`; `epistemic` on relationships and memberships, `link` on engine correlations | — |
 | Timeline (deterministic; undated items kept apart) | V | `graph/timeline.py`, `engine/timeline.py` | — |
 | Cross-evidence correlation (executable↔capture, etc.) | V | `engine/correlate.py` | — |
 | IOC enrichment / threat intel feeds | P | offline STIX/CSV/MISP import (L3, `hunting.py`) | Online lookups are not built; they need an explicit opt-in and must never send evidence out |
@@ -166,7 +166,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 3. **L3** Threat hunting: hunts over the normalized artifacts, IOC sets, ATT&CK coverage.
 4. **L4** Endpoints: enrollment, collectors, signed jobs, and approved actions through the L2 approval model.
 5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts. **Done** (offline exports). **L5b**: email (EML/MBOX) and VPN, firewall, DNS and proxy logs.
-6. **L6** Investigation manager (coverage and missing evidence), unified graph labels, explanation records, dynamic-analysis VM backend interface.
+6. **L6** (done: manager review, explanation records, verified/inferred labels; dynamic-analysis VM interface not built, see INVESTIGATION_MANAGER.md) Investigation manager (coverage and missing evidence), unified graph labels, explanation records, dynamic-analysis VM backend interface.
 7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle.
 
 Decisions:

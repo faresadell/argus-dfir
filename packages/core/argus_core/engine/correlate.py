@@ -9,6 +9,7 @@ import hashlib
 from datetime import datetime, timezone
 from typing import Optional
 
+from .rule_catalog import lookup
 from .schema import canonical
 
 SOURCE = {"node": "correlate", "task_id": "", "agent": "engine.correlation"}
@@ -272,6 +273,7 @@ def apply_correlations(cons: dict) -> dict:
         rec = {k: v for k, v in c.items() if k != "window"}
         rec["window_utc"] = [_iso(x) for x in c["window"]] if c.get("window") else None
         rec["evidence_ids"] = sorted({b["evidence_id"] for b in basis})
+        rec["link"] = (lookup(c["rule"]) or {}).get("link") or "inferred"      # verified only for exact-identity rules; an unknown rule is never called verified
         out.append(rec)
         if basis and all(i.get("basis") for i in items + events):
             fid = hashlib.sha256(("corr:" + c["correlation_id"]).encode()).hexdigest()[:24]

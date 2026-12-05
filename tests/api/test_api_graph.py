@@ -80,6 +80,7 @@ class GraphApi(ApiTestCase):
         self.assertTrue(ents[0]["key"].startswith("sha256:"))
         d = self.call("GET", f"/v1/entities/{ents[0]['id']}", "alice").json()
         self.assertEqual(len(d["memberships"]), 2)
+        self.assertEqual({m["epistemic"] for m in d["memberships"]}, {"verified"})        # identical SHA-256: an exact identity, labelled verified
         self.assertEqual(self.call("GET", f"/v1/cases/{case}/relationships", "alice").json(), [])     # honest: nothing else to correlate
         tl = self.call("GET", f"/v1/cases/{case}/timeline", "alice").json()
         self.assertEqual(set(tl), {"rule", "entries", "unanchored", "freshness", "history_omitted", "sorting", "limitations", "totals", "paging"})   # Phase 14 added sorting/limitations/totals/paging
