@@ -238,7 +238,13 @@ class SystemdAnalyze(unittest.TestCase):
 
     def test_verify_reports_nothing(self):
         r = subprocess.run(["systemd-analyze", "verify", str(self.copy())], capture_output=True, text=True, timeout=60)
-        self.assertEqual((r.stdout + r.stderr).strip(), "", r.stdout + r.stderr)
+        # verify also loads units of the HOST (dependencies, default targets). Their warnings are not about this unit: on the Ubuntu 26.04
+        # runner, systemd 259 warns about the host's own xfs_scrub_all.service. Only lines naming a host system unit file are set aside;
+        # anything else, including every line about this unit, still fails the test.
+        host_unit = re.compile(r"^/(usr/lib|lib|etc|run)/systemd/(system|user)/[^:]+:")
+        ours = [ln for ln in (r.stdout + r.stderr).splitlines() if ln.strip() and not host_unit.match(ln)]
+        self.assertEqual(ours, [], r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_security_exposure_is_low(self):
         r = subprocess.run(["systemd-analyze", "--offline=true", "security", "--no-pager", str(self.copy())], capture_output=True, text=True, timeout=60)
