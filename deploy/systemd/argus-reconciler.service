@@ -1,0 +1,38 @@
+# TEMPLATE (Phase 17). The node reconciler: a separate process that processes NO jobs and reclaims what dead worker processes of THIS host left
+# behind (container, sandbox bundle, job workspace, abandoned raw output). A unit file existing does not mean it runs: enable and check it
+# (`systemctl is-active argus-reconciler` and `python -m argus_worker reconcile --status`, exit 0 = healthy).
+# It needs the SAME privileges as the worker for the same reason (it kills/deletes rootful runc containers and removes root-owned directories),
+# so it runs as root on the worker host and gets no more hardening than the worker unit. It must share ARGUS_WORKER_STATE_DIR / WORK_DIR / RAW_DIR
+# and ARGUS_WORKER_ROOTFS_DIR with the worker (same /etc/argus/worker.env). It never touches the evidence store or job state.
+# At most ONE reconciler per node: a second one exits with status 75 (the kernel releases the lock when the first dies, also after a reboot).
+[Unit]
+Description=ARGUS DFIR node reconciler (reclaims leftovers of dead analysis workers)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/argus
+Environment=PYTHONPATH=/opt/argus/packages/core:/opt/argus/services/worker
+EnvironmentFile=/etc/argus/worker.env
+Environment=ARGUS_DATABASE_URL_FILE=%d/database_url
+ExecStart=/opt/argus/venv/bin/python -m argus_worker reconcile --loop
+Restart=always
+RestartSec=5
+# 75 = another reconciler already runs on this node: do not restart-loop on it
+RestartPreventExitStatus=75
+SuccessExitStatus=75
+TimeoutStopSec=30
+LoadCredential=database_url:/etc/argus/secrets/worker_database_url
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

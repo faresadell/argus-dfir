@@ -1,0 +1,55 @@
+{
+ "fixtures": {
+  "exiftool_recorded": {
+   "independent": false,
+   "note": "recorded tool output; NOT independent ground truth",
+   "origin": "recorded",
+   "paths": [
+    "exiftool"
+   ],
+   "tool": "exiftool",
+   "tool_version": "13.59"
+  },
+  "golden_baseline_phase18": {
+   "independent": false,
+   "note": "digests of parser+normalizer output captured from the unmodified Phase 18 code; a regression baseline, not truth",
+   "origin": "derived",
+   "paths": [
+    "golden"
+   ],
+   "tool": null,
+   "tool_version": null
+  },
+  "mmls_recorded": {
+   "independent": false,
+   "note": "recorded tool output over builder-made images",
+   "origin": "recorded",
+   "paths": [
+    "mmls"
+   ],
+   "tool": "mmls",
+   "tool_version": "4.14.0"
+  },
+  "qpdf_recorded": {
+   "independent": false,
+   "note": "recorded tool output over builder-made PDFs",
+   "origin": "recorded",
+   "paths": [
+    "qpdf"
+   ],
+   "tool": "qpdf",
+   "tool_version": "11.9.0"
+  },
+  "sleuthkit_recorded": {
+   "independent": false,
+   "note": "recorded tool output over builder-made images",
+   "origin": "recorded",
+   "paths": [
+    "sleuthkit"
+   ],
+   "tool": "fls",
+   "tool_version": "4.14.0"
+  }
+ },
+ "schema": 1
+}

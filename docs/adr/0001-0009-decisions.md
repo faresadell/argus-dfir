@@ -12,6 +12,11 @@ stored as entity/relation tables with recursive queries. Benchmarks at realistic
 counts must run before this is final; if they fail, revisit (record the result in a new ADR).
 Queue and object store products are chosen by license review (see LICENSE_MATRIX.md).
 
+Addendum (Phase 1): the service depends on an `EvidenceRepository` protocol. SQLite is retained for development and
+tests only; PostgreSQL is the production backend with versioned, checksum-pinned migrations and a fail-closed schema gate.
+Hash chains are computed in application code for every backend; PostgreSQL additionally enforces linkage, append-only
+and immutability with triggers. See docs/spec/POSTGRES.md for what is and is not verified.
+
 ## 0003 Sandbox
 Every analysis job runs in its own container: rootless, no network, read-only root
 filesystem, evidence mounted read-only, limited scratch space, seccomp profile, dropped
@@ -49,3 +54,9 @@ complete until the UI and generated PDFs are tested with real Arabic content.
 ## 0009 Capability Registry
 Supported/Partial/Unsupported status for every format, artifact and plugin is generated from
 CI test results and is the only source for UI support pages and report limitations text.
+
+## 0010 Authorization before authentication (Phase 2)
+Service operations require a `Principal` issued by an `Authenticator`; audit identity is derived from it and no caller-supplied
+actor exists. RBAC is a static deny-by-default role-to-permission map (admin and examiner with separated duties). Credential
+verification is deliberately not hand-written: no maintained password-hashing library is available in the build environment,
+so only the interfaces, the policy and a development-only identity source (refused in production) were built. See docs/spec/AUTH_RBAC.md.

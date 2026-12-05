@@ -1,0 +1,16 @@
+# ARGUS baseline Sigma rule. Authored for this project from public Windows event documentation (no third-party rule text); licensed with the repository.
+id: 8ebfb66c-e616-5312-8a9b-8a8637bbfcbe
+title: Member added to a privileged local group (Security 4732)
+status: test
+description: An account was added to the local Administrators or Remote Desktop Users group.
+author: ARGUS
+date: 2026-12-04
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098]
+logsource: {product: windows, service: security}
+detection:
+  selection:
+    EventID: 4732
+    TargetUserName: [Administrators, 'Remote Desktop Users', Administratoren, Administrateurs]
+  condition: selection
+falsepositives: [Administrators granting access on purpose]
+level: medium

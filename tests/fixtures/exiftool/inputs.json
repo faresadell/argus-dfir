@@ -1,0 +1,38 @@
+{
+ "command": "exiftool -j -G1 -a -struct <input>",
+ "inputs": {
+  "corrupt_jpeg": {
+   "built_by": "bytes ff d8 ff e0 + 'not really a jpeg' + 50 NUL",
+   "exit": 0,
+   "input_name": "input.jpg",
+   "input_sha256": "1ae358b9367b631ad9cfc1ddf7479ccecb0b16a59c5751f816785a605bc7b20f"
+  },
+  "jpeg_basic": {
+   "built_by": "make_jpeg(make='ARGUS-TEST-MAKER', comment='synthetic comment', size=(16, 12))",
+   "exit": 0,
+   "input_name": "input.jpg",
+   "input_sha256": "05b62644cbe3468fb6c7224c701b42aab7b2db117662ab71632a1f905bfb207c"
+  },
+  "junk": {
+   "built_by": "bytes 00 01 + 'plain bytes, no format' named input.jpg",
+   "exit": 1,
+   "input_name": "input.jpg",
+   "input_sha256": "e73edd5eaa87ae4aa3b54ff05e5d0d6925c5366b71977111f2a7aeaa59ca3f3d"
+  },
+  "pdf_basic": {
+   "built_by": "make_pdf(title='T-ARGUS', author='A-ARGUS')",
+   "exit": 0,
+   "input_name": "input.pdf",
+   "input_sha256": "e6adebba9f936335ba23533df334034e99976b26022525467a67e6d5c67bb516"
+  },
+  "png_basic": {
+   "built_by": "make_png(size=(10, 7))",
+   "exit": 0,
+   "input_name": "input.png",
+   "input_sha256": "6c93de185b2663825ce55fee68c55df29bfc34ab100abe295097da36822da908"
+  }
+ },
+ "recorded_with": "ExifToolAdapter.build_argv + run_isolated (network-isolated)",
+ "tool": "exiftool",
+ "tool_version": "13.59"
+}

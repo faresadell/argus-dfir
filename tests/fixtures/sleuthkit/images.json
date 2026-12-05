@@ -1,0 +1,78 @@
+{
+ "basic": {
+  "image_sha256": "5cc35f90246983dcbcc48ce4f8612bcfb528e466f09868eafdc7b1686755c9c3",
+  "image_size": 2097152
+ },
+ "junk": {
+  "image_sha256": "2bfce1e8da3c81d52cd0ab942793cef1bdf5388376b84144bbdbfe4fdd739515",
+  "image_size": 4096
+ },
+ "q_deleted": {
+  "image_sha256": "30ace736488e6903f57ce68ec62bc3d09bba3604aec5039d7b08879903228d22",
+  "image_size": 4194304
+ },
+ "q_deleted10": {
+  "image_sha256": "1abef595a58bab77e388a2ef4dac9b14e18d5f091fd0537c47d8c75b8e110c88",
+  "image_size": 4194304
+ },
+ "q_deleted10_zero": {
+  "image_sha256": "319bf6dcd42e4da571a449330edee8f664a21ac5bfb4a4224e054349a5e2533e",
+  "image_size": 4194304
+ },
+ "q_err_state": {
+  "image_sha256": "307100af91c7bd7d5b665a39a31fb24835d23f07024638964ffed6539a170904",
+  "image_size": 4194304
+ },
+ "q_garbage_dir": {
+  "image_sha256": "03f88f0c3b6f3645a60cff73e147ce0ac8fd7b3334d2cae6aaae1b66c19858fe",
+  "image_size": 4194304
+ },
+ "q_gdt_zero": {
+  "image_sha256": "69e42bbc595ce78c9f01f24b30676a098279c0bf110d543a78766e1c3d8b2d0e",
+  "image_size": 4194304
+ },
+ "q_inodes_ff": {
+  "image_sha256": "e2a3d47f69d8bc1d0f34b0b585b01178e6197da55de0fa16162b149c863dc33f",
+  "image_size": 4194304
+ },
+ "q_longer": {
+  "image_sha256": "59157df6bdecaac7499cc94ff4053abdc37da85b5d2dc0fdf791bc0759bf0b5e",
+  "image_size": 4294304
+ },
+ "q_mtime_edit": {
+  "image_sha256": "9d2190b94934d324db5ac1646ad2ba5db83a9ff800bce078a8a521fd36c985a6",
+  "image_size": 4194304
+ },
+ "q_ok": {
+  "image_sha256": "74147b57e218189244ce08ed115f7163696a3b50cc25b6ea40f80d17bab66b6e",
+  "image_size": 4194304
+ },
+ "q_recovery": {
+  "image_sha256": "34abc966da985b77fbb733d2e27910746df3d95ea2899e486de720e881ec72aa",
+  "image_size": 4194304
+ },
+ "q_root_zero": {
+  "image_sha256": "2507372eb51535ab6c9c1df2e84fc3886643e52f7ed58932d72d8bee742bb7fa",
+  "image_size": 4194304
+ },
+ "q_trunc_10k": {
+  "image_sha256": "37c7898a6a3e587a992c63d9271fedd5dae4220a29472a9a891dcbb4f49a3934",
+  "image_size": 10240
+ },
+ "q_trunc_half": {
+  "image_sha256": "97bcc1899b973f9dd743c20c4b5ec3a976653dcd252a43f8cfe966512e682c5b",
+  "image_size": 2097152
+ },
+ "q_zero_dir": {
+  "image_sha256": "7a77b1ddc8064251a72c5b725356e0d16255ce87e5ea0a716f686c149983bdbf",
+  "image_size": 4194304
+ },
+ "truncated": {
+  "image_sha256": "b2ab7a0c0f53343bfe3180394e310ec2896bd17f7d1de5c71b3e129ac74eac94",
+  "image_size": 100000
+ },
+ "weird": {
+  "image_sha256": "20a316b810c85ca47017bcc9e54009f5814c3fb859000e3d6724416a8b44de28",
+  "image_size": 2097152
+ }
+}

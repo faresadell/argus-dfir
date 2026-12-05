@@ -1,0 +1,292 @@
+{
+ "components": {
+  "disk.sleuthkit.fls_listing": {
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
+    "file:packages/core/argus_core/analysis/sleuthkit.py": "453320c88008637fe7f3756190200ba6eb4b0928de44cc824843d276d439ca19",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f",
+    "symbols:packages/core/argus_core/graph/normalize.py[SleuthKitFlsNormalizer]": "8e44c04c065e1bbca0ca4beb313c76cf1bae6d37c5831784522c10b72a34601c"
+   },
+   "descriptor": "3fe946acf2827cf0bce10263c29dec78d5faa956257fcb20f0cfa057680ab896",
+   "fixtures": "9b5d0395b68f64ee6143516cb19fdb5cadd993f1e2bf7d039a66bd23fa17bc98",
+   "golden": "98054c63b0cb104959ccd4fab9e42cc416c85184006f3780479b5c1eb9b58587",
+   "test_code": "faae3f0be5eecd6a936faf637c152810a7f27727aca1741402ea5302418ba0f3"
+  },
+  "disk.sleuthkit_fls_partition.listing": {
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/mmls.py": "f8a491c27f7268698b80b167cb1d25171867fc1f9420de2c613f9012c98146bf",
+    "file:packages/core/argus_core/analysis/partition.py": "c5f0409931448b4080491802438c40470a7c82ac67a3ed034de6afe768aa70a7",
+    "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
+    "file:packages/core/argus_core/analysis/sleuthkit.py": "453320c88008637fe7f3756190200ba6eb4b0928de44cc824843d276d439ca19",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f",
+    "symbols:packages/core/argus_core/graph/normalize.py[SleuthKitFlsPartitionNormalizer]": "674883750fe01135d757470c743d6a742a272ae9a41b49f1a2bac18e857b06af"
+   },
+   "descriptor": "a08207465040a287aa12f252771b3f8b9679754042f0fb810580062edafe00b4",
+   "fixtures": "9b5d0395b68f64ee6143516cb19fdb5cadd993f1e2bf7d039a66bd23fa17bc98",
+   "golden": "99bcc1434e349ea4a51b7d63416a368593e29cdfd2b7bc7707b1de4c38dfb562",
+   "test_code": "3ff33190d319949df82327c234fb8f89932e9658acd198a53be3ea738f457a7f"
+  },
+  "disk.sleuthkit_mmls.mbr_table": {
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/mmls.py": "f8a491c27f7268698b80b167cb1d25171867fc1f9420de2c613f9012c98146bf",
+    "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/analysis/sleuthkit.py[EXIT_STATUS_MEANING,parse_version]": "14d8beb1e0a4cc6840e48b361a4c1bc51be6103728f64812044f90b98a9baf35",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f",
+    "symbols:packages/core/argus_core/graph/normalize.py[SleuthKitMmlsNormalizer]": "70bfbf522c8ddd3006d334fd446c0c368e8b27fbe15bb163b7c16622bd304332"
+   },
+   "descriptor": "9dda6a91c62c9e2cb52832e9ba082431c936e4e975959afeb64a9fb75c096317",
+   "fixtures": "279d8ba88f830d9b5687f20df591a2827e440f78223bdd731bcbc1dd78ae8a7f",
+   "golden": "30e881c3d176c694cbf5a17a73cd6ac1d9a587e863947083040e991168bdd7fb",
+   "test_code": "4c231af7ef56580d28691f0d56b7e57368c949782405f3d94aa041adfed85e85"
+  },
+  "metadata.exiftool.extract": {
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/exiftool.py": "20fd1ee925c089fc505261fdf2c3ffb0946e12d85db45b5abdad1195a2c64f97",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/graph/normalize.py[ExifToolNormalizer]": "51fb43b3dbe95a5f30240e9fcc3dd210f714bdc7a5e0a6ee83c79f01f5286e2f",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f"
+   },
+   "descriptor": "ceb515572c0cc577d85beeb80d3bc4dfe0db719198ef723ba1a7c019cbf87f05",
+   "fixtures": "f28846fac7f1bbdc161dbb0d4305c35123c979f6f2ee224db8f495db3a56f3a2",
+   "golden": "fba03259c1ced4bd2eec302182b1cfb2262661d62b7b4d0cc832961d175d8d2e",
+   "test_code": "d6eaa0d8007b932e39a32e47d2079e3dfb958425832755b73285dafe1e47dbe0"
+  },
+  "structure.qpdf.json": {
+   "dependencies": {
+    "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
+    "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
+    "file:packages/core/argus_core/analysis/qpdf.py": "afe9958199d3e9d3fdc6f524002d1169422bb14249f683e2aa98a77418eaf1f0",
+    "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
+    "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
+    "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
+    "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
+    "symbols:packages/core/argus_core/graph/normalize.py[NormalizationNote,RunInput]": "2ec7d3f851be2abbbb6cd0237c3f113c3f8fcbb3bb03b8430eccf7beee906a5f",
+    "symbols:packages/core/argus_core/graph/normalize.py[QpdfNormalizer]": "10bf5509b3123f6f865813db11b0cfdbad392ab4f9b0ba1a754203394bc2fc34"
+   },
+   "descriptor": "99a96cc8965583132e57b0453ccba8cffe697d73085b5ff9b91feb9577441f2a",
+   "fixtures": "a21290d98b708dd09d4241526645d0f4fc22e110598a8249f93a540554beeeff",
+   "golden": "75cb50af66f29f14d9d743605050593455cd47a95b7c5518587e1ae684e86f0c",
+   "test_code": "0cfcb81958fa8b27896b8d1ad82fabe59b87d98ce8a35c3c16820459b1a79461"
+  }
+ },
+ "environment": {
+  "observed_tool_versions": {
+   "debugfs": {
+    "version": "1.47.0"
+   },
+   "exiftool": {
+    "version": "13.59"
+   },
+   "fls": {
+    "version": "4.14.0"
+   },
+   "mke2fs": {
+    "version": "1.47.0"
+   },
+   "mmls": {
+    "version": "4.14.0"
+   },
+   "qpdf": {
+    "version": "11.9.0"
+   }
+  },
+  "python": "3.13"
+ },
+ "results": {
+  "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_corrupt_file_is_reported_as_failed_not_clean": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_jpeg_metadata_matches_what_was_written": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_parse_caps_observation_count_and_value_size": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_parse_rejects_non_json_and_unexpected_shapes": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_png_and_pdf": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_exiftool_adapter.py::ExifToolAdapterTests::test_unrecognised_content_is_an_error": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_fls_states_real.py::RealStates::test_a_name_ending_in_deleted_is_not_silently_read_as_deleted": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_fls_states_real.py::RealStates::test_states_on_ext2_ext3_ext4_match_the_tool_output": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_mmls_real.py::MmlsReal::test_a_fatal_tool_error_fails_the_run_and_stores_nothing": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_mmls_real.py::MmlsReal::test_extended_partition_is_listed_but_marked_not_independently_validated": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_mmls_real.py::MmlsReal::test_fresh_tool_output_equals_the_recorded_output_for_every_recorded_image": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_mmls_real.py::MmlsReal::test_healthy_two_partition_disk": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_mmls_real.py::MmlsReal::test_overlapping_partitions_exit_zero_silently_and_are_flagged_uncertain": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_mmls_real.py::MmlsReal::test_partition_beyond_the_end_of_a_truncated_image_is_listed_and_flagged": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_partition_real.py::PartitionReal::test_a_filesystem_larger_than_its_partition_is_listed_but_flagged": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_partition_real.py::PartitionReal::test_fls_offset_is_counted_in_512_byte_sectors_and_equals_the_bounded_view": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_partition_real.py::PartitionReal::test_known_entries_of_each_filesystem_type_inside_a_partition": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_partition_real.py::PartitionReal::test_real_layouts_that_must_be_refused": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_partition_real.py::PartitionReal::test_the_view_is_exactly_the_partition_bytes_read_only_and_the_evidence_is_untouched": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_partition_real.py::PartitionReal::test_two_partitions_give_two_distinct_listings": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_qpdf_real.py::QpdfReal::test_encrypted_and_hostile_inputs_fail_honestly": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_qpdf_real.py::QpdfReal::test_live_run_parses_and_preserves_the_stated_zone": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_qpdf_real.py::QpdfReal::test_recorded_real_fixtures_still_match_the_installed_qpdf": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_sleuthkit_quality.py::Quality::test_a_zeroed_directory_block_exits_0_silently_and_the_inode_check_catches_it": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_sleuthkit_quality.py::Quality::test_a_zeroed_root_directory_lists_nothing_with_exit_0": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_sleuthkit_quality.py::Quality::test_corruption_that_neither_the_tool_nor_the_checks_can_see_stays_invisible": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_sleuthkit_quality.py::Quality::test_garbage_in_a_directory_block_is_caught_the_same_way": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_a_filesystem_with_more_entries_than_the_cap_is_flagged_truncated_by_the_real_tool_output": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_hostile_inputs_fail_honestly": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_live_run_parses_through_the_adapter_and_is_network_isolated": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_recorded_real_fixtures_still_match_the_installed_tool": {
+   "outcome": "passed"
+  },
+  "tests/integration/test_sleuthkit_real.py::SleuthKitReal::test_the_tool_never_modifies_the_image": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_exiftool": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_qpdf": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_sleuthkit": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_sleuthkit_fls_partition": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_analyzer_contract.py::GoldenPerAdapter::test_golden_sleuthkit_mmls": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_mmls_adapter.py::Normalizer::test_real_two_partition_table_yields_two_disk_partitions_and_nothing_for_meta_or_unallocated": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_mmls_adapter.py::Parsing::test_real_outputs_parse_and_rows_are_sequential": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_mmls_adapter.py::Parsing::test_synthetic_malformed_outputs_are_rejected": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_mmls_adapter.py::QualityLogic::test_consistent_table_has_no_issue_detected_and_never_verified": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_qpdf_adapter.py::Adapter::test_only_fields_the_file_has_are_reported_nothing_is_invented": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_qpdf_adapter.py::Adapter::test_real_errors_fail_honestly_without_observations": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_qpdf_adapter.py::Adapter::test_real_output_with_dates_becomes_verbatim_observations": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_qpdf_adapter.py::Adapter::test_synthetic_malformed_output_fails_instead_of_guessing": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_qpdf_adapter.py::Adapter::test_synthetic_oversized_values_are_truncated_and_flagged": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_qpdf_adapter.py::PdfDates::test_incomplete_or_invalid_dates_are_unparseable_not_completed": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_qpdf_adapter.py::PdfDates::test_no_zone_is_never_assumed_to_be_utc": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_qpdf_adapter.py::PdfDates::test_stated_zone_is_anchored_and_converted": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_sleuthkit_adapter.py::Normalizer::test_real_basic_image": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_sleuthkit_adapter.py::Parsing::test_real_errors_fail_honestly": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_sleuthkit_adapter.py::Parsing::test_real_listing_basic_image": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_sleuthkit_adapter.py::Parsing::test_real_weird_names": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_sleuthkit_adapter.py::Parsing::test_synthetic_a_hostile_name_cannot_forge_fixed_fields": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_sleuthkit_adapter.py::Parsing::test_synthetic_entry_cap_is_flagged_and_remaining_lines_are_still_validated": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_sleuthkit_adapter.py::Parsing::test_synthetic_malformed_output_is_rejected_whole": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_sleuthkit_adapter.py::QualityLogic::test_consistent_accounting_is_no_issue_and_never_verified": {
+   "outcome": "passed"
+  },
+  "tests/unit/test_sleuthkit_adapter.py::QualityLogic::test_superblock_inspection_never_raises_on_hostile_files": {
+   "outcome": "passed"
+  }
+ },
+ "schema": 2
+}

@@ -1,0 +1,6 @@
+# Password hashing for ARGUS_AUTH=session (argus_core/passwords.py): Argon2id from the `cryptography` package.
+# Tested here ONLY with cryptography 50.0.1 (a system package; PyPI is blocked in the build environment, so this file
+# was NOT used to install it). Argon2id support appeared in cryptography 44.0 as far as we know - the lower bound below is
+# that unverified belief; the upper bound is a guess to avoid silent major upgrades. Re-run the full suite on upgrade.
+# License: Apache-2.0 OR BSD-3-Clause verified from package metadata (docs/LICENSE_MATRIX.md), not legal advice.
+cryptography>=44,<52

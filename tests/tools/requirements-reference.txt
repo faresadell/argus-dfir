@@ -1,0 +1,21 @@
+# TEST-ONLY reference implementations (oracles). Installed in their OWN virtualenv and run as separate processes by tests/tools/*_oracle.py.
+# Never installed into ARGUS, never imported by ARGUS code, never shipped. Licences: pySigma / pySigma-backend-sqlite LGPL-2.1 / LGPL-3.0,
+# python-evtx Apache-2.0 (see docs/LICENSE_MATRIX.md). Exact versions of the environment the published comparison results were produced with.
+pySigma==2.3.0
+pySigma-backend-sqlite==2.3.0
+python-evtx==0.8.1
+certifi==2026.11.20
+charset-normalizer==3.5.3
+diskcache-community==5.8.5
+google-re2==1.1.20251105
+hexdump==3.3
+idna==3.21
+Jinja2==3.1.6
+jq==1.13.0
+MarkupSafe==3.0.4
+packaging==26.4
+pyparsing==3.3.3
+PyYAML==6.0.4
+requests==2.34.2
+types-PyYAML==6.0.12.20261122
+urllib3==2.8.0

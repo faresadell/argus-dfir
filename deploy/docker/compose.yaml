@@ -1,0 +1,194 @@
+# ARGUS on Docker Compose: PostgreSQL 16 + API + engine runner + web console, TLS between every service.
+#
+#   deploy/docker/init-secrets.sh                      # once: random secrets in deploy/docker/secrets (0600, git-ignored)
+#   docker compose -f deploy/docker/compose.yaml up -d --build
+#   open http://127.0.0.1:3000  (put your TLS reverse proxy in front for anything but local evaluation; see DOCKER.md)
+#
+# NOT included: the sandboxed analyzer worker (ExifTool/qpdf/Sleuth Kit in runc). It needs root and namespaces and belongs on a dedicated
+# VM (deploy/systemd/argus-worker.service). Without it those tools are reported as unavailable; nothing is simulated.
+name: argus
+
+x-argus-common: &argus-common
+  image: argus:local
+  build: { context: ../.., dockerfile: deploy/docker/Dockerfile.argus }
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+  environment: &argus-env
+    ARGUS_ENV: production
+    ARGUS_DB_BACKEND: postgres
+    ARGUS_AUTH: session
+    ARGUS_DATABASE_URL_FILE: /run/argus-secrets/db_url
+    ARGUS_DATA_DIR: /var/lib/argus/data
+
+services:
+  prepare:
+    <<: *argus-common
+    user: "0:0"
+    read_only: false
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    network_mode: none
+    command: ["python", "/opt/argus/deploy-prepare.py"]
+    volumes:
+      - ./prepare.py:/opt/argus/deploy-prepare.py:ro
+      - ./secrets:/in:ro
+      - tls:/tls
+      - svc-secrets:/out
+    restart: "no"
+
+  db:
+    image: postgres:16
+    depends_on: { prepare: { condition: service_completed_successfully } }
+    networks: [backend]
+    environment:
+      POSTGRES_DB: argus
+      POSTGRES_USER: argus_owner
+      POSTGRES_PASSWORD_FILE: /run/argus-secrets/db_owner_password
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/run/argus-tls/db.crt", "-c", "ssl_key_file=/run/argus-tls/db.key",
+              "-c", "ssl_min_protocol_version=TLSv1.2", "-c", "password_encryption=scram-sha-256"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - tls:/run/argus-tls:ro
+      - type: volume
+        source: svc-secrets
+        target: /run/argus-secrets
+        read_only: true
+        volume: { subpath: db }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U argus_owner -d argus -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    image: postgres:16
+    depends_on: { db: { condition: service_healthy } }
+    networks: [backend]
+    entrypoint: ["/bin/bash", "/opt/argus/deploy/docker/init-db.sh"]
+    volumes:
+      - ../../scripts/pg_migrate.sh:/opt/argus/scripts/pg_migrate.sh:ro
+      - ../../packages/core/migrations/postgres:/opt/argus/packages/core/migrations/postgres:ro
+      - ../postgres:/opt/argus/deploy/postgres:ro
+      - ./init-db.sh:/opt/argus/deploy/docker/init-db.sh:ro
+      - tls:/run/argus-tls:ro
+      - type: volume
+        source: svc-secrets
+        target: /run/argus-secrets
+        read_only: true
+        volume: { subpath: migrate }
+    restart: "no"
+
+  bootstrap:
+    <<: *argus-common
+    networks: [backend]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    command: ["sh", "/opt/argus/bin/bootstrap.sh"]
+    environment:
+      <<: *argus-env
+      ARGUS_DATABASE_URL_FILE: /run/argus-secrets/db_url
+      ARGUS_BOOTSTRAP_ADMIN: ${ARGUS_BOOTSTRAP_ADMIN:-admin}
+      ARGUS_RUNNER_USERNAME: argus-runner
+    volumes:
+      - data:/var/lib/argus/data
+      - type: volume
+        source: svc-secrets
+        target: /run/argus-secrets
+        read_only: true
+        volume: { subpath: bootstrap }
+      - tls:/run/argus-tls:ro
+    restart: "no"
+
+  api:
+    <<: *argus-common
+    networks: [backend]
+    depends_on: { bootstrap: { condition: service_completed_successfully } }
+    environment:
+      <<: *argus-env
+      ARGUS_DATABASE_URL_FILE: /run/argus-secrets/db_url
+      ARGUS_API_HOST: 0.0.0.0
+      ARGUS_API_PORT: "8000"
+      ARGUS_API_TLS_CERT_FILE: /run/argus-tls/api.crt
+      ARGUS_API_TLS_KEY_FILE: /run/argus-tls/api.key
+      ARGUS_ALLOWED_HOSTS: api
+      ARGUS_TRUSTED_PROXIES: 172.30.57.10/32   # the web console container only
+      ARGUS_API_UPLOAD_TMP_DIR: /var/lib/argus/data/upload-tmp
+    volumes:
+      - data:/var/lib/argus/data
+      - tls:/run/argus-tls:ro
+      - type: volume
+        source: svc-secrets
+        target: /run/argus-secrets
+        read_only: true
+        volume: { subpath: api }
+    healthcheck:
+      test: ["CMD", "python", "/opt/argus/bin/healthcheck.py"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 6
+    restart: unless-stopped
+
+  runner:
+    <<: *argus-common
+    networks: [backend]
+    depends_on: { api: { condition: service_healthy } }
+    command: ["python", "-m", "argus_runner", "serve"]
+    environment:
+      <<: *argus-env
+      ARGUS_DATABASE_URL_FILE: /run/argus-secrets/db_url
+      ARGUS_RUNNER_USERNAME: argus-runner
+      ARGUS_RUNNER_PASSWORD_FILE: /run/argus-secrets/runner_password
+      ARGUS_RUNNER_STATE_DIR: /run/argus-engine
+    tmpfs: ["/tmp:size=256m,mode=1777", "/run/argus-engine:size=1m,uid=10001,gid=10001,mode=0700"]
+    volumes:
+      - data:/var/lib/argus/data
+      - tls:/run/argus-tls:ro
+      - type: volume
+        source: svc-secrets
+        target: /run/argus-secrets
+        read_only: true
+        volume: { subpath: runner }
+    healthcheck:
+      test: ["CMD", "python", "-m", "argus_runner", "status"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 4
+    restart: unless-stopped
+
+  web:
+    image: argus-web:local
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile.web }
+    depends_on: { api: { condition: service_healthy } }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=64m"]
+    networks:
+      backend: { ipv4_address: 172.30.57.10 }
+    environment:
+      ARGUS_API_URL: https://api:8000
+      NODE_EXTRA_CA_CERTS: /run/argus-tls/ca.crt
+      # Origins the browser uses to reach the console (your TLS proxy's https://host). Requests from other origins are refused.
+      ARGUS_PUBLIC_ORIGIN: ${ARGUS_PUBLIC_ORIGIN:-http://127.0.0.1:3000,http://localhost:3000}
+      # The session cookie is Secure unless this is 0. Browsers accept Secure cookies on http://localhost only.
+      ARGUS_COOKIE_SECURE: ${ARGUS_COOKIE_SECURE:-1}
+    volumes:
+      - tls:/run/argus-tls:ro
+    ports:
+      - "${ARGUS_WEB_BIND:-127.0.0.1}:${ARGUS_WEB_PORT:-3000}:3000"
+    restart: unless-stopped
+
+networks:
+  backend:
+    ipam:
+      config: [{ subnet: 172.30.57.0/24 }]
+
+volumes:
+  pgdata:
+  data:
+  tls:
+  svc-secrets:

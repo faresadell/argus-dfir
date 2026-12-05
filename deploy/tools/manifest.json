@@ -1,0 +1,324 @@
+{
+  "schema": 1,
+  "note": "Reproducible tool environment manifest. 'integrated' = ARGUS has an adapter/tool that uses it; 'planned' = NOT integrated, listed so nothing is installed unreviewed. A tool is never reported available because it appears here: scripts/check_tool_environment.py probes the real binary. license_status 'verified' means docs/LICENSE_MATRIX.md records the source that was read; 'open' means not verified and must not be bundled.",
+  "tools": [
+    {
+      "id": "qpdf",
+      "binary": "qpdf",
+      "version_cmd": [
+        "--version"
+      ],
+      "pinned_version": "11.9.0",
+      "scope": "host-or-container",
+      "install": {
+        "apt": "qpdf=11.9.0-1build1",
+        "build_script": "scripts/build_forensic_tools.sh (TOOLS=qpdf; native crypto, static libqpdf)"
+      },
+      "source": "https://github.com/qpdf/qpdf/releases (qpdf-11.9.0.tar.gz; sha256 equals upstream's published qpdf-11.9.0.sha256, GPG signature not verified)",
+      "sha256": "9f5d6335bb7292cc24a7194d281fc77be2bbf86873e8807b85aeccfbff66082f",
+      "license": "Apache-2.0",
+      "license_status": "verified",
+      "argus_status": "integrated",
+      "capabilities": [
+        "pdf.triage"
+      ]
+    },
+    {
+      "id": "sleuthkit",
+      "binary": "mmls",
+      "version_cmd": [
+        "-V"
+      ],
+      "pinned_version": "4.14.0",
+      "scope": "container",
+      "install": {
+        "build_script": "scripts/build_forensic_tools.sh",
+        "source_build": "./configure --disable-java --disable-shared --enable-static --without-libewf --without-libvhdi --without-libvmdk --without-afflib --without-zlib"
+      },
+      "source": "https://github.com/sleuthkit/sleuthkit/releases (sleuthkit-4.14.0.tar.gz)",
+      "sha256": "fb6ea1801bcfc4c7d3a283d7592c6bd65add655411749513b5c429b86541e9a9",
+      "license": "IPL-1.0 / CPL-1.0 (fstools, vstools); GPL parts not copied",
+      "license_status": "verified",
+      "argus_status": "integrated",
+      "capabilities": [
+        "disk.partitions.list",
+        "disk.files.list"
+      ],
+      "companion_binaries": [
+        "fls"
+      ]
+    },
+    {
+      "id": "exiftool",
+      "binary": "exiftool",
+      "version_cmd": [
+        "-ver"
+      ],
+      "pinned_version": "13.59",
+      "scope": "container",
+      "install": {
+        "git": "https://github.com/exiftool/exiftool @ 2200871d9cef988051d2a99d67df3bda6cbb30a8",
+        "build_script": "scripts/build_forensic_tools.sh (TOOLS=exiftool; checks the exiftool script against env/rootfs.lock.json)"
+      },
+      "source": "https://github.com/exiftool/exiftool",
+      "sha256": null,
+      "license": "Artistic-1.0-Perl OR GPL-1.0-or-later (README) ",
+      "license_status": "verified",
+      "argus_status": "integrated",
+      "capabilities": [
+        "file.metadata"
+      ],
+      "script_sha256": "a6b8018093845ac93011307bac4ab630d6604b2365fc7f66bb88c88d7dedb5ed"
+    },
+    {
+      "id": "e2fsprogs",
+      "binary": "mke2fs",
+      "version_cmd": [
+        "-V"
+      ],
+      "pinned_version": "1.47",
+      "scope": "test-fixtures-only",
+      "install": {
+        "apt": "e2fsprogs"
+      },
+      "source": "Ubuntu 24.04 package",
+      "sha256": null,
+      "license": "not reviewed here",
+      "license_status": "open",
+      "argus_status": "test-only",
+      "capabilities": []
+    },
+    {
+      "id": "yara",
+      "binary": "yara",
+      "version_cmd": [
+        "--version"
+      ],
+      "pinned_version": "4.5.8",
+      "scope": "container",
+      "install": {
+        "build_script": "scripts/build_forensic_tools.sh",
+        "configure": "--disable-shared --without-crypto --disable-magic --disable-cuckoo --disable-dotnet",
+        "git": "https://github.com/VirusTotal/yara @ 84b0e3cc0e42f8f8e6b84d19c97ec3ac6ff8aee8 (v4.5.8)"
+      },
+      "source": "https://github.com/VirusTotal/yara",
+      "sha256": null,
+      "license": "BSD-3-Clause (COPYING read in the source tree)",
+      "license_status": "verified",
+      "argus_status": "integrated",
+      "capabilities": [
+        "malware.static.analyze"
+      ],
+      "note": "Run only through engine/sandboxed.run_bounded with the fixed rule file deploy/yara/argus_baseline.yar (ARGUS-authored). Third-party rule sets are NOT bundled."
+    },
+    {
+      "id": "tshark",
+      "binary": "tshark",
+      "version_cmd": [
+        "--version"
+      ],
+      "pinned_version": null,
+      "scope": "container",
+      "install": {},
+      "source": "https://www.wireshark.org/",
+      "sha256": null,
+      "license": "unverified (believed GPL-2.0-or-later)",
+      "license_status": "open",
+      "argus_status": "adapter-only",
+      "capabilities": [
+        "network.pcap.protocols"
+      ],
+      "note": "Adapter implemented (engine/netanalysis.py: fixed argv via run_bounded, field-output normaliser). NOT installed in the validated environment: tool reports UNAVAILABLE and is never planned. Normaliser is tested on hand-written fixture text only; no real tshark execution has been validated. Wireshark is GPL-2.0-or-later (separate process only). Dissectors parse hostile input: keep sandboxed."
+    },
+    {
+      "id": "volatility3",
+      "binary": "vol",
+      "version_cmd": [
+        "--help"
+      ],
+      "pinned_version": "2.28.3",
+      "scope": "container",
+      "install": {
+        "git": "https://github.com/volatilityfoundation/volatility3 @ 46d73b64286e6e828903647cc3d284e80724421a",
+        "deps": "pefile (MIT) from a pinned local copy, passed via ARGUS_VOL3_DEPS",
+        "env": "ARGUS_VOL3_DIR=<checkout>"
+      },
+      "source": "https://github.com/volatilityfoundation/volatility3",
+      "sha256": null,
+      "license": "Volatility Software License 1.0 (copyleft for Additions and software built with it; not OSI) - text read, legal clearance for redistribution still OPEN",
+      "license_status": "open",
+      "argus_status": "adapter-only",
+      "capabilities": [
+        "memory.processes"
+      ],
+      "note": "Real execution validated for ONE plugin, banners.Banners (needs no symbol tables), over a synthetic LiME image with a planted kernel banner. Process/network/module plugins are NOT run: they need OS-specific symbol tables that cannot be obtained offline, and none have been validated."
+    },
+    {
+      "id": "evtx_dump",
+      "binary": "evtx_dump",
+      "version_cmd": [
+        "--version"
+      ],
+      "pinned_version": null,
+      "scope": "container",
+      "install": {},
+      "source": "https://github.com/omerbenamram/evtx",
+      "sha256": null,
+      "license": "unverified",
+      "license_status": "open",
+      "argus_status": "planned",
+      "capabilities": [
+        "windows.eventlogs"
+      ],
+      "note": "Rust crate unreachable here (crates.io blocked). python-evtx (Apache-2.0, pure Python, commit 4d8ba92d) was evaluated but NOT integrated: its sample files have unclear redistribution terms (emailed/third-party), no independent second parser exists here to validate normalized output, and pip is blocked so it would have to be vendored. Stays planned/unavailable. ARGUS now parses EVTX with its own bounded parser (engine/parsers/evtx.py) validated on synthetic fixtures built from the public layout only; it has NOT been compared with evtx_dump or with real Windows logs."
+    },
+    {
+      "id": "capa",
+      "binary": "capa",
+      "binary_env": "ARGUS_CAPA_PATH",
+      "version_cmd": [
+        "--version"
+      ],
+      "pinned_version": "10.0.0",
+      "scope": "container",
+      "license_status": "verified",
+      "argus_status": "integrated",
+      "capabilities": [
+        "malware.static.analyze"
+      ],
+      "install": {
+        "script": "scripts/install_flare_tools.sh",
+        "pip": "flare-capa==10.0.0 (own virtualenv)",
+        "rules": "https://github.com/mandiant/capa-rules @ 805f9eaccfb6a4e1ddffc809d71d1e2b5ccc15e5 (v10.0.0), tree sha256 7fff862dd75ed9775669987139cffe5ce3643d9abd591cf1978715dc70b51ed9 (1054 rules)",
+        "sigs": "https://github.com/mandiant/capa @ 85813ebc5b99ccdbe43147e46796d0bd6700f30a (v10.0.0) sigs/, tree sha256 2c094af0bf6bd8469baf5e73a61ec415f42f5f370817b0aadd1d08694673b834"
+      },
+      "source": "https://github.com/mandiant/capa",
+      "sha256": null,
+      "license": "Apache-2.0 (LICENSE.txt read); capa-rules Apache-2.0 (LICENSE.txt read); FLIRT signatures Apache-2.0 (sigs/README.md); Python dependencies permissive (MIT/BSD/Apache-2.0/MPL-2.0/PSF, listed in docs/LICENSE_MATRIX.md)",
+      "note": "Separate program in its own virtualenv, run only through engine/flare.py (run_bounded) with the deployment's fixed rule set and signatures (ARGUS_CAPA_RULES / ARGUS_CAPA_SIGS). Static disassembly only; nothing is executed or emulated."
+    },
+    {
+      "id": "floss",
+      "binary": "floss",
+      "binary_env": "ARGUS_FLOSS_PATH",
+      "version_cmd": [
+        "--version"
+      ],
+      "pinned_version": "3.2.0",
+      "scope": "container",
+      "sha256": null,
+      "license_status": "verified",
+      "argus_status": "integrated",
+      "capabilities": [
+        "malware.static.analyze"
+      ],
+      "install": {
+        "script": "scripts/install_flare_tools.sh",
+        "pip": "flare-floss==3.2.0 (own virtualenv, shared with capa)"
+      },
+      "source": "https://github.com/mandiant/flare-floss",
+      "license": "Apache-2.0 (LICENSE.txt read); bundled FLIRT signatures Apache-2.0",
+      "note": "Separate program, run only through engine/flare.py. Static strings by default; emulated decoding (vivisect interpretation, no native execution) only when ARGUS_FLOSS_EMULATION=1."
+    }
+  ],
+  "in_process_parsers": [
+    {
+      "id": "pcap.summary",
+      "module": "argus_core.engine.parsers.pcap",
+      "argus_status": "integrated",
+      "limits": "Ethernet/raw IP, TCP/UDP flows and DNS queries only"
+    },
+    {
+      "id": "linux.auth_log",
+      "module": "argus_core.engine.parsers.authlog",
+      "argus_status": "integrated",
+      "limits": "sshd/sudo/useradd lines only"
+    },
+    {
+      "id": "document.metadata",
+      "module": "argus_core.engine.parsers.docmeta",
+      "argus_status": "integrated",
+      "limits": "PDF literal strings and names only (no stream decompression), OOXML property/relationship parts, JPEG EXIF; FIXTURE-validated only (no exiftool/qpdf comparison)"
+    },
+    {
+      "id": "linux.artifacts",
+      "module": "argus_core.engine.parsers.linuxart",
+      "argus_status": "integrated",
+      "limits": "passwd-style, crontab and bash/zsh history text only; pattern matching on text, FIXTURE-validated"
+    }
+  ],
+  "evaluated_not_integrated": [
+    {
+      "project": "AtlasFO/Atlas-Community",
+      "license": "PolyForm Noncommercial 1.0.0 / PolyForm Free Trial (LICENSE read)",
+      "decision": "rejected",
+      "reason": "Noncommercial / trial licence: no code, assets or rules may enter the commercial product. Architecture reference only unless a commercial licence is obtained."
+    },
+    {
+      "project": "fox-it/dissect",
+      "license": "AGPL-3.0 (LICENSE read)",
+      "decision": "rejected for bundling",
+      "reason": "AGPL network-use and copyleft obligations are incompatible with the proprietary product without legal review. Design reference for target-agnostic artefact loaders only."
+    },
+    {
+      "project": "Yamato-Security/hayabusa",
+      "license": "AGPL-3.0 (LICENSE read); Sigma rules DRL-1.1 (to verify)",
+      "decision": "rejected for bundling",
+      "reason": "AGPL. ARGUS already parses EVTX in-process; native Sigma rule evaluation over that parser is the planned path (rule licence DRL-1.1 needs attribution, legal review)."
+    },
+    {
+      "project": "Velocidex/velociraptor",
+      "license": "AGPL-3.0 (LICENSE read)",
+      "decision": "not bundled",
+      "reason": "AGPL. A future optional connector to a CUSTOMER-operated Velociraptor server (its API, collections imported as evidence) needs legal review before it is offered; nothing is shipped."
+    },
+    {
+      "project": "google/timesketch",
+      "license": "Apache-2.0 (LICENSE read)",
+      "decision": "interoperability, no dependency",
+      "reason": "ARGUS exports its timeline in the Timesketch JSONL import format; no Timesketch code is used."
+    },
+    {
+      "project": "EricZimmerman/MFTECmd",
+      "license": "MIT (LICENSE read)",
+      "decision": "deferred",
+      "reason": "Needs the .NET runtime in the analysis image. An in-process, bounded $MFT parser (ARGUS-authored) is preferred; MFTECmd remains a candidate for ground-truth comparison in tests."
+    },
+    {
+      "project": "volatilityfoundation/volatility3",
+      "license": "Volatility Software License 1.0 (LICENSE read)",
+      "decision": "adapter exists, operator-installed",
+      "reason": "See the volatility3 entry above: not redistributed until legal review of the VSL."
+    },
+    {
+      "project": "log2timeline/plaso",
+      "license": "Apache-2.0 (LICENSE read); libyal dependencies LGPL-3.0",
+      "decision": "candidate (next batch)",
+      "reason": "Optional specialist service producing a super-timeline from disk images; heavy dependency tree, LGPL libraries need dynamic linking and notices."
+    },
+    {
+      "project": "NationalSecurityAgency/ghidra",
+      "license": "Apache-2.0 (LICENSE read); bundled third-party components with their own licences",
+      "decision": "deferred",
+      "reason": "Requires a JDK and ~1 GB; capa already provides static capability identification. Candidate optional headless decompilation service."
+    },
+    {
+      "project": "langchain-ai/langgraph",
+      "license": "MIT (LICENSE read)",
+      "decision": "ideas only",
+      "reason": "ARGUS keeps its own engine (policy, audit, DAG, recovery). Ideas adopted: durable checkpoints and resumable tasks already exist; evaluation harness and tracing spans are planned."
+    },
+    {
+      "project": "crewAIInc/crewAI",
+      "license": "MIT (LICENSE read)",
+      "decision": "ideas only",
+      "reason": "Role-based agents map onto ARGUS specialists already; an LLM orchestrator must not decide findings or bypass the policy engine."
+    },
+    {
+      "project": "openai/openai-agents-python",
+      "license": "MIT (LICENSE read)",
+      "decision": "ideas only",
+      "reason": "Guardrails and structured outputs inform the planned optional AI assistant, which may only submit requests through the same authorised engine API."
+    }
+  ]
+}

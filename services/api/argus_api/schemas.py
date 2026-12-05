@@ -1,0 +1,698 @@
+"""Request and response models. Requests: strict types, unknown fields refused. Responses are ALLOWLISTS: a field the
+model does not declare (storage paths, password verifiers, tool paths) can never leave the API, and the same models
+generate the OpenAPI schema."""
+from __future__ import annotations
+
+import json
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class In(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Out(BaseModel):
+    model_config = ConfigDict(extra="ignore", from_attributes=True)
+
+
+# ---- requests ------------------------------------------------------------------------------------------------
+class LoginIn(In):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class PasswordChangeIn(In):
+    old_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=1, max_length=1024)
+
+
+class UserCreateIn(In):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1024)
+    role: Literal["examiner", "admin"]
+
+
+class RoleIn(In):
+    role: Literal["examiner", "admin"]
+
+
+class ResetPasswordIn(In):
+    new_password: str = Field(min_length=1, max_length=1024)
+
+
+class CaseCreateIn(In):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=5000)
+
+
+class CaseUpdateIn(In):
+    status: Optional[Literal["open", "in_progress", "on_hold", "closed"]] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    note: str = Field(default="", max_length=2000, description="Why the change was made (kept in the case history and the audit chain)")
+
+
+class MemberIn(In):
+    subject_id: str = Field(min_length=1, max_length=128)
+
+
+class AnalysisIn(In):
+    tool: str = Field(default="exiftool", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    partition_artifact_id: Optional[str] = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$",
+                                                 description="Only for tools that analyse one partition of a disk image (sleuthkit_fls_partition): the "
+                                                             "`disk_partition` artifact of THIS evidence item to analyse. Refused for other tools.")
+
+
+class FindingIn(In):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=20000)
+    classification: Literal["observation", "hypothesis"]
+    observation_ids: list[str] = Field(default_factory=list, max_length=200)
+
+
+class ReviewIn(In):
+    decision: Literal["confirmed", "rejected"]
+    comment: str = Field(default="", max_length=2000)
+
+
+class EmptyIn(In):
+    pass
+
+
+# ---- responses ---------------------------------------------------------------------------------------------------
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    request_id: str
+
+
+class ErrorOut(BaseModel):
+    error: ErrorBody
+
+
+class UserOut(Out):
+    subject_id: str
+    username: str
+    roles: list[str]
+    disabled: Optional[bool] = None
+    created_at: Optional[str] = None
+
+
+class LoginOut(BaseModel):
+    token: str = Field(description="Bearer token. Shown once; only its SHA-256 is stored server-side.")
+    token_type: Literal["Bearer"] = "Bearer"
+    expires_at: str
+    user: UserOut
+
+
+class CaseOut(Out):
+    id: str
+    name: str
+    description: str
+    created_by: str
+    created_at: str
+
+
+class CaseStateOut(Out):
+    """A case with its CURRENT status/name/description: the latest append-only case event applied over the original record."""
+    id: str
+    name: str
+    description: str
+    created_by: str
+    created_at: str
+    status: Literal["open", "in_progress", "on_hold", "closed"]
+    updated_at: str
+    updated_by: str
+
+
+class CaseEventOut(Out):
+    id: int
+    status: Optional[str] = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    note: str
+    actor: str
+    at: str
+
+
+class CaseDetailOut(CaseStateOut):
+    history: list[CaseEventOut]
+
+
+class AuditEventOut(Out):
+    seq: int
+    at: str
+    actor: str
+    action: str
+    object_type: str
+    object_id: str
+    details: dict[str, Any]
+    prev_hash: str
+    entry_hash: str
+
+
+class DashboardOut(BaseModel):
+    """Computed from recorded rows of the caller's own cases only; nothing is estimated."""
+    cases: dict[str, Any]
+    evidence: dict[str, Any]
+    investigations: dict[str, Any]
+    findings: dict[str, Any]
+
+
+class MembersOut(BaseModel):
+    case_id: str
+    members: list[str]
+
+
+class EvidenceOut(Out):
+    id: str
+    case_id: str
+    original_filename: str
+    size_bytes: int
+    sha256: str
+    sha1: str
+    md5: str
+    source_description: str
+    acquisition: dict[str, Any]
+    uploaded_by: str
+    uploaded_at: str
+    state: Literal["available", "quarantined"]
+
+
+class IntegrityOut(Out):
+    evidence_id: str
+    result: Literal["match", "mismatch", "missing", "error"]
+    expected_sha256: str
+    computed_sha256: Optional[str]
+    context: str
+    at: str
+    state_after: str
+    detail: str = ""
+
+
+class CustodyEventOut(Out):
+    evidence_id: str
+    seq: int
+    at: str
+    actor: str
+    action: str
+    details: dict[str, Any]
+    prev_hash: str
+    entry_hash: str
+
+
+class ChainReportOut(Out):
+    chain: str
+    ok: bool
+    checked: int
+    anchored_entries: int
+    broken_at_seq: Optional[int] = None
+    reason: Optional[str] = None
+    notes: list[str] = []
+
+
+class RunOut(Out):
+    id: str
+    case_id: str
+    evidence_id: str
+    tool: str
+    tool_version: str
+    adapter_version: str
+    status: str
+    requested_by: str
+    started_at: str
+    finished_at: str
+    evidence_sha256_before: str
+    evidence_sha256_after: str
+    command: list[str]
+    exit_code: Optional[int]
+    detected_type: dict[str, Any]
+    limits: dict[str, Any]
+    stderr_excerpt: str
+    error: str
+    raw_output_sha256: Optional[str]
+    observation_count: int
+    truncated: bool
+
+
+class ObservationOut(BaseModel):
+    id: str
+    run_id: str
+    evidence_id: str
+    kind: str
+    key: str
+    value: Any = Field(description="Exactly what the tool reported (decoded from the stored JSON text).")
+    created_at: str
+
+    @classmethod
+    def of(cls, o) -> "ObservationOut":
+        try:
+            v = json.loads(o.value)
+        except ValueError:
+            v = o.value
+        return cls(id=o.id, run_id=o.run_id, evidence_id=o.evidence_id, kind=o.kind, key=o.key, value=v,
+                   created_at=o.created_at)
+
+
+class ObservationPage(BaseModel):
+    items: list[ObservationOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class JobOut(BaseModel):
+    """A durable analysis job. `error.reason` is a short machine code chosen by ARGUS (never tool output)."""
+    id: str
+    evidence_id: str
+    tool: str
+    profile: str
+    status: Literal["queued", "running", "cancelling", "succeeded", "failed", "cancelled"]
+    attempt: int
+    max_attempts: int
+    created_at: str
+    updated_at: str
+    finished_at: Optional[str] = None
+    run_id: Optional[str] = None
+    partition_artifact_id: Optional[str] = None
+    error: Optional[dict[str, str]] = None
+
+
+class ReviewOut(Out):
+    id: str
+    finding_id: str
+    reviewer: str
+    decision: str
+    comment: str
+    at: str
+
+
+class FindingBody(Out):
+    id: str
+    case_id: str
+    title: str
+    description: str
+    classification: str
+    author: str
+    created_at: str
+    observation_ids: list[str]
+
+
+class FindingOut(BaseModel):
+    finding: FindingBody
+    status: Literal["unreviewed", "verified", "rejected", "hypothesis"]
+    reviews: list[ReviewOut]
+
+
+class ReviewResultOut(BaseModel):
+    finding_id: str
+    status: str
+
+
+class ReportMetaOut(Out):
+    id: str
+    case_id: str
+    generated_by: str
+    generated_at: str
+    content_sha256: str
+
+
+class ReportOut(ReportMetaOut):
+    content: dict[str, Any]
+
+
+class CapabilityOut(BaseModel):
+    """One capability of an integrated analyzer, as recorded by the generated Capability Registry. `status` is evidence-derived and capped by a
+    declared ceiling; it is NOT a certification. `unverified` = no usable evidence (or stale / runtime mismatch)."""
+    capability: str
+    adapter: str
+    adapter_version: str
+    status: Literal["unverified", "tested", "partial", "supported", "failed", "unsupported"]
+    recorded_status: str
+    declared_ceiling: str
+    derived_status: str = Field(description="What the recorded evidence alone allows, before the declared ceiling is applied.")
+    evidence_basis: dict[str, int] = Field(description="Number of PASSING mapped tests per evidence type (builder/independent/computed ground truth, golden and "
+                                                       "recorded regression, integrity, tool consistency, hostile, parity...). Only ground-truth and parity "
+                                                       "entries are evidence of correctness; regression and consistency entries are not.")
+    reasons: list[dict[str, Any]]
+    stale_components: list[str]
+    runtime_mismatch: list[str]
+    tests: dict[str, Any]
+    failed_tests: list[str]
+    not_run_tests: list[str]
+    origins_passed: list[str]
+    fixture_tool_versions: list[str] = Field(description="Versions the recorded fixtures were produced with (declared in the fixture manifest).")
+    observed_tool_versions: list[str] = Field(description="Versions DETECTED in the environment where the tests ran (tool=version).")
+    observed_tools_undetected: list[str] = Field(description="Tools whose version could not be detected when the tests ran.")
+    limitations: list[str]
+
+
+class RegistryStateOut(BaseModel):
+    state: Literal["available", "unavailable"]
+    problems: list[str]
+    registry_sha256: str
+    evidence_sha256: str
+
+
+class CapabilitiesOut(BaseModel):
+    """`capabilities` is EMPTY whenever the registry is unavailable (missing, unreadable, inconsistent): the API then makes no capability claim."""
+    registry: RegistryStateOut
+    capabilities: list[CapabilityOut]
+
+
+class ToolOut(BaseModel):
+    tool: str
+    integrated: bool
+    available: bool
+    version: Optional[str] = None
+    kinds: Optional[list[str]] = None
+    license_note: Optional[str] = None
+    note: Optional[str] = None
+    reason: Optional[str] = Field(default=None, description="Only shown to admins.")
+    state: Optional[Literal["available", "unavailable", "unknown", "planned"]] = Field(
+        default=None, description="As REPORTED BY WORKERS. `unknown` = no worker has reported recently; the API never probes tools.")
+    profile: Optional[str] = None
+    backend: Optional[str] = None
+    sandboxed: Optional[bool] = None
+    workers_reporting: Optional[int] = None
+
+
+class HealthOut(BaseModel):
+    status: str
+
+
+REQUEST_MODELS = [LoginIn, PasswordChangeIn, UserCreateIn, RoleIn, ResetPasswordIn, CaseCreateIn, CaseUpdateIn, MemberIn, AnalysisIn,
+                  FindingIn, ReviewIn, EmptyIn]
+
+
+# ---- evidence graph (Phase 8) ----------------------------------------------------------------------------------
+class GraphRequestIn(In):
+    peer_window_seconds: Optional[float] = Field(default=None, ge=0, le=3600, description="connection_peer rule time window (seconds)")
+
+
+class GraphRequestOut(BaseModel):
+    """A queued correlation. The API only records it; a worker computes it. `state`: pending | succeeded | failed."""
+    id: str
+    case_id: str
+    requested_at: str
+    params: dict[str, Any]
+    state: str
+    failed_attempts: int
+    run_id: Optional[str] = None
+
+
+class GraphRunOut(Out):
+    id: str
+    request_id: str
+    case_id: str
+    status: str
+    started_at: str
+    finished_at: str
+    params: dict[str, Any]
+    input_digest: str
+    rule_versions: dict[str, Any]
+    counts: dict[str, Any]
+    notes: list[Any]
+    error: str
+    seq: int = 0                                  # recording order of runs (commit order); higher = recorded later
+    freshness: Optional[dict[str, Any]] = None   # run status: current | stale | superseded (failed runs: status "failed"), reasons, versions
+
+
+class ArtifactOut(Out):
+    """One normalized statement derived from recorded evidence (never a conclusion). `raw` is verbatim tool output."""
+    id: str
+    case_id: str
+    evidence_id: str
+    run_id: Optional[str]
+    source_kind: str
+    observation_ids: list[str]
+    schema_version: int
+    type: str
+    attrs: dict[str, Any]
+    time: Optional[dict[str, Any]]
+    raw: list[dict[str, Any]]
+    normalizer: str
+    normalizer_version: str
+    tool: str
+    tool_version: str
+    record_ref: Optional[str]
+    fingerprint: str
+    freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
+
+
+class ArtifactPage(BaseModel):
+    items: list[ArtifactOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class ArtifactProvenanceOut(BaseModel):
+    artifact_id: str
+    case_id: str
+    schema_version: int
+    type: str
+    normalizer: dict[str, Any]
+    tool: dict[str, Any]
+    record_ref: Optional[str]
+    source_kind: str
+    evidence: dict[str, Any]
+    run: Optional[dict[str, Any]]
+    observations: list[dict[str, Any]]
+    raw: list[dict[str, Any]]
+    time: Optional[dict[str, Any]]
+    freshness: Optional[dict[str, Any]] = None
+
+
+class EntityOut(BaseModel):
+    id: str
+    case_id: str
+    type: str
+    key: str
+    components: dict[str, Any]
+    freshness: Optional[dict[str, Any]] = None
+
+
+class MembershipOut(Out):
+    entity_id: str
+    artifact_id: str
+    rule_id: str
+    rule_version: str
+    basis: str
+    freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
+
+
+class RelationshipOut(Out):
+    """`assurance` has a fixed meaning (exact_identity | bounded_inference | conflict), see docs/spec/GRAPH.md. A relationship
+    is a correlation, never a statement of causation."""
+    id: str
+    case_id: str
+    rule_id: str
+    rule_version: str
+    rel_type: str
+    src_entity_id: str
+    dst_entity_id: str
+    assurance: str
+    explanation: dict[str, Any]
+    supports: list[str]
+    freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
+
+
+class EntityDetailOut(BaseModel):
+    entity: EntityOut
+    memberships: list[MembershipOut]
+    relationships: list[RelationshipOut]
+
+
+class RelationshipDetailOut(BaseModel):
+    relationship: RelationshipOut
+    supports: list[ArtifactOut]
+    independent_sources: int
+    source_observation_ids: list[str]
+    interpretation: str
+
+
+class TimelineOut(BaseModel):
+    rule: dict[str, Any]
+    entries: list[dict[str, Any]]
+    unanchored: list[dict[str, Any]]
+    freshness: Optional[dict[str, Any]] = None   # the latest run's freshness
+    history_omitted: int = 0                      # artifacts left out as superseded / source_unavailable (include_history=true shows them)
+    sorting: dict[str, Any] = {}                  # the explicit ordering rules (Phase 14)
+    limitations: list[str] = []                   # order is not causal order; clock skew; no substitute times
+    totals: dict[str, int] = {}                   # all matches per section (the lists are one bounded page each)
+    paging: dict[str, Any] = {}                   # limit / offset / next_offset per section
+
+
+class GraphStatusOut(BaseModel):
+    """Is the stored graph of this case current? `state`: not_computed | current | stale. Rows of earlier runs or of other rule versions
+    are history: counted here per freshness status, hidden from list endpoints unless include_history=true."""
+    case_id: str
+    state: str
+    latest_run: Optional[GraphRunOut]
+    freshness: Optional[dict[str, Any]]
+    row_counts: dict[str, Any]
+
+
+# ---- agent & tool engine (Phase 23) -------------------------------------------------------------------------------------
+class EngineRefIn(In):
+    node: str = Field(min_length=1, max_length=64)
+    path: str = Field(default="", max_length=256, description="JSON pointer into that task's result, e.g. /output/value; empty = whole result")
+
+
+class EngineTaskIn(In):
+    node: str = Field(min_length=1, max_length=64, description="Name of this task inside the request (letters, digits, _ . : -)")
+    capability: str = Field(min_length=3, max_length=100, description="A capability declared by at least one registered agent (see GET /v1/engine/agents)")
+    inputs: dict[str, Any] = Field(default_factory=dict, description="Validated against the capability's input schema")
+    depends_on: list[str] = Field(default_factory=list, max_length=64)
+    input_refs: dict[str, EngineRefIn] = Field(default_factory=dict, description="Parameters filled from a dependency's result at run time")
+    condition: Optional[dict[str, Any]] = Field(default=None, description="{node, path, equals|exists}: when false the task is cancelled (condition_not_met)")
+    tools: list[str] = Field(default_factory=list, max_length=16, description="Tool ids this task is allowed to call. Default: none (deny by default)")
+    permissions: list[str] = Field(default_factory=list, max_length=32, description="Permissions delegated to this task; may not exceed the requester's own")
+    timeout_s: Optional[float] = Field(default=None, gt=0, le=900)
+    max_attempts: Optional[int] = Field(default=None, ge=1, le=3)
+
+
+class EngineRequestIn(In):
+    tasks: list[EngineTaskIn] = Field(min_length=1, max_length=64)
+    evidence_ids: list[str] = Field(default_factory=list, max_length=256, description="Evidence of THIS case the tasks may touch (the scope)")
+    targets: list[str] = Field(default_factory=list, max_length=64, description="Authorised network/web targets for intrusive tools (exact host/origin or CIDR)")
+    authorize_intrusive: bool = False
+    authorization_reason: str = Field(default="", max_length=500)
+
+
+REQUEST_MODELS.append(EngineRequestIn)
+
+
+class EngineInvestigationIn(In):
+    evidence_ids: list[str] = Field(min_length=1, max_length=3, description="Evidence of THIS case to investigate (1..3); the engine plans the analyses from each item's type")
+    preserve_recovered_files: bool = Field(default=False, description="Opt in: content recovered from deleted files is preserved as NEW derived evidence items of this case (needs the evidence.ingest permission)")
+
+
+REQUEST_MODELS.append(EngineInvestigationIn)
+
+
+class EngineFindingReviewIn(In):
+    decision: str = Field(pattern="^(confirmed|false_positive|needs_more_analysis)$", description="confirmed | false_positive | needs_more_analysis")
+    comment: str = Field(default="", max_length=1000)
+
+
+REQUEST_MODELS.append(EngineFindingReviewIn)
+
+
+class EngineTaskSummaryOut(Out):
+    id: str
+    node: str
+    capability: str
+    state: str
+    agent_id: Optional[str] = None
+    attempt: int
+    max_attempts: int
+    timeout_s: float
+    error_code: Optional[str] = None
+    error_message: Optional[str] = None
+    depends_on: list[str]
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+
+
+class EngineRequestOut(Out):
+    """`status`: queued | running | completed | failed | cancelled. `result` (once finished) is the consolidated result: findings (evidence-backed),
+    hypotheses (never presented as findings), observations, indicators, evidence references, warnings and errors, each tagged with its source task."""
+    id: str
+    case_id: str
+    requested_by: str
+    requested_at: str
+    status: str
+    cancel_requested: bool
+    finished_at: Optional[str] = None
+    params: Optional[dict[str, Any]] = None
+    result: Optional[dict[str, Any]] = None
+    tasks: list[EngineTaskSummaryOut] = []
+
+
+class EngineInvestigationOut(EngineRequestOut):
+    """The recorded request plus `plan`: per item the capabilities planned, and `unplanned` (capability + reason) for everything that could not be planned
+    (missing agent, unavailable tool). Branches that do not fit an item's type are planned conditionally and SKIPPED by the engine, visible in the tasks."""
+    plan: dict[str, Any]
+
+
+class EngineRequestListItemOut(Out):
+    id: str
+    case_id: str
+    requested_by: str
+    requested_at: str
+    status: str
+    cancel_requested: bool
+    finished_at: Optional[str] = None
+
+
+class EngineEventOut(Out):
+    seq: int
+    at: str
+    actor: str
+    event: str
+    details: dict[str, Any]
+    entry_hash: str
+    prev_hash: str
+
+
+class EngineTaskOut(Out):
+    id: str
+    request_id: str
+    case_id: str
+    node: str
+    capability: str
+    state: str
+    attempt: int
+    max_attempts: int
+    timeout_s: float
+    agent_id: Optional[str] = None
+    spec: dict[str, Any]
+    result: Optional[dict[str, Any]] = None
+    error_code: Optional[str] = None
+    error_message: Optional[str] = None
+    created_at: str
+    updated_at: str
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    events: list[EngineEventOut]
+    event_chain_valid: bool
+
+
+class EngineAgentOut(Out):
+    id: str
+    name: str
+    version: str
+    description: str
+    status: str
+    ai_assisted: bool
+    permissions: list[str]
+    max_concurrency: int
+    capabilities: list[dict[str, Any]]
+
+
+class EngineToolOut(Out):
+    id: str
+    name: str
+    version: str
+    description: str
+    capabilities: list[str]
+    permissions: list[str]
+    intrusive: bool
+    input_schema: dict[str, Any]
+    output_schema: dict[str, Any]
+    timeout_s: float
+    restrictions: dict[str, Any]
+    availability: str
+    availability_detail: str
+    validation_status: str
+
+
+class EngineToolStatusOut(Out):
+    id: str
+    version: str
+    status: str
+    detail: str

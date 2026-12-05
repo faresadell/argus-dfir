@@ -1,0 +1,102 @@
+{
+ "capabilities": {
+  "disk.sleuthkit.fls_listing": {
+   "files": [
+    "packages/core/argus_core/analysis/sleuthkit.py"
+   ],
+   "symbols": [
+    {
+     "file": "packages/core/argus_core/graph/normalize.py",
+     "roots": [
+      "SleuthKitFlsNormalizer"
+     ]
+    }
+   ]
+  },
+  "disk.sleuthkit_fls_partition.listing": {
+   "files": [
+    "packages/core/argus_core/analysis/mmls.py",
+    "packages/core/argus_core/analysis/partition.py",
+    "packages/core/argus_core/analysis/sleuthkit.py"
+   ],
+   "symbols": [
+    {
+     "file": "packages/core/argus_core/graph/normalize.py",
+     "roots": [
+      "SleuthKitFlsPartitionNormalizer"
+     ]
+    }
+   ]
+  },
+  "disk.sleuthkit_mmls.mbr_table": {
+   "files": [
+    "packages/core/argus_core/analysis/mmls.py"
+   ],
+   "symbols": [
+    {
+     "file": "packages/core/argus_core/analysis/sleuthkit.py",
+     "roots": [
+      "EXIT_STATUS_MEANING",
+      "parse_version"
+     ]
+    },
+    {
+     "file": "packages/core/argus_core/graph/normalize.py",
+     "roots": [
+      "SleuthKitMmlsNormalizer"
+     ]
+    }
+   ]
+  },
+  "metadata.exiftool.extract": {
+   "files": [
+    "packages/core/argus_core/analysis/exiftool.py"
+   ],
+   "symbols": [
+    {
+     "file": "packages/core/argus_core/graph/normalize.py",
+     "roots": [
+      "ExifToolNormalizer"
+     ]
+    }
+   ]
+  },
+  "structure.qpdf.json": {
+   "files": [
+    "packages/core/argus_core/analysis/qpdf.py"
+   ],
+   "symbols": [
+    {
+     "file": "packages/core/argus_core/graph/normalize.py",
+     "roots": [
+      "QpdfNormalizer"
+     ]
+    }
+   ]
+  }
+ },
+ "ignored_imports": [
+  "packages/core/argus_core/errors.py"
+ ],
+ "note": "Explicit source-dependency manifest per capability. `files`: whole-file sha256. `symbols`: AST closure of the named root definitions inside a shared module. A capability's evidence is stale when any entry digest differs. Coverage limits: docs/spec/CAPABILITY_REGISTRY.md.",
+ "schema": 1,
+ "shared": {
+  "files": [
+   "packages/core/argus_core/analysis/adapter.py",
+   "packages/core/argus_core/analysis/filetype.py",
+   "packages/core/argus_core/analysis/runner.py",
+   "packages/core/argus_core/graph/schema.py",
+   "packages/core/argus_core/graph/timeutil.py",
+   "packages/core/argus_core/models.py"
+  ],
+  "symbols": [
+   {
+    "file": "packages/core/argus_core/graph/normalize.py",
+    "roots": [
+     "NormalizationNote",
+     "RunInput"
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,130 @@
+{
+ "schema": 1,
+ "note": "Human-reviewed input of env/build_rootfs.py. seed_packages are Debian packages installed on the lock machine; the builder adds every package that owns a shared library needed by an ELF file it includes (ldd closure). Nothing here is downloaded: the rootfs is assembled from files that are already installed, and env/rootfs.lock.json pins what was assembled.",
+ "seed_packages": [
+  "base-files",
+  "bash",
+  "coreutils",
+  "dash",
+  "diffutils",
+  "e2fsprogs",
+  "findutils",
+  "git",
+  "grep",
+  "libpython3.13",
+  "libpython3.13-stdlib",
+  "openssl",
+  "perl",
+  "perl-base",
+  "perl-modules-5.38",
+  "python3.13",
+  "qpdf",
+  "sed",
+  "tar",
+  "util-linux"
+ ],
+ "exclude_prefixes": [
+  "usr/share/doc/",
+  "usr/share/man/",
+  "usr/share/info/",
+  "usr/share/locale/",
+  "usr/share/lintian/",
+  "usr/share/bug/",
+  "usr/share/bash-completion/",
+  "usr/share/zoneinfo/",
+  "var/",
+  "etc/alternatives",
+  "usr/lib/python3/dist-packages"
+ ],
+ "exclude_names": [
+  "__pycache__"
+ ],
+ "thirdparty": {
+  "exiftool": {
+   "root": "exiftool",
+   "dest": "opt/exiftool",
+   "version_file_hint": "exiftool -ver",
+   "source": "ExifTool 13.59 installed under <thirdparty-root>/exiftool; no upstream tarball is kept on the lock machine, so only the tree digest is pinned"
+  },
+  "tsk": {
+   "root": "tsk",
+   "dest": "opt/tsk",
+   "source_tarball": "tsk-src/tsk.tgz",
+   "source": "The Sleuth Kit 4.14.0 built from the tarball <thirdparty-root>/tsk-src/tsk.tgz (its sha256 is pinned; it is NOT compared with an upstream-published hash)"
+  },
+  "pillow": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/PIL",
+   "dest": "usr/local/lib/python3.13/dist-packages/PIL",
+   "version": "12.3.0",
+   "source": "Pillow 12.3.0 wheel contents (pip) installed on the lock machine; builds the JPEG/PNG fixtures of the exiftool tests; NOT among the six tracked tools, so its version is pinned here but NOT observed by the Capability Registry"
+  },
+  "pillow-dist-info": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/pillow-12.3.0.dist-info",
+   "dest": "usr/local/lib/python3.13/dist-packages/pillow-12.3.0.dist-info",
+   "version": "12.3.0",
+   "source": "Pillow 12.3.0 wheel contents (pip) installed on the lock machine; builds the JPEG/PNG fixtures of the exiftool tests; NOT among the six tracked tools, so its version is pinned here but NOT observed by the Capability Registry"
+  },
+  "pillow-libs": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/pillow.libs",
+   "dest": "usr/local/lib/python3.13/dist-packages/pillow.libs",
+   "version": "12.3.0",
+   "source": "Pillow 12.3.0 wheel contents (pip) installed on the lock machine; builds the JPEG/PNG fixtures of the exiftool tests; NOT among the six tracked tools, so its version is pinned here but NOT observed by the Capability Registry"
+  },
+  "reportlab": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/reportlab",
+   "dest": "usr/local/lib/python3.13/dist-packages/reportlab",
+   "version": "5.0.1",
+   "source": "reportlab 5.0.1 (pip) installed on the lock machine; needed by tests/support_files.py (make_pdf: reportlab, which needs charset-normalizer and Pillow); NOT among the six tracked tools, so pinned here but NOT observed by the Capability Registry"
+  },
+  "reportlab-dist-info": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/reportlab-5.0.1.dist-info",
+   "dest": "usr/local/lib/python3.13/dist-packages/reportlab-5.0.1.dist-info",
+   "version": "5.0.1",
+   "source": "reportlab-5.0.1.dist-info 5.0.1 (pip) installed on the lock machine; needed by tests/support_files.py (make_pdf: reportlab, which needs charset-normalizer and Pillow); NOT among the six tracked tools, so pinned here but NOT observed by the Capability Registry"
+  },
+  "charset-normalizer": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/charset_normalizer",
+   "dest": "usr/local/lib/python3.13/dist-packages/charset_normalizer",
+   "version": "3.5.1",
+   "source": "charset_normalizer 3.5.1 (pip) installed on the lock machine; needed by tests/support_files.py (make_pdf: reportlab, which needs charset-normalizer and Pillow); NOT among the six tracked tools, so pinned here but NOT observed by the Capability Registry"
+  },
+  "charset-normalizer-dist-info": {
+   "abs_root": "/usr/local/lib/python3.13/dist-packages/charset_normalizer-3.5.1.dist-info",
+   "dest": "usr/local/lib/python3.13/dist-packages/charset_normalizer-3.5.1.dist-info",
+   "version": "3.5.1",
+   "source": "charset_normalizer-3.5.1.dist-info 3.5.1 (pip) installed on the lock machine; needed by tests/support_files.py (make_pdf: reportlab, which needs charset-normalizer and Pillow); NOT among the six tracked tools, so pinned here but NOT observed by the Capability Registry"
+  }
+ },
+ "tools": {
+  "exiftool": {
+   "path": "opt/exiftool/exiftool",
+   "role": "analyzer"
+  },
+  "qpdf": {
+   "path": "usr/bin/qpdf",
+   "role": "analyzer"
+  },
+  "fls": {
+   "path": "opt/tsk/bin/fls",
+   "role": "analyzer"
+  },
+  "mmls": {
+   "path": "opt/tsk/bin/mmls",
+   "role": "analyzer"
+  },
+  "mke2fs": {
+   "path": "usr/sbin/mke2fs",
+   "role": "fixture_builder"
+  },
+  "debugfs": {
+   "path": "usr/sbin/debugfs",
+   "role": "fixture_builder"
+  }
+ },
+ "allowed_dangling_symlinks": [
+  "etc/rmt",
+  "usr/lib/ssl/cert.pem"
+ ],
+ "allowed_dangling_note": "etc/rmt (tar: the rmt binary is in package rmt, not installed) and usr/lib/ssl/cert.pem (needs ca-certificates, deliberately absent: the environment has no network and trusts no CA); both stay dangling inside the image",
+ "dependency_note": "Pillow, reportlab and charset-normalizer are fixture-builder Python dependencies of tests/support_files.py that the registry's tools.json does not track; the registry would not notice a change of them. They were found by running the mapped tests in the container, not by static analysis, so another undeclared dependency could still exist in tests the capability map does not run"
+}

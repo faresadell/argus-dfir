@@ -1,0 +1,2 @@
+# API tests drive a real uvicorn server over HTTP. Tested with requests 2.34.2 (system package; not installed from this file).
+requests>=2.34,<3

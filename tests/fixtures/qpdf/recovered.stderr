@@ -1,0 +1,4 @@
+WARNING: <dir>/recovered.pdf: file is damaged
+WARNING: <dir>/recovered.pdf (offset 7): xref not found
+WARNING: <dir>/recovered.pdf: Attempting to reconstruct cross-reference table
+qpdf: operation succeeded with warnings

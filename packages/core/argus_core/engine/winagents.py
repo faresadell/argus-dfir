@@ -1,0 +1,319 @@
+"""Windows artifact specialists: EVTX, registry hives (Run keys + Amcache), LNK shortcuts, Prefetch. Bounded in-process parsers over bytes read through the analysis gate;
+deterministic, hedged rules. Nothing is executed or loaded. Fixture-validated only (see docs/spec/ENGINE.md): the parsers follow the public layouts but have not been checked against files
+produced by a real Windows installation."""
+from __future__ import annotations
+
+import re
+from typing import Any, Mapping
+
+from ..errors import ValidationError
+from .agents import Agent, AgentSpec, CapabilitySpec
+from .builtin import _ID, _SHA, _actor, _guard, _in_case, _obj
+from .contracts import ExecutionContext, Task, TaskRejected, ToolFailed
+from .forensics import _ANY, _IN, SUM_OUT
+from .parsers import evtx as EV
+from .parsers import lnk as LK
+from .parsers import prefetch as PF
+from .parsers import regf as RG
+from .results import EvidenceRef, Result
+from .tools import AVAILABLE, DEGRADED, ToolRegistry, ToolSpec
+
+MAX_EVTX = 64 * 1024 * 1024
+MAX_HIVE = 64 * 1024 * 1024
+MAX_SMALL = 4 * 1024 * 1024
+_BASE = {"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}}
+
+
+def _out(key: str) -> dict:
+    return _obj({**_BASE, key: _ANY}, ["evidence_id", "evidence_sha256", "input_truncated", key])
+
+
+USER_WRITABLE = re.compile(r"(\\users\\[^\\]+\\(downloads|appdata|desktop|documents)\\|\\temp\\|\\windows\\temp\\|\\programdata\\|\\users\\public\\|\\\$recycle\.bin\\)", re.I)
+BRUTE_MIN = 5
+LOCAL_IPS = ("", "-", "::1", "127.0.0.1", "::ffff:127.0.0.1")
+
+
+def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
+    def make(name: str, purpose: str, key: str, limit: int, fn, whole: bool):
+        def tool(call, p: Mapping[str, Any]) -> Mapping[str, Any]:
+            _in_case(svc, call, p["evidence_id"])
+            r = svc._read_for_parse_as(_actor(call), p["evidence_id"], purpose, limit)
+            if r["truncated"] and whole:
+                raise ToolFailed(f"file larger than the {limit >> 20} MiB analysis limit: not analysed", code="input_too_large")
+            try:
+                parsed = fn(r["data"])
+            except ValueError as e:
+                raise ToolFailed(str(e)[:200], code="unsupported_input")
+            return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": r["truncated"], key: parsed}
+        return tool
+
+    def evtx_fn(data: bytes) -> dict:
+        d = EV.parse(data)
+        counts: dict = {}
+        for e in d["events"]:
+            k = f"{e['provider']}:{e['event_id']}"
+            counts[k] = counts.get(k, 0) + 1
+        d["event_counts"] = dict(sorted(counts.items(), key=lambda kv: -kv[1])[:100])
+        d["events_total_decoded"] = len(d["events"])
+        d["events"] = d["events"][:5000]
+        for e in d["events"]:                        # keep the stored tool output bounded; Sigma parses the evidence itself and sees full values
+            cut = [k for k, v in e["data"].items() if isinstance(v, str) and len(v) > MAX_OUTPUT_VALUE]
+            for k in cut:
+                e["data"][k] = e["data"][k][:MAX_OUTPUT_VALUE]
+            if cut:
+                e["data_truncated"] = cut
+        return d
+
+    reg = {"reads_content": True, "network": "none", "shell": False, "execution": "none"}
+    for name, desc, key, limit, fn, cap, whole in (
+            ("windows.evtx", "Parses a Windows .evtx log (chunk CRCs checked, binary XML decoded) into normalised events.", "evtx", MAX_EVTX, evtx_fn, "windows.evtx.analyze", False),
+            ("windows.registry", "Reads a registry hive (regf): Run/RunOnce autoruns and Amcache InventoryApplicationFile. Read-only; transaction logs are not applied.", "hive", MAX_HIVE, RG.parse,
+             "windows.registry.analyze", True),
+            ("windows.lnk", "Parses a .lnk shortcut: target times/size, volume, local path, arguments, tracker machine id.", "lnk", MAX_SMALL, LK.parse, "windows.lnk.analyze", True),
+            ("windows.prefetch", "Parses an uncompressed (v17/23/26) Prefetch file: executable, run count, last run times, referenced files, volumes.", "prefetch", MAX_SMALL, PF.parse,
+             "windows.prefetch.analyze", True)):
+        tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
+                                permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
+
+
+def _iso_ok(ts):
+    return bool(ts) and ts.endswith("Z")
+
+
+MAX_OUTPUT_VALUE = 8192
+
+
+def run_evtx(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.evtx", {"evidence_id": ev}).output
+    x, sha = out["evtx"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    events = x["events"]
+    partial = out["input_truncated"] or x["truncated"] or x["records_failed"] or x["chunks_bad"] or x["events_total_decoded"] > len(events)
+    r = Result("partial" if partial else "ok", f"EVTX: {x['records_decoded']}/{x['records_total']} record(s) decoded in {x['chunks']} chunk(s)",
+               output={"counts": {"records_total": x["records_total"], "records_decoded": x["records_decoded"], "records_failed": x["records_failed"], "chunks": x["chunks"],
+                                  "chunks_bad": x["chunks_bad"]}}, evidence_refs=[whole])
+    r.observation(f"EVTX {x['version']}: {x['records_decoded']} of {x['records_total']} record(s) decoded, {x['chunks_bad']} damaged chunk(s)", basis=[whole],
+                  data={"event_counts": x["event_counts"], "header_crc_ok": x["header_crc_ok"], "dirty": x["dirty"], "errors": x["errors"][:10]})
+
+    def loc(*recs):
+        return f"record {recs[0]}" if len(recs) == 1 else f"records {min(recs)}-{max(recs)}"
+
+    fails: dict = {}
+    for e in events:
+        d = e["data"]
+        if e["event_id"] == 4625 and d.get("IpAddress", "") not in LOCAL_IPS:
+            fails.setdefault(d["IpAddress"], []).append(e)
+    for ip, lst in sorted(fails.items()):
+        if len(lst) >= BRUTE_MIN:
+            users = sorted({x_["data"].get("TargetUserName", "?") for x_ in lst})
+            r.finding(f"{len(lst)} failed Windows logons (4625) from {ip} (accounts: {', '.join(users[:5])})", basis=[EvidenceRef(ev, sha, loc(*[x_["record_id"] for x_ in lst]))],
+                      severity="medium", confidence=0.9, detail=f"Counted from {len(lst)} Security 4625 events in this log (threshold {BRUTE_MIN}); states what the log records, not intent.",
+                      data={"rule": "win_failed_logon_burst", "ip": ip, "count": len(lst), "accounts": users[:20], "first_ts": lst[0]["time_created"], "last_ts": lst[-1]["time_created"]})
+    for e in events:
+        if e["event_id"] == 4624 and e["data"].get("IpAddress", "") in fails:
+            ip = e["data"]["IpAddress"]
+            prior = [f for f in fails[ip] if f["record_id"] < e["record_id"]]
+            if len(prior) >= BRUTE_MIN:
+                r.finding(f"Successful Windows logon (4624) for '{e['data'].get('TargetUserName')}' from {ip} after {len(prior)} failed attempts from the same address",
+                          basis=[EvidenceRef(ev, sha, loc(prior[0]["record_id"], e["record_id"]))], severity="high", confidence=0.85,
+                          detail="Order is by record id; the log does not show that the same person made the attempts.",
+                          data={"rule": "win_logon_after_failures", "ip": ip, "user": e["data"].get("TargetUserName"), "failures_before": len(prior), "login_ts": e["time_created"],
+                                "logon_type": e["data"].get("LogonType")})
+    for e in events:
+        eid, d = e["event_id"], e["data"]
+        if eid in (1102, 104) and e["provider"] in ("Microsoft-Windows-Eventlog", "Microsoft-Windows-Eventlog-ForwardPlugin", "Eventlog"):
+            r.finding(f"The {e['channel'] or 'event'} log was cleared (event {eid})", basis=[EvidenceRef(ev, sha, loc(e["record_id"]))], severity="high", confidence=0.95,
+                      detail="Clearing a log removes earlier events and is a common anti-forensic step; administrators also clear logs routinely. The log shows who is recorded as acting, not why.",
+                      data={"rule": "win_log_cleared", "event_id": eid, "user": d.get("SubjectUserName"), "ts": e["time_created"]})
+        elif eid in (7045, 4697):
+            path = d.get("ImagePath") or d.get("ServiceFileName") or ""
+            risky = bool(USER_WRITABLE.search(path))
+            r.finding(f"New service '{d.get('ServiceName', '?')}' installed" + (" from a user-writable location" if risky else ""), basis=[EvidenceRef(ev, sha, loc(e["record_id"]))],
+                      severity="medium" if risky else "low", confidence=0.65 if risky else 0.5,
+                      detail="A service install is a common persistence mechanism but also normal for software installs; the image path is quoted from the event." + (
+                          " The path is under a location ordinary users can write to." if risky else ""),
+                      data={"rule": "win_service_installed", "service": d.get("ServiceName"), "image_path": path[:300], "user_writable_path": risky, "ts": e["time_created"]})
+        elif eid == 4720:
+            r.finding(f"Local account '{d.get('TargetUserName', '?')}' was created (4720)", basis=[EvidenceRef(ev, sha, loc(e["record_id"]))], severity="low", confidence=0.9,
+                      detail="Whether the creation was authorised is not determinable from the event.", data={"rule": "win_account_created", "user": d.get("TargetUserName"), "by": d.get("SubjectUserName"),
+                                                                                                                "ts": e["time_created"]})
+    n = 0
+    for e in events:
+        kind = {4624: "win.logon_success", 7045: "win.service_installed", 4697: "win.service_installed", 1102: "win.log_cleared", 4720: "win.account_created"}.get(e["event_id"])
+        if not kind or n >= 300 or not _iso_ok(e["time_created"]):
+            continue
+        if kind == "win.log_cleared" and e["provider"] not in ("Microsoft-Windows-Eventlog", "Eventlog"):
+            continue
+        d = e["data"]
+        try:
+            r.timeline_event(kind, f"{kind.split('.')[1].replace('_', ' ')} (event {e['event_id']})" + (f" user {d.get('TargetUserName') or d.get('SubjectUserName')}" if (d.get("TargetUserName") or d.get("SubjectUserName")) else ""),
+                             e["time_created"], ts_kind="iso", basis=[EvidenceRef(ev, sha, loc(e["record_id"]))], source_field=f"evtx:record:{e['record_id']}",
+                             data={"ip": d.get("IpAddress"), "user": d.get("TargetUserName") or d.get("SubjectUserName"), "service": d.get("ServiceName"), "computer": e["computer"]})
+            n += 1
+        except ValidationError:
+            pass
+    _sigma(ctx, r, ev, sha, loc)
+    if x["errors"]:
+        r.warnings.append(f"{len(x['errors'])} structural problem(s), e.g. {x['errors'][0]}")
+    r.warnings.append("Event message text is NOT rendered (no provider message DLLs); only raw fields are reported. Events from logs whose chunks failed CRC may be unreliable.")
+    r.warnings.append("NOT examined: events this parser could not decode, logs not collected, and events outside this file; absence of an event here is not proof it never happened")
+    return r
+
+
+def _sigma(ctx: ExecutionContext, r: Result, ev: str, sha: str, loc) -> None:
+    """Sigma rules over the same log (windows.sigma), when the planner granted the tool. Each matching rule becomes one finding citing the matched
+    records (informational rules become observations); the rule's own level, status, ATT&CK tags and false-positive notes are carried over."""
+    from .sigma import LEVELS, STATUS_CONFIDENCE
+    if "windows.sigma" not in ctx.task.grant.tools:
+        r.warnings.append("Sigma rules not evaluated: windows.sigma was not granted to this task (unavailable when the investigation was planned)")
+        return
+    try:
+        s = ctx.tools.invoke("windows.sigma", {"evidence_id": ev}).output
+    except ToolFailed as e:
+        if e.code in ("evidence_integrity", "evidence_not_found"):
+            raise
+        r.warnings.append(f"Sigma evaluation failed ({e.code}): {str(e)[:160]}")
+        r.status = "partial"
+        return
+    r.output["counts"]["sigma_matches"] = s["matches_total"]
+    srcs = ", ".join(f"{x['source']} ({x['files']} file(s), tree {x['tree_sha256'][:12]}…)" for x in s["sources"])
+    r.observation(f"Sigma: {s['rules_evaluated']} rule(s) evaluated over {s['events_evaluated']} event(s), {s['matches_total']} matched; {s['rules_refused']} refused as unsupported",
+                  basis=[EvidenceRef(ev, sha)], data={"rule": "sigma_summary", "sources": s["sources"], "rules_evaluated": s["rules_evaluated"], "rules_refused": s["rules_refused"],
+                                                      "refused_sample": s.get("refused_sample", []), "rules_not_applicable": s.get("rules_not_applicable", 0)})
+    if s["rules_refused"]:
+        r.warnings.append(f"{s['rules_refused']} Sigma rule(s) use features the ARGUS evaluator does not support and were NOT evaluated (sources: {srcs})")
+    if s["matches_total"] > len(s["matches"]):
+        r.warnings.append(f"{s['matches_total']} Sigma rules matched; the first {len(s['matches'])} are reported")
+    for m in s["matches"]:
+        recs = [x for x in m["records"] if isinstance(x, int)]
+        basis = [EvidenceRef(ev, sha, loc(*recs) if recs else None)]
+        data = {"rule": "sigma", "sigma_id": m["id"], "sigma_title": m["title"], "sigma_level": m["level"], "sigma_status": m["status"], "source": m["source"], "tags": m["tags"],
+                "attack": m["attack"], "count": m["count"], "records": m["records"], "first_ts": m["first_ts"], "last_ts": m["last_ts"]}
+        fp = "; ".join(m["falsepositives"]) or "not stated by the rule"
+        if m["level"] == "informational":
+            r.observation(f"Sigma (informational): {m['title']} - {m['count']} event(s)", basis=basis, data=data)
+            continue
+        r.finding(f"Sigma: {m['title']} ({m['count']} event(s))", basis=basis, severity=LEVELS.get(m["level"], "medium"), confidence=STATUS_CONFIDENCE.get(m["status"], 0.5),
+                  detail=f"{m['description'] or 'Rule matched.'} Known false positives: {fp}. A rule match is an indicator over logged fields, not a verdict. Rule source: {m['source']}.",
+                  data=data)
+        if m["first_ts"] and _iso_ok(m["first_ts"]):
+            try:
+                r.timeline_event("sigma.match", f"Sigma: {m['title']}", m["first_ts"], ts_kind="iso", basis=basis, source_field=f"evtx:record:{recs[0] if recs else '?'}",
+                                 data={"sigma_id": m["id"], "count": m["count"]})
+            except ValidationError:
+                pass
+
+
+def run_registry(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.registry", {"evidence_id": ev}).output
+    h, sha = out["hive"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    entries = (h["amcache"] or {}).get("entries", [])
+    r = Result("partial" if h["errors"] or h["dirty"] or not h["checksum_ok"] else "ok", f"hive '{h['hive_name']}': {len(h['autoruns'])} autorun value(s), {len(entries)} Amcache entry(ies)",
+               output={"counts": {"autoruns": len(h["autoruns"]), "amcache_entries": len(entries)}}, evidence_refs=[whole])
+    r.observation(f"Registry hive '{h['hive_name']}' (format {h['version']}), root '{h['root_key']}', last written {h['last_written']}", basis=[whole],
+                  data={"last_written": h["last_written"], "checksum_ok": h["checksum_ok"], "dirty": h["dirty"], "root_subkeys": h["root_subkeys"][:50]})
+    for a in h["autoruns"][:200]:
+        data = a["data"] or ""
+        risky = bool(USER_WRITABLE.search(data.replace("/", "\\")))
+        r.observation(f"Autorun value '{a['name']}' in {a['key']}: {data[:200]}", basis=[whole], data={"artifact": "run_key", "name": a["name"], "command": data[:300], "key_last_written": a["key_last_written"]})
+        if risky:
+            r.finding(f"Autorun entry '{a['name']}' launches from a user-writable location", basis=[EvidenceRef(ev, sha, f"{a['key']}\\{a['name']}")], severity="medium", confidence=0.6,
+                      detail="Run/RunOnce values start programs at logon, a common persistence location; software installed per-user also uses it. The command is quoted from the value.",
+                      data={"rule": "autorun_user_writable", "key": a["key"], "name": a["name"], "command": data[:300], "key_last_written": a["key_last_written"]})
+    for e in entries[:300]:
+        r.observation(f"Amcache records {e['path'] or e['name'] or e['key']}" + (f" (sha1 {e['sha1']})" if e["sha1"] else ""), basis=[whole],
+                      data={"artifact": "amcache", "path": e["path"], "name": e["name"], "sha1": e["sha1"], "size": e["size"], "publisher": e["publisher"], "key_last_written": e["key_last_written"]})
+        if e["path"] and USER_WRITABLE.search(e["path"]):
+            r.finding(f"Amcache records a file in a user-writable location: {e['path']}", basis=[EvidenceRef(ev, sha, f"InventoryApplicationFile\\{e['key']}")], severity="low", confidence=0.5,
+                      detail="Amcache lists files the compatibility infrastructure saw; an entry shows the file existed and was inventoried, NOT that it was executed.",
+                      data={"rule": "amcache_user_writable", "path": e["path"], "sha1": e["sha1"], "key_last_written": e["key_last_written"]})
+    if h["dirty"]:
+        r.warnings.append("hive sequence numbers differ: it was not cleanly flushed and its .LOG transaction logs are not applied here, so the newest changes may be missing")
+    if not h["checksum_ok"]:
+        r.warnings.append("hive header checksum does not match")
+    if h["errors"]:
+        r.warnings.append(f"structural problem: {h['errors'][0]}")
+    r.warnings.append("NOT examined: deleted/unallocated keys and values, big-data values, other hive contents (SAM/SECURITY secrets are never extracted)")
+    return r
+
+
+def run_lnk(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.lnk", {"evidence_id": ev}).output
+    k, sha = out["lnk"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    target = k["local_path"] or k["network_share"] or k["relative_path"] or "?"
+    r = Result("partial" if k["errors"] else "ok", f"shortcut to {target}", output={"counts": {"errors": len(k["errors"])}}, evidence_refs=[whole])
+    r.observation(f"Shortcut target {target}" + (f" with arguments: {k['arguments'][:200]}" if k["arguments"] else ""), basis=[whole],
+                  data={"target": target, "arguments": (k["arguments"] or "")[:300], "working_dir": k["working_dir"], "target_size": k["target_size"], "target_created": k["created"],
+                        "target_accessed": k["accessed"], "target_written": k["written"], "volume": k["volume"], "tracker": k["tracker"]})
+    for kind, ts, what in (("lnk.target_created", k["created"], "target file created"), ("lnk.target_written", k["written"], "target file last written")):
+        if ts:
+            r.timeline_event(kind, f"{what}: {target}", ts, ts_kind="iso", basis=[whole], source_field=f"lnk:{kind.split('.')[1]}", data={"target": target})
+    args = (k["arguments"] or "").lower()
+    if re.search(r"powershell|\bcmd(\.exe)?\b.*\s/c\b|mshta|wscript|cscript|rundll32|regsvr32|-enc", f"{(k['local_path'] or '').lower()} {args}") and args:
+        r.finding("Shortcut launches a script/command interpreter with arguments", basis=[whole], severity="medium", confidence=0.55,
+                  detail="Shortcuts that run interpreters with arguments are used to start payloads, but also by ordinary software and administrators. The arguments are quoted, not evaluated.",
+                  data={"rule": "lnk_interpreter_arguments", "target": target, "arguments": args[:300]})
+    if k["volume"] and k["volume"]["drive_type"] in ("removable", "network"):
+        r.finding(f"Shortcut target was on a {k['volume']['drive_type']} volume (serial {k['volume']['serial']})", basis=[whole], severity="low", confidence=0.7,
+                  detail="The link was created for a file that lived on a non-fixed drive; the volume serial and tracker machine id can tie it to a device or host.",
+                  data={"rule": "lnk_non_fixed_volume", "drive_type": k["volume"]["drive_type"], "serial": k["volume"]["serial"], "machine_id": (k["tracker"] or {}).get("machine_id")})
+    if k["errors"]:
+        r.warnings.append(f"structure problem: {k['errors'][0]}")
+    r.warnings.append("Times are those of the TARGET when the link was written, not of the link file; the shell item ID list is not decoded")
+    return r
+
+
+def run_prefetch(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.prefetch", {"evidence_id": ev}).output
+    p, sha = out["prefetch"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    r = Result("partial" if p["errors"] else "ok", f"prefetch of {p['executable']}: {p['run_count']} run(s)", output={"counts": {"run_count": p["run_count"], "files_referenced": len(p["files_referenced"])}},
+               evidence_refs=[whole])
+    r.observation(f"{p['executable']} (prefetch v{p['version']}, path hash {p['path_hash']}) was prepared {p['run_count']} time(s); last run {p['last_runs'][0] if p['last_runs'] else 'unknown'}",
+                  basis=[whole], data={"executable": p["executable"], "run_count": p["run_count"], "last_runs": p["last_runs"], "path_hash": p["path_hash"], "volumes": p["volumes"]})
+    for i, t in enumerate(p["last_runs"][:8]):
+        r.timeline_event("prefetch.run", f"{p['executable']} executed", t, ts_kind="iso", basis=[whole], source_field=f"prefetch:last_run:{i}", data={"executable": p["executable"], "run_count": p["run_count"]})
+    exe = p["executable"].lower()
+    path = next((f for f in p["files_referenced"] if f.lower().endswith("\\" + exe)), None)
+    if path and USER_WRITABLE.search(path):
+        r.finding(f"{p['executable']} ran from a user-writable location", basis=[EvidenceRef(ev, sha, "file-name strings")], severity="medium", confidence=0.6,
+                  detail="The loader recorded this executable at a path ordinary users can write to; installers, portable tools and malware all run from such places. The path is quoted from the prefetch file.",
+                  data={"rule": "prefetch_user_writable", "executable": p["executable"], "path": path, "run_count": p["run_count"], "last_run": p["last_runs"][0] if p["last_runs"] else None})
+    if p["run_count"] <= 1 and path is None:
+        pass
+    if p["errors"]:
+        r.warnings.append(f"structure problem: {p['errors'][0]}")
+    r.warnings.append("A prefetch file is evidence the loader prepared an execution trace; run times are the last runs the file keeps (up to 8 on Windows 8+), not a complete history")
+    return r
+
+
+WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch"]}}, ["evidence_id", "evidence_type"])
+_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch}
+_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch"}
+
+
+class WindowsArtifactsAgent(Agent):
+    spec = AgentSpec("windows.artifacts.agent", "Windows Artifacts Agent", "1.0.0",
+                     "Analyses Windows EVTX logs, registry hives (autoruns, Amcache), LNK shortcuts and Prefetch files with deterministic, hedged rules; read-only, nothing is executed.",
+                     (CapabilitySpec("windows.artifacts.analyze", "Normalised observations, timeline and rule-based findings from one Windows artifact", WIN_IN, SUM_OUT, timeout_s=600),),
+                     frozenset({f"tool.invoke:{t}" for t in _TOOL.values()} | {"tool.invoke:windows.sigma", "evidence.open_for_analysis"}))
+
+    def __init__(self, tools: ToolRegistry) -> None:
+        self._tools = tools
+
+    def accepts(self, task: Task) -> None:
+        t = _TOOL.get(task.inputs.get("evidence_type", ""))
+        if t is None:
+            raise TaskRejected("evidence_type is not a Windows artifact type", code="unsupported_input")
+        st = self._tools.status(t)
+        if st["status"] not in (AVAILABLE, DEGRADED):
+            raise TaskRejected(f"{t} is {st['status']}: {st['detail']}", code="tool_unavailable")
+
+    def run(self, ctx: ExecutionContext) -> Result:
+        return _RUN[ctx.inputs["evidence_type"]](self, ctx)

@@ -1,0 +1,6 @@
+{
+ "affected": {},
+ "evidence_sha256": "6e98eef1ae74966e107ced9c360eac69395d52a9f21ac3c844584b2fc6ed65a8",
+ "note": "outcome of `capability_registry.py record-probe`: tool versions observed when it ran versus evidence.json; generated, never hand-edited; valid only for the evidence_sha256 below",
+ "schema": 1
+}

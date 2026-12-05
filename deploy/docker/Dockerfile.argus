@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1
+# ARGUS API and engine runner image (one image, two commands). Non-root, no build tools at runtime, no secrets baked in.
+# Build from the repository root:  docker build -f deploy/docker/Dockerfile.argus -t argus:local .
+# --- Optional FLARE tools (capa, FLOSS: Apache-2.0) in their own virtualenv, with the pinned capa rules and FLIRT signatures verified by tree hash.
+# They are separate programs the engine runs as bounded subprocesses; ARGUS never imports them. Disable with --build-arg ARGUS_WITH_FLARE=0
+# (the tools then report "unavailable", nothing is simulated). The full python image provides git for the pinned fetches.
+FROM python:3.13 AS flare
+ARG ARGUS_WITH_FLARE=1
+COPY scripts/install_flare_tools.sh scripts/flare_tree_hash.py /src/scripts/
+RUN --mount=type=secret,id=build_ca,required=false \
+    mkdir -p /opt/argus-tools/flare; \
+    if [ "$ARGUS_WITH_FLARE" = "1" ]; then \
+      if [ -s /run/secrets/build_ca ]; then export PIP_CERT=/run/secrets/build_ca GIT_SSL_CAINFO=/run/secrets/build_ca; fi; \
+      PIP_NO_CACHE_DIR=1 /src/scripts/install_flare_tools.sh /opt/argus-tools/flare; \
+    fi
+
+FROM python:3.13-slim AS base
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+COPY requirements/ /tmp/requirements/
+# psycopg-binary: the psycopg project's wheel bundling libpq, same version as the psycopg pin (no OS libpq/apt needed).
+# Optional build secret `build_ca`: a CA bundle for a TLS-intercepting proxy on the build network. Used only during this step,
+# never stored in a layer:  docker build --secret id=build_ca,src=/path/ca.pem ...
+RUN --mount=type=secret,id=build_ca,required=false \
+    if [ -s /run/secrets/build_ca ]; then export PIP_CERT=/run/secrets/build_ca; fi; \
+    pip install -r /tmp/requirements/core.txt -r /tmp/requirements/api.txt -r /tmp/requirements/auth.txt \
+                -r /tmp/requirements/postgres.txt -r /tmp/requirements/reporting.txt \
+                "psycopg-binary==$(sed -n 's/^psycopg==//p' /tmp/requirements/postgres.txt)" \
+ && rm -rf /tmp/requirements \
+ && groupadd --system --gid 10001 argus && useradd --system --uid 10001 --gid argus --home-dir /var/lib/argus --shell /usr/sbin/nologin argus \
+ && mkdir -p /var/lib/argus/data /run/argus-engine && chown -R argus:argus /var/lib/argus /run/argus-engine && chmod 700 /var/lib/argus/data
+WORKDIR /opt/argus
+COPY packages/core packages/core
+COPY packages/client/argus_client packages/client/argus_client
+COPY services/api services/api
+COPY services/runner services/runner
+COPY capabilities capabilities
+COPY deploy/sigma deploy/sigma
+COPY deploy/yara deploy/yara
+COPY deploy/docker/bootstrap.sh deploy/docker/healthcheck.py scripts/isolation_probe.py /opt/argus/bin/
+COPY --from=flare /opt/argus-tools/flare /opt/argus-tools/flare
+ENV ARGUS_CAPA_PATH=/opt/argus-tools/flare/venv/bin/capa ARGUS_CAPA_RULES=/opt/argus-tools/flare/capa-rules \
+    ARGUS_CAPA_SIGS=/opt/argus-tools/flare/capa-sigs ARGUS_FLOSS_PATH=/opt/argus-tools/flare/venv/bin/floss
+ENV PYTHONPATH=/opt/argus/packages/core:/opt/argus/packages/client:/opt/argus/services/api:/opt/argus/services/runner \
+    ARGUS_DATA_DIR=/var/lib/argus/data
+USER argus
+EXPOSE 8000
+CMD ["python", "-m", "argus_api"]

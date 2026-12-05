@@ -1,0 +1,115 @@
+{
+ "golden": {
+  "exiftool": {
+   "adapter_version": "1",
+   "artifact_count": 3,
+   "case_digests": {
+    "corrupt_jpeg": "664f5c32fd25b699937750ed309ef52c7578e6cbea16f55c964774bb7b1d0660",
+    "jpeg_basic": "b968006a928370e8c666c007367fb8453ca6def2b9931a14e91525dc02bcab6f",
+    "junk": "0f4e3107b1b9ab9fb0caa17d645cdb1e7461ea816df9cea4e424623af8754d0a",
+    "pdf_basic": "af7d2353eaab1ee35529b0f231469e695db1433a0ca4b52a6419cdc69b0aa1f0",
+    "png_basic": "1134cd0f211a601c9cd47e454b14988d0f7e42dcb338911c4d32c52de1fb2383"
+   },
+   "digest": "fba03259c1ced4bd2eec302182b1cfb2262661d62b7b4d0cc832961d175d8d2e",
+   "normalizers": [
+    "exiftool-metadata/1"
+   ]
+  },
+  "qpdf": {
+   "adapter_version": "1",
+   "artifact_count": 7,
+   "case_digests": {
+    "damaged": "d2742bd2db4e3afdaffd75d297a35c4e03e3c207a40dbb449671f49e9490e818",
+    "encrypted": "7bafe8311795dc4cd1cca942d2b032d9ce9a2a52d37f12aab328c72a4c408a22",
+    "garbage": "c0af678e16eb404f40167f9add52920f2c4b7e333cb7f0d0ca721724408dd2a0",
+    "incomplete": "cf45ed6f905a7b3dd8eb45ac97ef3f5a4886b19ccac48c635c513e927c3602d9",
+    "none": "a06e3c267d1a12023d3c4f62c9573358b78ef1631b0f506c0b0e1bd2b47be62a",
+    "notz": "e5a0a354e15639972ddf9271f89d5493a0eff7ff157b033ee2abe448caa36e96",
+    "recovered": "37067a3a16b424781ac9d934508d72dd033f222fd38ae776127062805dd34e44",
+    "tz": "c54f7475ea1e2434881f8ba7dabc45921d396e280c342aa28b1672461393991e"
+   },
+   "digest": "75cb50af66f29f14d9d743605050593455cd47a95b7c5518587e1ae684e86f0c",
+   "normalizers": [
+    "qpdf-structure/1"
+   ]
+  },
+  "sleuthkit": {
+   "adapter_version": "3",
+   "artifact_count": 2480,
+   "case_digests": {
+    "basic": "1e625f3223c1a09ce81dc2c0f71c7f4c92a3375017eb09be09207693f46ce5f1",
+    "junk": "d07cdb67f6cdd35de12dd107706aee0fa9a29371d1054460acca98ec534a0e91",
+    "q_deleted": "8640e70d9df7d52894941a274ef81e04042ab9b864c3227f905b6dc39cc3a494",
+    "q_deleted10": "889c69f67d5b6ac25d79f0f3a9d8415f192019c441554f2e3ef0c2b1d28e69dc",
+    "q_deleted10_zero": "b748ad794416bbc9290f7726df23c084b95978a52c6aef86d7d1eceb63270ea2",
+    "q_err_state": "d6624b74839323a5188bd1fe389e3ea3c4fb692f8530d33f7065ff5699bb60f5",
+    "q_garbage_dir": "7416c90d1b0f9282ff4ab1db4fd377be7f67652137c3c2be002da87e8754a9d5",
+    "q_gdt_zero": "69e699657d68c8291d933df3115136cb583aff04d4f70313255d0e7949a239a4",
+    "q_inodes_ff": "2f393cf200a1e58147a42bdeed28f7c7ca7c1c1b958ad7540e1a4ff03e50566c",
+    "q_longer": "d6624b74839323a5188bd1fe389e3ea3c4fb692f8530d33f7065ff5699bb60f5",
+    "q_mtime_edit": "ee18a9e1d056ff57b3c99e3efe62c788bb79a11edca6c7289fe658462d262a6b",
+    "q_ok": "d6624b74839323a5188bd1fe389e3ea3c4fb692f8530d33f7065ff5699bb60f5",
+    "q_recovery": "d6624b74839323a5188bd1fe389e3ea3c4fb692f8530d33f7065ff5699bb60f5",
+    "q_root_zero": "d717ccabd8bb5ee9581c131deaa3f4115a3b7fbb5f7eb29a4c00bfec6d929cf2",
+    "q_trunc_10k": "69e699657d68c8291d933df3115136cb583aff04d4f70313255d0e7949a239a4",
+    "q_trunc_half": "d6624b74839323a5188bd1fe389e3ea3c4fb692f8530d33f7065ff5699bb60f5",
+    "q_zero_dir": "7e5e5fddf3296bb7511ffa86b3b5fe1ad11a615fc9042d6659e9463fe37666bb",
+    "truncated": "1e625f3223c1a09ce81dc2c0f71c7f4c92a3375017eb09be09207693f46ce5f1",
+    "weird": "0db82504941b20ea1d3f1f48814d97c43a06534077f8366474d44f4d0ebab991"
+   },
+   "digest": "98054c63b0cb104959ccd4fab9e42cc416c85184006f3780479b5c1eb9b58587",
+   "normalizers": [
+    "sleuthkit-fls/4"
+   ]
+  },
+  "sleuthkit_fls_partition": {
+   "adapter_version": "3",
+   "artifact_count": 0,
+   "case_digests": {
+    "basic": "6c46c521ee1b97188f075c2950824cf3a261c0f86ea0e5a0e027f5cec315d7d2",
+    "junk": "32a3ccadb56f09ac4492159f40d18c4f3115a8ea4bd688e2ec40f94cbf035a3a",
+    "q_deleted": "5972c320b09102d27e5e8ebbf5ec2aaeb44831cb38c97eedd64f8fa468df133c",
+    "q_deleted10": "26b8e78d8c5d973c7d4498ececc633444faf027080b904adba2b3a27622f4875",
+    "q_deleted10_zero": "ff4f516d6f4c2c3d95f756112908073f5d6b75a20e44e73b78854d948d12dcb1",
+    "q_err_state": "5ee4a07ac76c8efdc0a8cac5337ec0cb8aa071463edd48513c2d9e665809c6fb",
+    "q_garbage_dir": "5502140b34f9a1ee5c1cfdfec9e1b92bc984ece9332515d8a2f90370c985e11f",
+    "q_gdt_zero": "7a76c04ecd98623c3c5ddc64ace080802cbcfa9a4b18e43a54ca9ab19b300d2b",
+    "q_inodes_ff": "51232078b3de887442f6008586f2edaa1fe5eb0b8bab3be7d45aeeef1fff35fd",
+    "q_longer": "5ee4a07ac76c8efdc0a8cac5337ec0cb8aa071463edd48513c2d9e665809c6fb",
+    "q_mtime_edit": "2b1c704a23eb3dc0a7050b8fb938f8d257ac66c6cb34054278b537613ccf9bf1",
+    "q_ok": "5ee4a07ac76c8efdc0a8cac5337ec0cb8aa071463edd48513c2d9e665809c6fb",
+    "q_recovery": "5ee4a07ac76c8efdc0a8cac5337ec0cb8aa071463edd48513c2d9e665809c6fb",
+    "q_root_zero": "3f82230bec641e33e6208ce83bd6a08a819d442349107c48825c57fcdf13d572",
+    "q_trunc_10k": "7a76c04ecd98623c3c5ddc64ace080802cbcfa9a4b18e43a54ca9ab19b300d2b",
+    "q_trunc_half": "5ee4a07ac76c8efdc0a8cac5337ec0cb8aa071463edd48513c2d9e665809c6fb",
+    "q_zero_dir": "20c645cbe607169c19bc3d38b5bbd0a97067d4ba9837ade752b61f2da1c4eb0b",
+    "truncated": "6c46c521ee1b97188f075c2950824cf3a261c0f86ea0e5a0e027f5cec315d7d2",
+    "weird": "fb2f416af7d5c01d156210cb225b43857a8b8eaa82f5d681ee3d7918eabb99db"
+   },
+   "digest": "99bcc1434e349ea4a51b7d63416a368593e29cdfd2b7bc7707b1de4c38dfb562",
+   "normalizers": [
+    "sleuthkit-fls-partition/2"
+   ]
+  },
+  "sleuthkit_mmls": {
+   "adapter_version": "1",
+   "artifact_count": 16,
+   "case_digests": {
+    "beyond_end": "211e160cff7cdcf3969ada796add169ea457a26038b08a21889c2979ce24092b",
+    "extended": "a5cb753c2f36f3c6e97ca0adb553858c268fbb6b9db4d5ea6bca732c672735be",
+    "four_primary": "5208fe494c6f7e83ab54a2efefc9736275eb5b28991e1e3d61abf87a018f9e78",
+    "one_ext4_swap": "80822de9bbad5a34eb6e383958b3495d4264eb54e5f3705561992d75f2dbd9e8",
+    "overlap": "9918fe3497fb1ada4679a5419032516beba60256327d2cec315e3196aef8be9c",
+    "trunc_fatal": "73ab0f5c2d4766901572cde09ee8e68323f9d311c4c1adc60192828dca840607",
+    "two_ext4": "0c82555256fb95da0d7e242124b6bb068d4710cf89505d628fe0011eb1390ebf",
+    "typed_not_ext": "6bebf57a308170db261a9b233cfd50d83a04c9f43033b7af45e874df42b97dfe",
+    "zero_len": "6bebf57a308170db261a9b233cfd50d83a04c9f43033b7af45e874df42b97dfe"
+   },
+   "digest": "30e881c3d176c694cbf5a17a73cd6ac1d9a587e863947083040e991168bdd7fb",
+   "normalizers": [
+    "sleuthkit-mmls/1"
+   ]
+  }
+ },
+ "note": "Golden digests captured from the UNMODIFIED Phase 18 code (3326675) plus the new, side-effect-free golden.py; tests assert later code reproduces them exactly. The normalizer sleuthkit-fls-partition emits 0 artifacts here (it needs the fs:partition observation, which is not in the recorded fls fixtures): it is covered by the partition tests only."
+}

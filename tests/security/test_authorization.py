@@ -1,0 +1,322 @@
+"""Authorization and audit-identity tests: allow AND deny for every sensitive service operation."""
+import ast
+import inspect
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from support import CORE, ServiceTestCase, dev_auth, force_remove  # noqa: E402
+
+from argus_core.auth import Permission, Principal, UnconfiguredAuthenticator
+from argus_core.config import Config
+from argus_core.errors import AuthenticationError, AuthorizationError, NotFoundError, ToolUnavailableError, ValidationError
+from argus_core.service import EvidenceService
+
+# operation -> (required permission, callable(test, principal))
+
+def _set_event():
+    import threading
+    e = threading.Event()
+    e.set()                      # an already-stopped serve returns at once
+    return e
+
+
+OPS = {
+    "create_case": (Permission.CASE_CREATE, lambda t, p: t.svc.create_case(p, "authz case")),
+    "ingest": (Permission.EVIDENCE_INGEST, lambda t, p: t.svc.ingest(p, t.case.id, t.src_file)),
+    "verify": (Permission.EVIDENCE_VERIFY, lambda t, p: t.svc.verify(p, t.rec.id)),
+    "open_for_analysis": (Permission.EVIDENCE_OPEN, lambda t, p: t.svc.open_for_analysis(p, t.rec.id, "authz-test")),
+    "custody_log": (Permission.CUSTODY_READ, lambda t, p: t.svc.custody_log(p, t.rec.id)),
+    "verify_custody_chain": (Permission.CUSTODY_VERIFY, lambda t, p: t.svc.verify_custody_chain(p, t.rec.id)),
+    "verify_audit_chain": (Permission.AUDIT_VERIFY, lambda t, p: t.svc.verify_audit_chain(p)),
+    "list_cases": (Permission.CASE_READ, lambda t, p: t.svc.list_cases(p)),
+    "get_case": (Permission.CASE_READ, lambda t, p: t.svc.get_case(p, t.case.id)),
+    "list_evidence": (Permission.CASE_READ, lambda t, p: t.svc.list_evidence(p, t.case.id)),
+    "get_evidence": (Permission.CASE_READ, lambda t, p: t.svc.get_evidence(p, t.rec.id)),
+    "grant_case_access": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.grant_case_access(p, t.case.id, "u-new")),
+    "revoke_case_access": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.revoke_case_access(p, t.case.id, "u-new")),
+    "case_members": (Permission.CASE_ACCESS_MANAGE, lambda t, p: t.svc.case_members(p, t.case.id)),
+    "run_analysis": (Permission.ANALYSIS_RUN, lambda t, p: t.svc.run_analysis(p, t.rec.id, "exiftool")),
+    "submit_analysis": (Permission.ANALYSIS_RUN, lambda t, p: t.svc.submit_analysis(p, t.rec.id, "exiftool")),
+    "get_job": (Permission.ANALYSIS_READ, lambda t, p: t.svc.get_job(p, t.job.job.id)),
+    "get_job_events": (Permission.ANALYSIS_READ, lambda t, p: t.svc.get_job_events(p, t.job.job.id)),
+    "list_jobs": (Permission.ANALYSIS_READ, lambda t, p: t.svc.list_jobs(p, t.rec.id)),
+    "cancel_job": (Permission.ANALYSIS_RUN, lambda t, p: t.svc.cancel_job(p, t.job.job.id)),
+    "list_runs": (Permission.ANALYSIS_READ, lambda t, p: t.svc.list_runs(p, t.rec.id)),
+    "get_observations": (Permission.ANALYSIS_READ, lambda t, p: t.svc.get_observations(p, t.run.id)),
+    "create_finding": (Permission.FINDING_CREATE, lambda t, p: t.svc.create_finding(p, t.case.id, "t", "d", "hypothesis")),
+    "review_finding": (Permission.FINDING_REVIEW, lambda t, p: t.svc.review_finding(p, t.finding.id, "confirmed")),
+    "list_findings": (Permission.FINDING_READ, lambda t, p: t.svc.list_findings(p, t.case.id)),
+    "generate_report": (Permission.REPORT_GENERATE, lambda t, p: t.svc.generate_report(p, t.case.id)),
+    "get_report": (Permission.REPORT_READ, lambda t, p: t.svc.get_report(p, t.report.id)),
+    "list_reports": (Permission.REPORT_READ, lambda t, p: t.svc.list_reports(p, t.case.id)),
+    "render_report_pdf": (Permission.REPORT_READ, lambda t, p: t.svc.render_report_pdf(p, t.report.id)),
+    "request_graph": (Permission.GRAPH_REQUEST, lambda t, p: t.svc.request_graph(p, t.case.id)),
+    "graph_request_status": (Permission.GRAPH_READ, lambda t, p: t.svc.graph_request_status(p, t.greq["request"].id)),
+    "list_graph_runs": (Permission.GRAPH_READ, lambda t, p: t.svc.list_graph_runs(p, t.case.id)),
+    "list_artifacts": (Permission.GRAPH_READ, lambda t, p: t.svc.list_artifacts(p, t.case.id)),
+    "get_artifact": (Permission.GRAPH_READ, lambda t, p: t.svc.get_artifact(p, "no-such-artifact")),
+    "artifact_provenance": (Permission.GRAPH_READ, lambda t, p: t.svc.artifact_provenance(p, "no-such-artifact")),
+    "graph_freshness": (Permission.GRAPH_READ, lambda t, p: t.svc.graph_freshness(p, t.case.id)),
+    "get_memberships": (Permission.GRAPH_READ, lambda t, p: t.svc.get_memberships(p, t.case.id)),
+    "list_entities": (Permission.GRAPH_READ, lambda t, p: t.svc.list_entities(p, t.case.id)),
+    "get_entity": (Permission.GRAPH_READ, lambda t, p: t.svc.get_entity(p, "no-such-entity")),
+    "list_relationships": (Permission.GRAPH_READ, lambda t, p: t.svc.list_relationships(p, t.case.id)),
+    "get_relationship": (Permission.GRAPH_READ, lambda t, p: t.svc.get_relationship(p, "no-such-relationship")),
+    "graph_timeline": (Permission.GRAPH_READ, lambda t, p: t.svc.graph_timeline(p, t.case.id)),
+    "engine_list_agents": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_list_agents(p)),
+    "engine_list_tools": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_list_tools(p)),
+    "engine_tool_status": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_tool_status(p, "evidence.verify")),
+    "submit_engine_request": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.submit_engine_request(
+        p, t.case.id, {"tasks": [{"node": "d", "capability": "evidence.describe", "inputs": {"evidence_id": t.rec.id}}], "evidence_ids": [t.rec.id]})),
+    "submit_investigation": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.submit_investigation(p, t.case.id, [t.rec.id])),
+    "get_engine_request": (Permission.ENGINE_READ, lambda t, p: t.svc.get_engine_request(p, t.ereq["id"])),
+    "list_engine_requests": (Permission.ENGINE_READ, lambda t, p: t.svc.list_engine_requests(p, t.case.id)),
+    "review_engine_finding": (Permission.FINDING_REVIEW, lambda t, p: t.svc.review_engine_finding(p, t.ereq["id"], "0" * 24, "confirmed")),
+    "engine_finding_reviews": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_finding_reviews(p, t.ereq["id"])),
+    "engine_report": (Permission.ENGINE_READ, lambda t, p: t.svc.engine_report(p, t.ereq["id"])),
+    "get_engine_task": (Permission.ENGINE_READ, lambda t, p: t.svc.get_engine_task(p, t.ereq["tasks"][0]["id"])),
+    "engine_run_pending": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.engine_run_pending(p, 1)),
+    "engine_serve": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.engine_serve(p, _set_event(), drain_s=0.1)),
+    "cancel_engine_request": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.cancel_engine_request(p, t.ereq["id"])),
+    "create_user": (Permission.USER_MANAGE, lambda t, p: t.svc.create_user(p, "someone.new", "long enough pass", "examiner")),
+    "list_users": (Permission.USER_MANAGE, lambda t, p: t.svc.list_users(p)),
+    "set_user_role": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_role(p, "u-other", "examiner")),
+    "set_user_disabled": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_disabled(p, "u-other", True)),
+    "revoke_user_sessions": (Permission.USER_MANAGE, lambda t, p: t.svc.revoke_user_sessions(p, "u-other")),
+    "reset_user_password": (Permission.USER_MANAGE, lambda t, p: t.svc.reset_user_password(p, "u-other", "long enough pass")),
+    "change_password": (Permission.SELF_SERVICE, lambda t, p: t.svc.change_password(p, "old", "long enough pass")),
+    "logout": (Permission.SELF_SERVICE, lambda t, p: t.svc.logout(p)),
+    "whoami": (Permission.SELF_SERVICE, lambda t, p: t.svc.whoami(p)),
+    "list_case_states": (Permission.CASE_READ, lambda t, p: t.svc.list_case_states(p)),
+    "get_case_state": (Permission.CASE_READ, lambda t, p: t.svc.get_case_state(p, t.case.id)),
+    "update_case": (Permission.CASE_UPDATE, lambda t, p: t.svc.update_case(p, t.case.id, status="in_progress")),
+    "case_activity": (Permission.CASE_READ, lambda t, p: t.svc.case_activity(p, t.case.id)),
+    "dashboard": (Permission.CASE_READ, lambda t, p: t.svc.dashboard(p)),
+    "list_audit_events": (Permission.AUDIT_READ, lambda t, p: t.svc.list_audit_events(p)),
+}
+# run_analysis needs a real tool and a supported file; for it the "allowed" check is only that AUTHORIZATION passes
+# (the synthetic .bin evidence is rejected as an unsupported type, which proves the call got past the gate).
+# Account methods need the password/session authenticator; the dev authenticator has no accounts, so for those the
+# allowed check is that AUTHORIZATION passes (ValidationError "no account management"). Their real behaviour is
+# tested in tests/security/test_authentication.py.
+UNKNOWN_ID_OPS = {"get_artifact", "artifact_provenance", "get_entity", "get_relationship"}
+SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_user_role", "set_user_disabled",
+                "revoke_user_sessions", "reset_user_password", "change_password", "logout",
+                "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding"}
+# the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
+EXPECTED = {
+    "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
+                 "list_cases", "get_case", "list_evidence", "get_evidence", "grant_case_access", "revoke_case_access", "case_members",
+                 "run_analysis", "submit_analysis", "get_job", "get_job_events", "list_jobs", "cancel_job", "list_runs", "get_observations", "create_finding", "review_finding", "list_findings",
+                 "generate_report", "get_report", "list_reports", "render_report_pdf", "change_password", "logout",
+                 "whoami", "request_graph", "graph_request_status", "list_graph_runs", "list_artifacts", "get_artifact",
+                 "artifact_provenance", "graph_freshness", "get_memberships", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline",
+                 "engine_list_agents", "engine_list_tools", "engine_tool_status", "submit_engine_request", "submit_investigation", "get_engine_request",
+                 "list_engine_requests", "engine_report", "review_engine_finding", "engine_finding_reviews", "get_engine_task", "cancel_engine_request", "engine_run_pending", "engine_serve",
+                 "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard"},
+    "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
+              "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
+              "revoke_case_access", "case_members", "list_audit_events"},
+    "norole": set(),
+}
+
+
+class AuthzBase(ServiceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.rec, self.src_file, _ = self.ingest()
+        # Fixtures for authorization tests only: a run + observation written straight to the repository (no tool is
+        # executed and nothing here is presented as an analysis result), a finding by examiner2 and a real report.
+        from argus_core.models import AnalysisRun, Observation
+        t = "2026-01-01T00:10:00.000001+00:00"
+        self.run = AnalysisRun("run-authz", self.case.id, self.rec.id, "exiftool", "0", "/x", "1", "completed",
+                               self.examiner.actor_id, t, t, self.rec.sha256, self.rec.sha256, [], 0, {}, {}, "", "",
+                               None, 1, False)
+        self.svc.repo.record_analysis(self.run, [Observation("obs-authz", "run-authz", self.case.id, self.rec.id,
+                                                             "metadata", "k", '"v"', t)])
+        self.job = self.svc.submit_analysis(self.examiner, self.rec.id, "exiftool")
+        self.finding = self.svc.create_finding(self.examiner2, self.case.id, "authz finding", "d", "observation",
+                                               ["obs-authz"])
+        self.report = self.svc.generate_report(self.examiner, self.case.id)
+        self.greq = self.svc.request_graph(self.examiner, self.case.id)
+        self.ereq = self.svc.submit_engine_request(self.examiner, self.case.id, {
+            "tasks": [{"node": "d", "capability": "evidence.describe", "inputs": {"evidence_id": self.rec.id}}], "evidence_ids": [self.rec.id]})
+        self.norole = self.auth.authenticate({"username": "norole"})
+        self.who = {"examiner": self.examiner, "admin": self.admin, "norole": self.norole}
+
+    def audit(self):
+        return [e.payload for e in self.svc.repo.audit_chain()]
+
+
+class AllowAndDenyMatrix(AuthzBase):
+    def test_every_operation_for_every_role(self):
+        self.assertEqual(set(OPS), set(m for m, f in inspect.getmembers(EvidenceService, inspect.isfunction)
+                                       if hasattr(f, "__required_permission__")))
+        for role, allowed in EXPECTED.items():
+            for op, (perm, call) in OPS.items():
+                with self.subTest(role=role, op=op):
+                    if op in allowed:
+                        if op in SOFT_ALLOWED:
+                            try:
+                                call(self, self.who[role])
+                            except (ValidationError, ToolUnavailableError, NotFoundError):
+                                pass
+                            except AuthorizationError as exc:
+                                # by-id graph reads of an id that does not exist: the examiner passes the ROLE gate and then gets the
+                                # deliberately uniform "access denied" (no oracle for unknown vs foreign ids); a role failure would say
+                                # "permission denied: ..." instead.
+                                if op not in UNKNOWN_ID_OPS or str(exc) != "access denied":
+                                    raise
+                        else:
+                            call(self, self.who[role])
+                    else:
+                        before = len(self.audit())
+                        with self.assertRaises(AuthorizationError):
+                            call(self, self.who[role])
+                        last = self.audit()[before:]
+                        self.assertEqual([e["action"] for e in last], ["authz_denied"])
+                        self.assertEqual(last[0]["actor"], self.who[role].actor_id)
+                        self.assertEqual(last[0]["details"]["permission"], perm.value)
+
+    def test_registry_matches_policy_expectations(self):
+        # EXPECTED (written by hand) and the real policy must agree for every role/operation pair.
+        for role, allowed in EXPECTED.items():
+            p = self.who[role]
+            self.assertEqual({op for op, (perm, _) in OPS.items() if p.can(perm)}, allowed, role)
+
+    def test_denied_operations_have_no_side_effects(self):
+        custody_before = len(self.svc.custody_log(self.examiner, self.rec.id))
+        evidence_dirs = sorted(p.name for p in self.svc.store.objects.iterdir())
+        for role in ("admin", "norole"):
+            with self.assertRaises(AuthorizationError):
+                self.svc.ingest(self.who[role], self.case.id, self.src_file)
+            with self.assertRaises(AuthorizationError):
+                self.svc.open_for_analysis(self.who[role], self.rec.id, "x") if role == "norole" \
+                    else self.svc.create_case(self.who[role], "nope")
+        with self.assertRaises(AuthorizationError):
+            self.svc.verify(self.norole, self.rec.id)
+        self.assertEqual(len(self.svc.custody_log(self.examiner, self.rec.id)), custody_before)
+        self.assertEqual(sorted(p.name for p in self.svc.store.objects.iterdir()), evidence_dirs)
+        self.assertEqual(list(self.svc.store.incoming.iterdir()), [])
+        self.assertNotIn("analysis_access_granted", [e["action"] for e in self.audit()])
+
+    def test_admin_cannot_obtain_evidence_path(self):
+        with self.assertRaises(AuthorizationError):
+            self.svc.open_for_analysis(self.admin, self.rec.id, "admin tries")
+
+    def test_audit_chain_and_anchors_remain_valid_after_denials(self):
+        with self.assertRaises(AuthorizationError):
+            self.svc.create_case(self.admin, "nope")
+        self.assertTrue(self.svc.verify_audit_chain(self.admin).ok)
+
+
+class AuditIdentity(AuthzBase):
+    def test_actor_is_derived_from_principal_for_every_audit_and_custody_entry(self):
+        self.svc.verify(self.examiner2, self.rec.id)
+        self.svc.open_for_analysis(self.examiner, self.rec.id, "test")
+        with self.assertRaises(AuthorizationError):
+            self.svc.create_case(self.admin, "denied")
+        valid = {p.actor_id for p in (self.examiner, self.examiner2, self.admin)}
+        for e in self.audit():
+            self.assertIn(e["actor"], valid)
+        for ev in self.svc.custody_log(self.examiner, self.rec.id):
+            self.assertIn(ev.actor, valid)
+        self.assertEqual(self.svc.custody_log(self.examiner, self.rec.id)[0].actor, self.examiner.actor_id)
+        self.assertIn(self.examiner2.actor_id, [e.actor for e in self.svc.custody_log(self.examiner, self.rec.id)])
+
+    def test_methods_have_no_caller_supplied_actor_parameter(self):
+        for name in OPS:
+            params = inspect.signature(getattr(EvidenceService, name)).parameters
+            self.assertNotIn("actor", params, name)
+            self.assertEqual(list(params)[:2], ["self", "principal"], name)
+        with self.assertRaises(TypeError):
+            self.svc.verify(self.examiner, self.rec.id, actor="root")
+
+    def test_denial_target_is_sanitized_in_audit(self):
+        with self.assertRaises(AuthorizationError):
+            self.svc.ingest(self.admin, "evil\n" + "x" * 1000, self.src_file)
+        d = self.audit()[-1]
+        self.assertEqual(d["action"], "authz_denied")
+        self.assertLessEqual(len(d["object_id"]), 128)
+        self.assertNotIn("\n", d["object_id"])
+
+
+class AuthenticationFailures(AuthzBase):
+    def test_non_principals_are_rejected(self):
+        class Fake:  # duck-typed lookalike that claims every permission
+            roles = frozenset()
+            actor_id = "user:root"
+
+            def can(self, _):
+                return True
+        before = len(self.audit())
+        for forged in ("examiner1", None, {"username": "examiner1", "roles": ["examiner"]}, Fake(), 42):
+            with self.assertRaises(AuthenticationError):
+                self.svc.create_case(forged, "forged")
+            with self.assertRaises(AuthenticationError):
+                self.svc.verify_audit_chain(forged)
+        self.assertEqual(len(self.audit()), before)  # unauthenticated attempts have no identity to record
+
+    def test_principal_cannot_be_forged_through_the_constructor(self):
+        with self.assertRaises(AuthenticationError):
+            Principal("u-ex1", "examiner1", ["admin"], self.auth)
+
+    def test_principal_from_other_authenticator_rejected(self):
+        foreign = dev_auth().authenticate({"username": "examiner1"})
+        with self.assertRaises(AuthenticationError):
+            self.svc.create_case(foreign, "foreign")
+
+    def test_revoked_principal_loses_access_immediately(self):
+        self.svc.verify(self.examiner, self.rec.id)
+        self.auth.disable("examiner1")
+        with self.assertRaises(AuthenticationError):
+            self.svc.verify(self.examiner, self.rec.id)
+        with self.assertRaises(AuthenticationError):
+            self.svc.open_for_analysis(self.examiner, self.rec.id, "after revoke")
+
+    def test_service_requires_an_authenticator(self):
+        tmp = Path(tempfile.mkdtemp(prefix="argus-noauth-"))
+        try:
+            with self.assertRaises(AuthenticationError):
+                EvidenceService.open(tmp / "d", None)
+        finally:
+            force_remove(tmp)
+
+    def test_unconfigured_authenticator_blocks_everything(self):
+        tmp = Path(tempfile.mkdtemp(prefix="argus-unconf-"))
+        try:
+            svc = EvidenceService.open(tmp / "d", UnconfiguredAuthenticator())
+            with self.assertRaises(AuthenticationError):
+                svc.create_case(self.examiner, "x")  # a principal minted elsewhere is not current here
+            with self.assertRaises(AuthenticationError):
+                svc.verify_audit_chain(self.admin)
+        finally:
+            force_remove(tmp)
+
+
+class NoNetworkSurface(unittest.TestCase):
+    """Network access stays closed: the package contains no listener, server or HTTP stack (static check)."""
+    FORBIDDEN = {"socket", "socketserver", "http.server", "xmlrpc.server", "asyncio", "ssl", "flask", "fastapi",
+                 "uvicorn", "aiohttp", "starlette", "tornado", "gunicorn", "wsgiref", "urllib.request", "http.client"}
+
+    def test_no_network_modules_imported(self):
+        offenders = []
+        for f in (CORE / "argus_core").glob("*.py"):
+            for n in ast.walk(ast.parse(f.read_text())):
+                mods = [a.name for a in n.names] if isinstance(n, ast.Import) else \
+                    [n.module or ""] if isinstance(n, ast.ImportFrom) else []
+                for m in mods:
+                    if m in self.FORBIDDEN or m.split(".")[0] in self.FORBIDDEN - {"http.server", "xmlrpc.server",
+                                                                                   "urllib.request", "http.client"}:
+                        offenders.append((f.name, m))
+        self.assertEqual(offenders, [])
+
+    def test_config_has_no_bind_address(self):
+        self.assertFalse([f for f in Config.__dataclass_fields__ if f in ("host", "port", "bind", "listen")])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,478 @@
+{
+ "analysis": {
+  "enable_decoded_strings": true,
+  "enable_stack_strings": true,
+  "enable_static_strings": true,
+  "enable_tight_strings": true,
+  "functions": {
+   "analyzed_decoded_strings": 9,
+   "analyzed_stack_strings": 8,
+   "analyzed_tight_strings": 1,
+   "decoding_function_scores": {
+    "33558528": {
+     "score": 0.22,
+     "xrefs_to": 0
+    },
+    "33558880": {
+     "score": 0.44,
+     "xrefs_to": 0
+    },
+    "33558928": {
+     "score": 0.62,
+     "xrefs_to": 1
+    },
+    "33558976": {
+     "score": 0.914,
+     "xrefs_to": 1
+    },
+    "33559040": {
+     "score": 0.36,
+     "xrefs_to": 1
+    },
+    "33559104": {
+     "score": 0.771,
+     "xrefs_to": 1
+    },
+    "33559113": {
+     "score": 0.84,
+     "xrefs_to": 1
+    },
+    "33559144": {
+     "score": 0.705,
+     "xrefs_to": 1
+    },
+    "33559464": {
+     "score": 0.1,
+     "xrefs_to": 0
+    }
+   },
+   "discovered": 19,
+   "library": 0
+  }
+ },
+ "metadata": {
+  "file_path": "sample.bin",
+  "imagebase": 33554432,
+  "language": "unknown",
+  "language_selected": "",
+  "language_version": "version unknown",
+  "min_length": 6,
+  "runtime": {
+   "decoded_strings": 0.2202,
+   "find_features": 0.0018,
+   "language_strings": 0,
+   "stack_strings": 0.1576,
+   "start_date": "2026-12-04T15:05:08.353116Z",
+   "static_strings": 0.0008,
+   "tight_strings": 0.0215,
+   "total": 1.1356,
+   "vivisect": 0.7097
+  },
+  "version": "3.2.0"
+ },
+ "strings": {
+  "decoded_strings": [],
+  "language_strings": [],
+  "language_strings_missed": [],
+  "stack_strings": [],
+  "static_strings": [
+   {
+    "encoding": "ASCII",
+    "offset": 792,
+    "string": "/lib64/ld-linux-x86-64.so.2"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1350,
+    "string": "__stack_chk_fail"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1373,
+    "string": "socket"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1385,
+    "string": "__libc_start_main"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1403,
+    "string": "__cxa_finalize"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1418,
+    "string": "memset"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1431,
+    "string": "connect"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1439,
+    "string": "inet_pton"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1449,
+    "string": "libc.so.6"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1459,
+    "string": "GLIBC_2.4"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1469,
+    "string": "GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1481,
+    "string": "GLIBC_2.34"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1492,
+    "string": "_ITM_deregisterTMCloneTable"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1520,
+    "string": "__gmon_start__"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 1535,
+    "string": "_ITM_registerTMCloneTable"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 4913,
+    "string": "#0%71o&'H"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 4923,
+    "string": "!-&'&o/#H"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 8224,
+    "string": "http://198.51.100.23:8080/argus-fixture/gate"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 8269,
+    "string": "198.51.100.23"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 12304,
+    "string": "GCC: (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13457,
+    "string": "Scrt1.o"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13465,
+    "string": "__abi_tag"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13475,
+    "string": "crtstuff.c"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13486,
+    "string": "deregister_tm_clones"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13507,
+    "string": "__do_global_dtors_aux"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13529,
+    "string": "completed.0"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13541,
+    "string": "__do_global_dtors_aux_fini_array_entry"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13580,
+    "string": "frame_dummy"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13592,
+    "string": "__frame_dummy_init_array_entry"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13623,
+    "string": "fixture.c"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13637,
+    "string": "__FRAME_END__"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13651,
+    "string": "_DYNAMIC"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13660,
+    "string": "__GNU_EH_FRAME_HDR"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13679,
+    "string": "_GLOBAL_OFFSET_TABLE_"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13701,
+    "string": "__libc_start_main@GLIBC_2.34"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13730,
+    "string": "_ITM_deregisterTMCloneTable"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13758,
+    "string": "puts@GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13775,
+    "string": "_edata"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13788,
+    "string": "__stack_chk_fail@GLIBC_2.4"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13815,
+    "string": "htons@GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13833,
+    "string": "send@GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13854,
+    "string": "memset@GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13873,
+    "string": "close@GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13891,
+    "string": "__data_start"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13904,
+    "string": "__gmon_start__"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13919,
+    "string": "__dso_handle"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13932,
+    "string": "_IO_stdin_used"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13947,
+    "string": "inet_pton@GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13974,
+    "string": "__bss_start"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 13991,
+    "string": "connect@GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14011,
+    "string": "__TMC_END__"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14023,
+    "string": "_ITM_registerTMCloneTable"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14049,
+    "string": "__cxa_finalize@GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14082,
+    "string": "socket@GLIBC_2.2.5"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14102,
+    "string": ".symtab"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14110,
+    "string": ".strtab"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14118,
+    "string": ".shstrtab"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14128,
+    "string": ".interp"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14136,
+    "string": ".note.gnu.property"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14155,
+    "string": ".note.gnu.build-id"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14174,
+    "string": ".note.ABI-tag"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14188,
+    "string": ".gnu.hash"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14198,
+    "string": ".dynsym"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14206,
+    "string": ".dynstr"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14214,
+    "string": ".gnu.version"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14227,
+    "string": ".gnu.version_r"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14242,
+    "string": ".rela.dyn"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14252,
+    "string": ".rela.plt"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14268,
+    "string": ".plt.got"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14277,
+    "string": ".plt.sec"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14298,
+    "string": ".rodata"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14306,
+    "string": ".eh_frame_hdr"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14320,
+    "string": ".eh_frame"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14330,
+    "string": ".init_array"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14342,
+    "string": ".fini_array"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14354,
+    "string": ".dynamic"
+   },
+   {
+    "encoding": "ASCII",
+    "offset": 14374,
+    "string": ".comment"
+   }
+  ],
+  "tight_strings": [
+   {
+    "encoding": "ASCII",
+    "frame_offset": 32,
+    "function": 33559144,
+    "offset": 80,
+    "original_stack_pointer": 18446744072630828896,
+    "program_counter": 33559415,
+    "stack_pointer": 18446744072630828776,
+    "string": "argus-decoded-marker"
+   }
+  ]
+ }
+}

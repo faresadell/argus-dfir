@@ -1,0 +1,11 @@
+{
+ "keys": [
+  {
+   "fingerprint": "sha256:6c4a6c9b67364b508e847a14f76538217dc8f0c162fff9156effc0bb018361d7",
+   "id": "argus-release-sandbox-1",
+   "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAPlAHvzgqzO39dj3RrVtZoOaj8wN6Oz13VKiNXaMNgMw=\n-----END PUBLIC KEY-----\n"
+  }
+ ],
+ "revoked": [],
+ "schema": 1
+}

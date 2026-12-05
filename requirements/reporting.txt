@@ -1,0 +1,5 @@
+# PDF rendering of reports (argus_core.reporting.render_pdf). JSON reports need nothing beyond the stdlib.
+# Tested here with reportlab 5.0.1 (already installed; PyPI is blocked in the build environment, so this pin was
+# NOT installed from this file). reportlab is BSD-style licensed, but its wheel also ships GPL/Vera fonts ARGUS never loads: see docs/LICENSE_MATRIX.md.
+# Fonts: DejaVu Sans (/usr/share/fonts/truetype/dejavu) is used when present, otherwise Helvetica (Latin-1 only).
+reportlab>=5.0,<6

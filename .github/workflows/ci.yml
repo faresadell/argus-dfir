@@ -1,0 +1,261 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python — security, isolation, worker, graph, e2e, API lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt
+      - name: Environment-independent suites (must pass)
+        run: |
+          set -e
+          for d in security isolation worker graph e2e; do
+            echo "=== tests/$d"; python3 -I -m unittest discover -s "tests/$d" -p "test_*.py"
+          done
+          python3 -I -m unittest discover -s tests/api -p "test_api_case_lifecycle.py"
+          python3 -I -m unittest discover -s tests/api -p "test_api_security.py"
+          python3 -I -m unittest discover -s tests/integration -p "test_engine_sigma.py"
+          python3 -I -m unittest discover -s tests/integration -p "test_engine_flare.py"   # fixture parts; real-tool parts run in the flare-tools job
+
+  flare-tools:
+    # REAL capa and FLOSS (pinned versions, rules and signatures verified by tree hash) over a gcc-built synthetic executable.
+    # Gating: these tests must RUN here; a skip would mean the tools were not installed, so the job fails on any skip.
+    name: Malware tools — real capa and FLOSS through the engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt
+      - name: Install capa and FLOSS (own virtualenv, pinned)
+        run: scripts/install_flare_tools.sh "$RUNNER_TEMP/flare"
+      - name: Engine tests with the real tools
+        run: |
+          set -a; . "$RUNNER_TEMP/flare/argus-flare.env"; set +a
+          python3 scripts/check_tool_environment.py --require capa,floss
+          python3 -I -m unittest discover -s tests/integration -p "test_engine_flare.py" -v 2>&1 | tee flare.log
+          ! grep -E " \.\.\. skipped " flare.log
+
+  forensic-tools:
+    # The Sleuth Kit 4.14.0, qpdf 11.9.0 and ExifTool 13.59 built from pinned, hash-verified sources (scripts/build_forensic_tools.sh),
+    # then the tests that need the real tools. Gating: these tests must RUN here; the job fails on any skip.
+    # These binaries are built on the runner, so their hashes differ from the lock machine's: the release gate (env/rootfs.lock.json)
+    # is NOT run or loosened here. This job proves behaviour at the pinned versions, not the release environment.
+    name: Forensic tools — real TSK, qpdf and ExifTool at the pinned versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt
+          sudo apt-get update -q && sudo apt-get install -y -q cmake libjpeg-dev zlib1g-dev e2fsprogs
+      - name: Cache the pinned builds (keyed on the build script, which holds every pin)
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/argus-tools
+          key: forensic-tools-${{ runner.os }}-${{ hashFiles('scripts/build_forensic_tools.sh') }}
+      - name: Build TSK, qpdf and ExifTool from verified sources
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: PREFIX_ROOT="$RUNNER_TEMP/argus-tools" TOOLS="tsk qpdf exiftool" scripts/build_forensic_tools.sh
+      - name: Network namespaces for the worker path (runner environment only)
+        # The worker refuses to run a forensic tool without `unshare --net`, which a non-root user cannot do. A file capability on the
+        # ephemeral runner's unshare lets the tests stay NON-root (running as root hid three bugs). Confined engine runs set no_new_privs,
+        # which ignores file capabilities: they detect that and run without a namespace (Landlock + seccomp), as on such a production host.
+        run: sudo setcap cap_sys_admin+ep "$(command -v unshare)"
+      - name: Tests with the real tools (non-root)
+        run: |
+          set -eo pipefail
+          T="$RUNNER_TEMP/argus-tools"
+          export PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH"
+          [ "$(mmls -V | awk '{print $NF}')" = 4.14.0 ]; qpdf --version | head -1 | grep -qx "qpdf version 11.9.0"; [ "$(exiftool -ver)" = 13.59 ]
+          for p in test_sleuthkit_real.py test_mmls_real.py test_partition_real.py test_qpdf_real.py test_exiftool_adapter.py \
+                   test_engine_documents.py test_engine_forensics.py test_engine_deleted.py; do
+            echo "=== tests/integration/$p"; python3 -I -m unittest discover -s tests/integration -p "$p" -v 2>&1 | tee -a tools.log || rc=1
+          done
+          exit "${rc:-0}"                                                   # every file runs; the step fails if any failed
+      - name: Tests that need root (rootful runc worker boundary, loop-mounted kernel deletion)
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          T="$RUNNER_TEMP/argus-tools"
+          PY="$(command -v python3)"
+          run() { sudo env PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH" "$PY" -I -m unittest discover "$@" -v 2>&1 | tee -a tools.log; }
+          run -s tests/integration -p test_fls_states_real.py || rc=1
+          for p in test_worker_qpdf.py test_worker_sleuthkit.py test_worker_mmls.py; do echo "=== tests/isolation/$p"; run -s tests/isolation -p "$p" || rc=1; done
+          exit "${rc:-0}"
+      - name: No test may be skipped
+        if: success() || failure()
+        run: |
+          # One skip reason is allowed, by exact text: the recorded-mmls FIXTURE variant hands over to the real-TSK test when fls is installed.
+          ! grep -E " \.\.\. skipped " tools.log | grep -vF "skipped 'fls is installed: slot outcomes differ (covered by the real-TSK test)'"
+
+  image:
+    # Builds the production image (with capa/FLOSS) and checks it from the inside, under the same
+    # restrictions as the compose services: read-only root, all capabilities dropped, no-new-privileges, non-root user.
+    name: Production image — capa/FLOSS and verified isolation inside the container
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -f deploy/docker/Dockerfile.argus -t argus:ci .
+      - name: Runtime facts inside the image
+        run: |
+          set -euo pipefail
+          run() { docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=256m,mode=1777 --entrypoint "$@"; }
+          [ "$(run id argus:ci -u)" = 10001 ]
+          run /opt/argus-tools/flare/venv/bin/capa argus:ci --version
+          run /opt/argus-tools/flare/venv/bin/floss argus:ci --version
+      - name: Isolation probe inside the image (Landlock + seccomp must be verified, not assumed)
+        run: |
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=256m,mode=1777 \
+            --entrypoint python3 argus:ci /opt/argus/bin/isolation_probe.py
+
+  reference-validation:
+    # REAL data and REFERENCE implementations: the EVTX parser vs python-evtx and the Sigma evaluator vs pySigma, over EVTX-ATTACK-SAMPLES (real
+    # attack-simulation logs, GPL-3.0, fetched at a pinned commit and verified file by file against tests/fixtures/realdata, never committed) and
+    # SigmaHQ Windows rules (DRL-1.1, pinned commit, never committed). Oracles live in their own virtualenv. Gating: the job fails on any skip.
+    name: Reference validation — real event logs, python-evtx and pySigma
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      EVTX_COMMIT: 4ceed2f4706daf601c212a8f91c113dd85349a2c
+      SIGMA_COMMIT: 9688134317a26242bf6e3a1a047e2a4451fcd648
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements/dev.txt
+      - name: Reference oracles (own virtualenv, pinned)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ref"
+          "$RUNNER_TEMP/ref/bin/pip" install --disable-pip-version-check -r tests/tools/requirements-reference.txt
+      - name: Fetch datasets at pinned commits
+        run: |
+          for spec in "evtx https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES $EVTX_COMMIT" "sigma https://github.com/SigmaHQ/sigma $SIGMA_COMMIT"; do
+            set -- $spec
+            git init -q "$RUNNER_TEMP/$1" && git -C "$RUNNER_TEMP/$1" fetch -q --depth 1 "$2" "$3" && git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/$1" rev-parse HEAD)" = "$3"
+          done
+      - name: Real-data and reference tests
+        env:
+          ARGUS_EVTX_DATASET: ${{ runner.temp }}/evtx
+          ARGUS_REFERENCE_PYTHON: ${{ runner.temp }}/ref/bin/python
+          ARGUS_SIGMA_ORACLE_PYTHON: ${{ runner.temp }}/ref/bin/python
+          ARGUS_SIGMA_REFERENCE_RULES: ${{ runner.temp }}/sigma/rules/windows
+        run: |
+          { python3 -I -m unittest discover -s tests/integration -p "test_realdata_windows.py" -v &&
+            python3 -I -m unittest discover -s tests/integration -p "test_sigma_reference.py" -v; } 2>&1 | tee ref.log
+          ! grep -E " \.\.\. skipped " ref.log
+
+  portable-evidence:
+    # The portable evidence environment (env/portable/Dockerfile): the recorded tool versions built from pinned, checked upstream sources;
+    # then the capability tests rerun inside it (no network, read-only root) and the regenerated evidence compared with the committed files.
+    # A pass says the committed evidence REPRODUCES from public sources; it is not an attestation, and the release gate is not run here.
+    name: Portable evidence environment — rebuild and reproduce the committed evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image (every source is checked before use; the build fails unless each tool reports the recorded version)
+        run: scripts/portable_env.sh build
+      - name: Rerun the capability tests inside it and compare the outputs with the committed capabilities/
+        run: scripts/portable_env.sh repro
+
+  python-full:
+    # The complete suite, with TSK, qpdf and ExifTool at the pinned versions (same build script as the forensic-tools job, cached separately for 24.04).
+    # It reports results without gating merges. Its output lists every failure with its traceback, and every skip.
+    name: Python — full suite (informational; toolchain-dependent)
+    # Ubuntu 24.04: the release environment (env/rootfs.lock.json) is noble with e2fsprogs 1.47.0, the version the capability evidence
+    # records. On 26.04 (e2fsprogs 1.47.2) the release-gate tests correctly report tool drift, so they could never pass there.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: |
+          pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt -r requirements/api-test.txt -r requirements/postgres.txt
+          sudo apt-get update -q && sudo apt-get install -y -q cmake libjpeg-dev zlib1g-dev e2fsprogs
+      - name: Cache the pinned builds
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/argus-tools
+          key: forensic-tools-${{ runner.os }}-ubuntu-24.04-${{ hashFiles('scripts/build_forensic_tools.sh') }}   # its own build: 26.04 binaries need a newer glibc
+      - if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: PREFIX_ROOT="$RUNNER_TEMP/argus-tools" TOOLS="tsk qpdf exiftool" scripts/build_forensic_tools.sh
+      - name: Network namespaces for the non-root runner (as in the forensic-tools job; ephemeral runner, environment only)
+        run: sudo setcap cap_sys_admin+ep "$(command -v unshare)"
+      - run: |
+          T="$RUNNER_TEMP/argus-tools"
+          PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH" scripts/run_tests.sh
+
+  web:
+    name: Web console — typecheck, build, end-to-end against a real stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install Python dependencies
+        run: pip install -r requirements/dev.txt -r requirements/api.txt -r requirements/auth.txt
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Typecheck
+        working-directory: apps/web
+        run: npm run typecheck
+      - name: Production build
+        working-directory: apps/web
+        run: npm run build
+      - name: Install Playwright + Chromium
+        working-directory: apps/web
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: End-to-end
+        run: scripts/e2e_web.sh

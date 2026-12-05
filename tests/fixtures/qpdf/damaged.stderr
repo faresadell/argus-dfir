@@ -1,0 +1,6 @@
+WARNING: <dir>/damaged.pdf: file is damaged
+WARNING: <dir>/damaged.pdf: can't find startxref
+WARNING: <dir>/damaged.pdf: Attempting to reconstruct cross-reference table
+WARNING: <dir>/damaged.pdf (trailer, offset 461): parse error while reading object
+WARNING: <dir>/damaged.pdf (trailer, offset 461): unexpected EOF
+qpdf: <dir>/damaged.pdf: unable to find trailer dictionary while recovering damaged file

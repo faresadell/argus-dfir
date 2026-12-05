@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "argus-client"
+version = "0.1.0"
+description = "ARGUS DFIR engine client: submit investigation requests and read their status through the authenticated HTTP API"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+dependencies = []          # standard library only: no network library is pulled into argus_core, and nothing is fetched at install time
+
+[project.scripts]
+argus-engine = "argus_client.cli:main"
+argus-engine-submit = "argus_client.cli:main_submit"
+argus-engine-status = "argus_client.cli:main_status"
+argus-engine-investigate = "argus_client.cli:main_investigate"
+
+[tool.setuptools]
+packages = ["argus_client"]

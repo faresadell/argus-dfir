@@ -1,0 +1,193 @@
+{
+ "corpus": "REAL benign executables: Ubuntu 24.04.5 system binaries + Windows launchers vendored in pip (distlib, PSF/MIT-style licence). Never executed. Hashes are of the files measured here; a different OS image has different binaries.",
+ "tools": {
+  "capa": "10.0.0",
+  "capa_rules": "805f9eac",
+  "sigs": "85813ebc"
+ },
+ "measured": "2026-12-04",
+ "result_old_table": "9 of 24 analysed files carried at least one capa FINDING (false positives: all files are benign)",
+ "result_new_table": "0 of 24: the kept namespaces (malware-family, process injection, persistence, impact) fired on none",
+ "files": [
+  {
+   "path": "/usr/bin/cat",
+   "sha256": "0d5c6788b9e87eb2f6672ae7dd1fb1fc9e4d13b930d988f28e4c040ff5b79c19",
+   "capa_capabilities": 5,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/cp",
+   "sha256": "95cdd604fdf0a292e349d27d1a80170ca0913bd3bbd9d2c0fcfc6c8adaebe2f0",
+   "capa_capabilities": 14,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/mv",
+   "sha256": "c5ef5f09e99844e7c49049d78ed26e23ff0e8b65a04da9ac2d62164882b9945e",
+   "capa_capabilities": 14,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/rm",
+   "sha256": "78721a1709e77e74163f73067cef7049496463325adb300f4b7fd6155fca1c62",
+   "capa_capabilities": 8,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/tar",
+   "sha256": "3ee2c3c0b4dd9aacebfd2f0fbae44bad36348203acff78a44888dd58c05f811c",
+   "capa_capabilities": 19,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/sed",
+   "sha256": "23f70dd6496d75419823039e1cebf95a2fd0508c6dfec72ac2352f7e08391dd5",
+   "capa_capabilities": 10,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/grep",
+   "sha256": "20a35a4c18f2fe9e6305c1cbf866b9c0fcc3f957132ae66028c99ec353bb0a80",
+   "capa_capabilities": 14,
+   "namespaces_that_were_findings_under_the_old_table": [
+    "collection/credit-card"
+   ]
+  },
+  {
+   "path": "/usr/bin/find",
+   "sha256": "ac1ea1c5391de921aca1572f1bf25d03707beb3887b27c16a5b4948fd553941b",
+   "capa_capabilities": 17,
+   "namespaces_that_were_findings_under_the_old_table": [
+    "communication/c2/file-transfer"
+   ]
+  },
+  {
+   "path": "/usr/bin/xargs",
+   "sha256": "fa3818410ee7be85ca1484ce44e7c3043fb2d0b8402b42dcd9c3ffca78eb02fa",
+   "capa_capabilities": 8,
+   "namespaces_that_were_findings_under_the_old_table": [
+    "communication/c2/file-transfer"
+   ]
+  },
+  {
+   "path": "/usr/bin/sort",
+   "sha256": "0052ad741146f4c344e61a9606b37209df7113ae9d569c620d1640e176d982d3",
+   "capa_capabilities": 12,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/uniq",
+   "sha256": "d41e6d21d82a59878ce50fd5a8ec60d0ca33e107b52d6f633fa40bddb953a764",
+   "capa_capabilities": 3,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/wc",
+   "sha256": "9005273a966c875547a4317288bdd92e7b2aa49ad86bc9978121242106405e6b",
+   "capa_capabilities": 6,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/head",
+   "sha256": "2f990e7472d0c4dc6826c4afd827c61288d8a7f5e12debe8b116a99eeab7b83e",
+   "capa_capabilities": 4,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/tail",
+   "sha256": "03806be6481b4232405b9a16cb6d2a615977f12b2fd49fc6eabcefc6c6abbbdc",
+   "capa_capabilities": 6,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/curl",
+   "sha256": "1ccbd3dae948374ba8eef1ebda26c64b783ede50b463196e53666e0880bdac60",
+   "capa_capabilities": 14,
+   "namespaces_that_were_findings_under_the_old_table": [
+    "load-code/powershell/"
+   ]
+  },
+  {
+   "path": "/usr/bin/wget",
+   "sha256": "6e47207f7a759f371ff895817f4ec9bad9b6eae6be1cc30a091d6743293ef9f3",
+   "capa_capabilities": 32,
+   "namespaces_that_were_findings_under_the_old_table": [
+    "anti-analysis/anti-debugging/debugger-detection",
+    "anti-analysis/obfuscation/string/stackstring",
+    "collection/credit-card",
+    "load-code/powershell/",
+    "communication/c2/file-transfer"
+   ]
+  },
+  {
+   "path": "/usr/bin/openssl",
+   "sha256": "b4f547c0f16272d1cc7f870330a6f2c243710c335e7a99c734ff7a0c6fdb2503",
+   "capa_capabilities": 14,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/python3.13",
+   "sha256": "dc9c6efba6e3583b8a2570140928b5278d8d39858dfcfe3792ca39daba7e045f",
+   "capa_capabilities": 50,
+   "namespaces_that_were_findings_under_the_old_table": [
+    "anti-analysis/obfuscation/string/stackstring",
+    "collection/credit-card"
+   ]
+  },
+  {
+   "path": "/usr/bin/perl",
+   "sha256": "3c035de4fbf090969421d4d5d5ec06ad939e342e79351e4f817906ff7e7e8dc8",
+   "capa_capabilities": 34,
+   "namespaces_that_were_findings_under_the_old_table": [
+    "anti-analysis/anti-debugging/debugger-detection",
+    "collection/credit-card"
+   ]
+  },
+  {
+   "path": "/usr/bin/bash",
+   "sha256": "bc5945feb8bd26203ebfafea5ce1878bb2e32cb8fb50ab7ae395cfb1e1aaaef1",
+   "capa_capabilities": 26,
+   "namespaces_that_were_findings_under_the_old_table": [
+    "collection/credit-card"
+   ]
+  },
+  {
+   "path": "/usr/bin/dash",
+   "sha256": "86d31f6fb799e91fa21bad341484564510ca287703a16e9e46c53338776f4f42",
+   "capa_capabilities": 6,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/ls",
+   "sha256": "2726eb35864608ff34969fbf45ef4afcbba95eefed5ce5653c9c0124c4cd26cf",
+   "capa_capabilities": 11,
+   "namespaces_that_were_findings_under_the_old_table": [
+    "collection/credit-card"
+   ]
+  },
+  {
+   "path": "/usr/bin/gzip",
+   "sha256": "afea077ce127d4fa9ad410d3066ba2b54dea19c0b44f04adf56c72d5f7b7a9bb",
+   "capa_capabilities": 11,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "pip/_vendor/distlib/t64.exe (pip 26.2.2)",
+   "sha256": "81a618f21cb87db9076134e70388b6e9cb7c2106739011b6a51772d22cae06b7",
+   "capa_capabilities": 11,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "pip/_vendor/distlib/w64.exe (pip 26.2.2)",
+   "sha256": "7a319ffaba23a017d7b1e18ba726ba6c54c53d6446db55f92af53c279894f8ad",
+   "capa_capabilities": 11,
+   "namespaces_that_were_findings_under_the_old_table": []
+  },
+  {
+   "path": "/usr/bin/git",
+   "sha256": "eb54b535467e0975c1284d4c4d08eea779aeb248a5d34b02e2ee171382e22201",
+   "capa_capabilities": null,
+   "not_analysed": "killed by the run's CPU/memory limit (capa on a large binary); reported, not hidden"
+  }
+ ]
+}
