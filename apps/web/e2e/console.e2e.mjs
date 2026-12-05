@@ -190,6 +190,19 @@ try {
       await shot(page, "04-system");
     });
 
+    await step("admin creates a support bundle: shown in full with its SHA-256, no evidence or secrets", async () => {
+      await page.goto(`${BASE}/system`);
+      await page.getByRole("button", { name: "Create support bundle" }).click();
+      const pre = page.getByLabel("Support bundle contents");
+      await pre.waitFor({ timeout: 15000 });
+      const text = await pre.textContent();
+      if (!text.includes("argus-support-bundle/1")) throw new Error("bundle format marker missing");
+      if (/postgres(ql)?:\/\/|BEGIN [A-Z ]*PRIVATE KEY/.test(text)) throw new Error("bundle contains a credential-like value");
+      if (!/[0-9a-f]{64}/.test(await page.locator("code").first().textContent())) throw new Error("bundle SHA-256 not shown");
+      await page.getByRole("link", { name: "Download" }).waitFor({ timeout: 5000 });
+      await shot(page, "04a-support-bundle");
+    });
+
     await step("licence page shows the server's real licence state (development: no licence installed)", async () => {
       await page.goto(`${BASE}/license`);
       await page.getByText("Development mode").first().waitFor({ timeout: 15000 });

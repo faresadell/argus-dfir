@@ -75,6 +75,7 @@ class Permission(str, enum.Enum):
     ENDPOINT_MANAGE = "endpoint.manage"
     ENDPOINT_COLLECT = "endpoint.collect"
     COLLECTION_READ = "collection.read"          # collections are case content: examiners only
+    SUPPORT_BUNDLE = "support.bundle"           # diagnostics without evidence or case content: administrators only
     SELF_SERVICE = "account.self"
 
 
@@ -93,7 +94,7 @@ ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
                            Permission.AUDIT_VERIFY, Permission.AUDIT_READ, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
                            Permission.LICENSE_MANAGE, Permission.SELF_SERVICE, Permission.LEGAL_HOLD_READ, Permission.LEGAL_HOLD_MANAGE,
-                           Permission.RETENTION_MANAGE, Permission.ENDPOINT_READ, Permission.ENDPOINT_MANAGE}),
+                           Permission.RETENTION_MANAGE, Permission.ENDPOINT_READ, Permission.ENDPOINT_MANAGE, Permission.SUPPORT_BUNDLE}),
 })
 
 # Permissions an admin may use on ANY case (integrity oversight and access administration). Every other permission

@@ -43,6 +43,7 @@ rate limited per endpoint (`ARGUS_RATE_AGENT_PER_MIN`, default 600).
 | POST | `/v1/auth/oidc/callback` | none | Finish an OpenID Connect sign-in with the provider's code and state | rate:login |
 | GET | `/v1/license` | Bearer | Licence state, plan, entitlements and usage (verified offline; never phones home) | - |
 | POST | `/v1/license` | Bearer | Install a vendor-signed licence (admin); the signature is verified before it is recorded | - |
+| POST | `/v1/support-bundle` | Bearer | Diagnostics for the vendor without evidence, case content or secrets (admin; audited) | - |
 | GET | `/v1/playbooks` | Bearer | Incident playbooks with steps, approval requirements and file SHA-256 (examiners) | - |
 | GET | `/v1/incidents` | Bearer | Incidents in the caller's cases | - |
 | POST | `/v1/cases/{case_id}/incidents` | Bearer | Open an incident in a case (member; `incident.write`) | - |

@@ -157,6 +157,20 @@ class CliAuth(unittest.TestCase):
                               "--role", "examiner", session=root)
         self.assertEqual(rc, 5)  # no self-demotion/escalation
 
+    def test_support_bundle_admin_only_and_without_secrets(self):
+        self.setup_users()
+        rc, out, err = self.cli("support-bundle", session=self.sess("alice"))
+        self.assertEqual(rc, 5, err)                      # examiners are refused (authorization error)
+        self.assertIn("support.bundle", err)
+        rc, out, err = self.cli("support-bundle", session=self.sess("root.admin"))
+        self.assertEqual(rc, 0, err)
+        doc = json.loads(out)
+        self.assertEqual(doc["bundle"]["format"], "argus-support-bundle/1")
+        self.assertEqual(doc["bundle"]["usage"]["accounts"]["by_role"], {"admin": 1, "examiner": 2})
+        token = self.sess("root.admin").read_text().strip()
+        for value in ("alice", "bob", "root.admin", PW, token, str(self.tmp)):
+            self.assertNotIn(value, out)
+
     def test_passwd_flow(self):
         self.setup_users()
         a = self.sess("alice")

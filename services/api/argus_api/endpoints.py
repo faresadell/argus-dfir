@@ -421,6 +421,10 @@ def h_license_install(c: Ctx):
     return _one(S.LicenseStatusOut, c.svc.install_license(c.principal, c.body.document))
 
 
+def h_support_bundle(c: Ctx):
+    return _one(S.SupportBundleOut, c.svc.support_bundle(c.principal))
+
+
 def h_playbooks(c: Ctx):
     return _list(S.PlaybookOut, c.svc.list_playbooks(c.principal))
 
@@ -962,6 +966,8 @@ ENDPOINTS: list[Endpoint] = [
       h_license, response=S.LicenseStatusOut),
     E("POST", "/v1/license", "license_install", "Install a vendor-signed licence (admin); the signature is verified before it is recorded",
       "license", h_license_install, body=S.LicenseInstallIn, response=S.LicenseStatusOut),
+    E("POST", "/v1/support-bundle", "support_bundle", "Diagnostics for the vendor without evidence, case content or secrets (admin; audited)",
+      "license", h_support_bundle, response=S.SupportBundleOut),
     E("GET", "/v1/playbooks", "playbooks", "Incident response playbooks shipped with this build (reviewed data, with SHA-256)", "incidents", h_playbooks,
       response=S.PlaybookOut, is_list=True),
     E("GET", "/v1/incidents", "incidents_mine", "Incidents of every case the caller is a member of (response queue)", "incidents", h_incidents_mine,

@@ -793,6 +793,11 @@ class LicenseUsageOut(Out):
     max_cases: Optional[int] = None
 
 
+class SupportBundleOut(Out):
+    sha256: str
+    bundle: dict[str, Any]
+
+
 class LicenseStatusOut(Out):
     state: str
     writable: bool

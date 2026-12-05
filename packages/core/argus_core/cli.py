@@ -222,6 +222,7 @@ def main(argv=None) -> int:
     rp = sub.add_parser("report", parents=[common]); rp.add_argument("--case", required=True)
     rp.add_argument("--out", required=True, help="directory to write the report file(s) into")
     rp.add_argument("--format", choices=["json", "pdf", "both"], default="both")
+    sub.add_parser("support-bundle", parents=[common], help="diagnostics without evidence, case content or secrets (admin); JSON on stdout")
     # `engine-submit` / `engine-status` are HTTP-API clients that live in the standalone `argus-client` package (argus_core has no network stack);
     # they are handed over BEFORE the database or the service is touched. Install it with `pip install packages/client` (docs/spec/ENGINE.md).
     a = p.parse_args(argv)
@@ -354,6 +355,8 @@ def main(argv=None) -> int:
         elif a.cmd == "findings":
             _out([{"finding": dataclasses.asdict(x["finding"]), "status": x["status"],
                    "reviews": [dataclasses.asdict(r) for r in x["reviews"]]} for x in svc.list_findings(principal, a.case)])
+        elif a.cmd == "support-bundle":
+            _out(svc.support_bundle(principal))
         elif a.cmd == "report":
             rec = svc.generate_report(principal, a.case)
             out_dir = os.path.abspath(a.out)

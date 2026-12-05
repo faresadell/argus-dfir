@@ -24,6 +24,7 @@ from .service_retention import RetentionServiceMixin
 from .service_hunt import HuntServiceMixin
 from .service_fleet import FleetServiceMixin
 from .service_identity import IdentityServiceMixin
+from .service_support import SupportServiceMixin
 from .anchors import AnchorLog, analyze as analyze_anchors
 from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
@@ -65,7 +66,8 @@ def sanitize_filename(name: str) -> str:
 _DERIVED_LOCK = threading.Lock()
 
 
-class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMixin, FleetServiceMixin, IdentityServiceMixin):
+class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMixin, FleetServiceMixin, IdentityServiceMixin,
+                      SupportServiceMixin):
     def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
