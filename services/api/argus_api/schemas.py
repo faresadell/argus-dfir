@@ -984,3 +984,124 @@ class DisposalOut(Out):
 
 
 REQUEST_MODELS.extend([LegalHoldIn, DisposalRequestIn, DisposalDecisionIn])
+
+
+# ---- threat hunting (service_hunt.py; docs/THREAT_HUNTING.md) ---------------------------------------------------------------------------
+_ATTACK_ID = r"^T\d{4}(\.\d{3})?$"
+
+
+class IocSetIn(In):
+    name: str = Field(min_length=1, max_length=200)
+    format: Literal["csv", "stix", "misp"]
+    content: str = Field(min_length=1, max_length=5 * 1024 * 1024)
+
+
+class HuntCreateIn(In):
+    kind: Literal["library", "query", "ioc"]
+    title: str = Field(default="", max_length=200)
+    hypothesis: str = Field(default="", max_length=4000)
+    library_id: Optional[str] = Field(default=None, pattern=r"^[a-z0-9_]{3,64}$")
+    query: Optional[dict[str, Any]] = None
+    ioc_set_id: Optional[str] = Field(default=None, pattern=_ID128)
+    attack: Optional[list[str]] = Field(default=None, max_length=50)
+
+
+class HuntNoteIn(In):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class HuntConcludeIn(In):
+    conclusion: Literal["confirmed", "refuted", "inconclusive"]
+    note: str = Field(min_length=1, max_length=4000)
+
+
+class HuntReopenIn(In):
+    note: str = Field(min_length=1, max_length=4000)
+
+
+class HuntEscalateIn(In):
+    severity: Literal["low", "medium", "high", "critical"]
+    priority: Literal["p1", "p2", "p3", "p4"]
+    summary: str = Field(default="", max_length=4000)
+
+
+class LibraryHuntOut(Out):
+    id: str
+    version: str
+    title: str
+    hypothesis: str
+    attack: list[str]
+    requires: list[dict]
+    query: dict
+    false_positives: str
+    next_steps: str = ""
+    references: list[Any] = []
+    sha256: str
+
+
+class IocOut(Out):
+    type: str
+    value: str
+    note: str = ""
+
+
+class IocSetOut(Out):
+    id: str
+    case_id: str
+    name: str
+    format: str
+    source_sha256: str
+    created_by: str
+    created_at: str
+    ioc_count: Optional[int] = None
+    unsupported_count: Optional[int] = None
+    iocs: Optional[list[IocOut]] = None
+    unsupported: Optional[list[dict]] = None
+
+
+class HuntRunOut(Out):
+    id: str
+    hunt_id: str
+    case_id: str
+    status: Literal["matches", "no_matches", "no_data"]
+    match_count: int
+    examined: int
+    result: dict
+    actor: str
+    at: str
+
+
+class HuntNoteOut(Out):
+    text: str
+    actor: str
+    at: str
+
+
+class HuntOut(Out):
+    id: str
+    case_id: str
+    title: str
+    kind: str
+    hypothesis: str
+    definition: dict
+    attack: list[str]
+    created_by: str
+    created_at: str
+    state: Literal["open", "concluded"]
+    conclusion: Optional[str] = None
+    conclusion_note: Optional[str] = None
+    concluded_by: Optional[str] = None
+    concluded_at: Optional[str] = None
+    incident_id: Optional[str] = None
+    notes: list[HuntNoteOut]
+    run_count: int
+    last_run: Optional[HuntRunOut] = None
+
+
+class AttackCoverageOut(Out):
+    techniques: dict[str, dict]
+    hunts_run: int
+    note: str
+
+
+REQUEST_MODELS.extend([IocSetIn, HuntCreateIn, HuntNoteIn, HuntConcludeIn, HuntReopenIn, HuntEscalateIn])

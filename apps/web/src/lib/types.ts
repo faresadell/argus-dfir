@@ -385,3 +385,38 @@ export interface Incident {
   open_approvals: number; task_counts?: Record<string, number> | null; tasks?: IncidentTask[] | null;
 }
 export interface IncidentTimelineItem { at: string; actor: string; kind: string; text: string; ref: string }
+
+// ---- threat hunting (docs/THREAT_HUNTING.md) -------------------------------------------------------------------------------------
+export interface HuntCondition { field: string; op: string; value?: unknown; case?: "insensitive" }
+export interface HuntQuery { source: string; type: string; all?: HuntCondition[]; any?: HuntCondition[] }
+export interface LibraryHunt {
+  id: string; version: string; title: string; hypothesis: string; attack: string[]; requires: { source: string; type: string }[];
+  query: HuntQuery; false_positives: string; next_steps: string; sha256: string;
+}
+export interface IocSet {
+  id: string; case_id: string; name: string; format: string; source_sha256: string; created_by: string; created_at: string;
+  ioc_count?: number; unsupported_count?: number; iocs?: { type: string; value: string; note: string }[]; unsupported?: { entry: string; reason: string }[];
+}
+export interface HuntMatch {
+  source: string; type: string; ref: Record<string, string>; evidence_ids: string[]; time_utc?: string | null; summary: string;
+  assurance: "exact" | "text"; matched: { field: string; op?: string; ioc_type?: string; ioc?: string; observed: unknown }[];
+}
+export interface HuntCoverageItem { source: string; type: string; records: number }
+export interface HuntRunResult {
+  status: string; match_count: number; matches?: HuntMatch[]; truncated?: boolean; examined: number; iocs_matched?: number | null;
+  coverage: { present: HuntCoverageItem[]; missing: HuntCoverageItem[] }; inventory: Record<string, Record<string, number>>; notes: string;
+  engine_requests?: { request_id: string; status: string; requested_at: string }[]; artifacts_examined?: number;
+}
+export interface HuntRun {
+  id: string; hunt_id: string; case_id: string; status: "matches" | "no_matches" | "no_data"; match_count: number; examined: number;
+  result: HuntRunResult; actor: string; at: string;
+}
+export interface Hunt {
+  id: string; case_id: string; title: string; kind: "library" | "query" | "ioc"; hypothesis: string; definition: Record<string, unknown>;
+  attack: string[]; created_by: string; created_at: string; state: "open" | "concluded"; conclusion?: string | null; conclusion_note?: string | null;
+  concluded_by?: string | null; concluded_at?: string | null; incident_id?: string | null; notes: { text: string; actor: string; at: string }[];
+  run_count: number; last_run?: HuntRun | null;
+}
+export interface AttackCoverage {
+  techniques: Record<string, { hunts: { hunt_id: string; title: string; status: string }[]; findings: number }>; hunts_run: number; note: string;
+}

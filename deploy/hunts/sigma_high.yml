@@ -1,0 +1,19 @@
+id: sigma_high
+version: "1"
+title: High or critical Sigma detections
+hypothesis: Logged activity matches published detection logic of high severity.
+attack: [T1059]
+requires:
+  - {source: finding, type: sigma}
+query:
+  source: finding
+  type: sigma
+  all:
+    - {field: data.sigma_level, op: in, value: [high, critical]}
+false_positives: Each rule lists its own known false positives; a rule match is an indicator, not a verdict.
+next_steps: Review each match's records and the rule's false-positive notes.
+validation:
+  positive:
+    - {fields: {data: {sigma_level: high, sigma_title: Suspicious encoded PowerShell}}}
+  negative:
+    - {fields: {data: {sigma_level: low}}}

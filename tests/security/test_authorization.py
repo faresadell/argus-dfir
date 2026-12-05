@@ -119,6 +119,22 @@ OPS = {
     "get_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.get_disposal(p, "no-such-request")),
     "decide_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.decide_disposal(p, "no-such-request", "approve")),
     "execute_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.execute_disposal(p, "no-such-request")),
+    "hunt_library": (Permission.HUNT_READ, lambda t, p: t.svc.hunt_library(p)),
+    "import_ioc_set": (Permission.HUNT_WRITE, lambda t, p: t.svc.import_ioc_set(p, t.case.id, "set", "csv", "sha256," + "b" * 64)),
+    "list_ioc_sets": (Permission.HUNT_READ, lambda t, p: t.svc.list_ioc_sets(p, t.case.id)),
+    "get_ioc_set": (Permission.HUNT_READ, lambda t, p: t.svc.get_ioc_set(p, t.iocset["id"])),
+    "create_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.create_hunt(p, t.case.id, "", "library", library_id="sudo_use")),
+    "list_case_hunts": (Permission.HUNT_READ, lambda t, p: t.svc.list_case_hunts(p, t.case.id)),
+    "list_my_hunts": (Permission.HUNT_READ, lambda t, p: t.svc.list_my_hunts(p)),
+    "get_hunt": (Permission.HUNT_READ, lambda t, p: t.svc.get_hunt(p, t.hunt["id"])),
+    "run_hunt": (Permission.HUNT_RUN, lambda t, p: t.svc.run_hunt(p, t.hunt["id"])),
+    "list_hunt_runs": (Permission.HUNT_READ, lambda t, p: t.svc.list_hunt_runs(p, t.hunt["id"])),
+    "get_hunt_run": (Permission.HUNT_READ, lambda t, p: t.svc.get_hunt_run(p, t.hrun["id"])),
+    "add_hunt_note": (Permission.HUNT_WRITE, lambda t, p: t.svc.add_hunt_note(p, t.hunt["id"], "note")),
+    "conclude_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.conclude_hunt(p, t.hunt2["id"], "refuted", "no activity in covered data")),
+    "reopen_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.reopen_hunt(p, t.hunt2["id"], "new evidence")),
+    "escalate_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.escalate_hunt(p, t.hunt["id"], "high", "p2")),
+    "attack_coverage": (Permission.HUNT_READ, lambda t, p: t.svc.attack_coverage(p, t.case.id)),
 }
 # run_analysis needs a real tool and a supported file; for it the "allowed" check is only that AUTHORIZATION passes
 # (the synthetic .bin evidence is rejected as an unsupported type, which proves the call got past the gate).
@@ -130,7 +146,7 @@ SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_
                 "revoke_user_sessions", "reset_user_password", "change_password", "logout",
                 "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding",
                 "install_license", "update_incident", "apply_playbook", "decide_incident_task",
-                "request_disposal", "get_disposal", "decide_disposal", "execute_disposal"}
+                "request_disposal", "get_disposal", "decide_disposal", "execute_disposal", "conclude_hunt", "reopen_hunt", "escalate_hunt"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
@@ -144,7 +160,9 @@ EXPECTED = {
                  "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard", "license_status",
                  "list_playbooks", "list_my_incidents", "list_case_incidents", "get_incident", "incident_timeline", "incident_report",
                  "create_incident", "update_incident", "apply_playbook", "add_incident_task", "add_lesson", "update_incident_task",
-                 "decide_incident_task", "legal_hold"},
+                 "decide_incident_task", "legal_hold",
+                 "hunt_library", "import_ioc_set", "list_ioc_sets", "get_ioc_set", "create_hunt", "list_case_hunts", "list_my_hunts", "get_hunt",
+                 "run_hunt", "list_hunt_runs", "get_hunt_run", "add_hunt_note", "conclude_hunt", "reopen_hunt", "escalate_hunt", "attack_coverage"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
               "revoke_case_access", "case_members", "list_audit_events", "license_status", "install_license",
@@ -176,6 +194,11 @@ class AuthzBase(ServiceTestCase):
             "tasks": [{"node": "d", "capability": "evidence.describe", "inputs": {"evidence_id": self.rec.id}}], "evidence_ids": [self.rec.id]})
         self.incident = self.svc.create_incident(self.examiner, self.case.id, "authz incident", "ransomware", "high", "p2")
         self.itask = self.svc.apply_playbook(self.examiner, self.incident["id"], "ransomware")["tasks"][0]["id"]
+        self.iocset = self.svc.import_ioc_set(self.examiner, self.case.id, "authz set", "csv", "sha256," + "a" * 64)
+        self.hunt = self.svc.create_hunt(self.examiner, self.case.id, "", "library", library_id="log_cleared")
+        self.hunt2 = self.svc.create_hunt(self.examiner, self.case.id, "IOC sweep", "ioc", ioc_set_id=self.iocset["id"])
+        self.hrun = self.svc.run_hunt(self.examiner, self.hunt["id"])
+        self.svc.run_hunt(self.examiner, self.hunt2["id"])
         self.norole = self.auth.authenticate({"username": "norole"})
         self.who = {"examiner": self.examiner, "admin": self.admin, "norole": self.norole}
 

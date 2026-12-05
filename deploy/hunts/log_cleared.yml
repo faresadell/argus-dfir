@@ -1,0 +1,19 @@
+id: log_cleared
+version: "1"
+title: Windows event log cleared
+hypothesis: An actor cleared Windows event logs to remove traces of earlier activity.
+attack: [T1070.001]
+requires:
+  - {source: event, type: win.log_cleared}
+query:
+  source: event
+  type: win.log_cleared
+  all:
+    - {field: kind, op: eq, value: win.log_cleared}
+false_positives: Administrators clear logs during maintenance or troubleshooting; compare with change records.
+next_steps: Identify the account in the event, review activity just before the clear, and look for other anti-forensic steps.
+validation:
+  positive:
+    - {type: win.log_cleared, fields: {kind: win.log_cleared, data: {user: admin}}}
+  negative:
+    - {type: win.logon_success, fields: {kind: win.logon_success}}

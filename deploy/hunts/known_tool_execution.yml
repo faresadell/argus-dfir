@@ -1,0 +1,21 @@
+id: known_tool_execution
+version: "1"
+title: Execution of dual-use or offensive tools (Prefetch)
+hypothesis: Remote execution, credential dumping or exfiltration tools were run on the host.
+attack: [T1569.002, T1003, T1567]
+requires:
+  - {source: event, type: prefetch.run}
+query:
+  source: event
+  type: prefetch.run
+  all:
+    - {field: data.executable, op: in, case: insensitive,
+       value: [psexec.exe, psexesvc.exe, paexec.exe, mimikatz.exe, procdump.exe, procdump64.exe, rclone.exe, adfind.exe, nltest.exe,
+               wmic.exe, ntdsutil.exe, vssadmin.exe, megasync.exe, anydesk.exe, plink.exe]}
+false_positives: Administrators legitimately use several of these tools; names can be renamed, so absence proves nothing.
+next_steps: Check run counts and times, the user context, and hashes of the binaries if they were acquired.
+validation:
+  positive:
+    - {fields: {data: {executable: PSEXEC.EXE, run_count: 3}}}
+  negative:
+    - {fields: {data: {executable: NOTEPAD.EXE}}}

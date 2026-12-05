@@ -66,6 +66,75 @@ def _one(model, item):
     return model.model_validate(item).model_dump(mode="json")
 
 
+# ---- threat hunting -------------------------------------------------------------------------------------------------------------
+def h_hunt_library(c: Ctx):
+    return _list(S.LibraryHuntOut, c.svc.hunt_library(c.principal))
+
+
+def h_ioc_set_import(c: Ctx):
+    b = c.body
+    return _one(S.IocSetOut, c.svc.import_ioc_set(c.principal, c.params["case_id"], b.name, b.format, b.content))
+
+
+def h_ioc_sets(c: Ctx):
+    return _list(S.IocSetOut, c.svc.list_ioc_sets(c.principal, c.params["case_id"]))
+
+
+def h_ioc_set_get(c: Ctx):
+    return _one(S.IocSetOut, c.svc.get_ioc_set(c.principal, c.params["set_id"]))
+
+
+def h_hunt_create(c: Ctx):
+    b = c.body
+    return _one(S.HuntOut, c.svc.create_hunt(c.principal, c.params["case_id"], b.title, b.kind, b.hypothesis, library_id=b.library_id,
+                                             query=b.query, ioc_set_id=b.ioc_set_id, attack=b.attack))
+
+
+def h_hunts_case(c: Ctx):
+    return _list(S.HuntOut, c.svc.list_case_hunts(c.principal, c.params["case_id"]))
+
+
+def h_hunts_mine(c: Ctx):
+    return _list(S.HuntOut, c.svc.list_my_hunts(c.principal))
+
+
+def h_hunt_get(c: Ctx):
+    return _one(S.HuntOut, c.svc.get_hunt(c.principal, c.params["hunt_id"]))
+
+
+def h_hunt_run(c: Ctx):
+    return _one(S.HuntRunOut, c.svc.run_hunt(c.principal, c.params["hunt_id"]))
+
+
+def h_hunt_runs(c: Ctx):
+    return _list(S.HuntRunOut, c.svc.list_hunt_runs(c.principal, c.params["hunt_id"]))
+
+
+def h_hunt_run_get(c: Ctx):
+    return _one(S.HuntRunOut, c.svc.get_hunt_run(c.principal, c.params["run_id"]))
+
+
+def h_hunt_note(c: Ctx):
+    return _one(S.HuntOut, c.svc.add_hunt_note(c.principal, c.params["hunt_id"], c.body.text))
+
+
+def h_hunt_conclude(c: Ctx):
+    return _one(S.HuntOut, c.svc.conclude_hunt(c.principal, c.params["hunt_id"], c.body.conclusion, c.body.note))
+
+
+def h_hunt_reopen(c: Ctx):
+    return _one(S.HuntOut, c.svc.reopen_hunt(c.principal, c.params["hunt_id"], c.body.note))
+
+
+def h_hunt_escalate(c: Ctx):
+    b = c.body
+    return _one(S.HuntOut, c.svc.escalate_hunt(c.principal, c.params["hunt_id"], b.severity, b.priority, b.summary))
+
+
+def h_attack_coverage(c: Ctx):
+    return _one(S.AttackCoverageOut, c.svc.attack_coverage(c.principal, c.params["case_id"]))
+
+
 # ---- legal hold, retention, disposal ------------------------------------------------------------------------------------------------
 def h_retention(c: Ctx):
     return _one(S.RetentionOverviewOut, c.svc.retention_overview(c.principal))
@@ -759,6 +828,33 @@ ENDPOINTS: list[Endpoint] = [
     E("POST", "/v1/incident-tasks/{task_id}/decision", "incident_task_decision",
       "Approve or reject an action (two-person rule: never the requester)", "incidents", h_task_decision, body=S.TaskDecisionIn,
       response=S.IncidentTaskOut, rate="sensitive"),
+    E("GET", "/v1/hunt-library", "hunt_library", "Hunt library shipped with this build (validated hunts with ATT&CK ids and SHA-256)", "hunting",
+      h_hunt_library, response=S.LibraryHuntOut, is_list=True),
+    E("POST", "/v1/cases/{case_id}/ioc-sets", "ioc_set_import", "Import an IOC set (CSV, STIX 2.1 indicators, MISP event); unusable entries are listed",
+      "hunting", h_ioc_set_import, body=S.IocSetIn, status=201, response=S.IocSetOut, rate="sensitive"),
+    E("GET", "/v1/cases/{case_id}/ioc-sets", "ioc_sets", "IOC sets of a case", "hunting", h_ioc_sets, response=S.IocSetOut, is_list=True),
+    E("GET", "/v1/ioc-sets/{set_id}", "ioc_set_get", "An IOC set with its indicators and unsupported entries", "hunting", h_ioc_set_get,
+      response=S.IocSetOut),
+    E("POST", "/v1/cases/{case_id}/hunts", "hunt_create", "Create a hunt from the library, a query or an IOC set (definition fixed at creation)",
+      "hunting", h_hunt_create, body=S.HuntCreateIn, status=201, response=S.HuntOut),
+    E("GET", "/v1/cases/{case_id}/hunts", "hunts_case", "Hunts of a case", "hunting", h_hunts_case, response=S.HuntOut, is_list=True),
+    E("GET", "/v1/hunts", "hunts_mine", "Hunts of every case the caller is a member of", "hunting", h_hunts_mine, response=S.HuntOut, is_list=True),
+    E("GET", "/v1/hunts/{hunt_id}", "hunt_get", "A hunt: definition, state, notes and last run", "hunting", h_hunt_get, response=S.HuntOut),
+    E("POST", "/v1/hunts/{hunt_id}/runs", "hunt_run", "Run a hunt over the case's recorded data (no_data when the needed data is absent)",
+      "hunting", h_hunt_run, status=201, response=S.HuntRunOut, rate="sensitive"),
+    E("GET", "/v1/hunts/{hunt_id}/runs", "hunt_runs", "Runs of a hunt (summaries without matches)", "hunting", h_hunt_runs, response=S.HuntRunOut,
+      is_list=True),
+    E("GET", "/v1/hunt-runs/{run_id}", "hunt_run_get", "A hunt run with its matches, coverage and the data it examined", "hunting", h_hunt_run_get,
+      response=S.HuntRunOut),
+    E("POST", "/v1/hunts/{hunt_id}/notes", "hunt_note", "Add a note to a hunt", "hunting", h_hunt_note, body=S.HuntNoteIn, response=S.HuntOut),
+    E("POST", "/v1/hunts/{hunt_id}/conclude", "hunt_conclude", "Conclude a hunt (confirmed, refuted, inconclusive) with a rationale; needs a run",
+      "hunting", h_hunt_conclude, body=S.HuntConcludeIn, response=S.HuntOut),
+    E("POST", "/v1/hunts/{hunt_id}/reopen", "hunt_reopen", "Reopen a concluded hunt, with a reason", "hunting", h_hunt_reopen, body=S.HuntReopenIn,
+      response=S.HuntOut),
+    E("POST", "/v1/hunts/{hunt_id}/escalate", "hunt_escalate", "Open an incident (category hunt) from a hunt and link it", "hunting",
+      h_hunt_escalate, body=S.HuntEscalateIn, response=S.HuntOut, rate="sensitive"),
+    E("GET", "/v1/cases/{case_id}/attack-coverage", "attack_coverage", "ATT&CK techniques hunted or detected in a case (absence is not evidence)",
+      "hunting", h_attack_coverage, response=S.AttackCoverageOut),
     E("GET", "/v1/retention", "retention", "Retention policy and the retention status of every case (metadata only; admin)", "retention",
       h_retention, response=S.RetentionOverviewOut),
     E("GET", "/v1/cases/{case_id}/legal-hold", "legal_hold_get", "Legal hold state and its append-only history", "retention", h_legal_hold_get,

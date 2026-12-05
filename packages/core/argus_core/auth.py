@@ -68,6 +68,9 @@ class Permission(str, enum.Enum):
     LEGAL_HOLD_READ = "legal_hold.read"
     LEGAL_HOLD_MANAGE = "legal_hold.manage"
     RETENTION_MANAGE = "retention.manage"
+    HUNT_READ = "hunt.read"
+    HUNT_WRITE = "hunt.write"
+    HUNT_RUN = "hunt.run"
     SELF_SERVICE = "account.self"
 
 
@@ -80,7 +83,8 @@ ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
                               Permission.ANALYSIS_READ, Permission.FINDING_CREATE, Permission.FINDING_REVIEW,
                               Permission.FINDING_READ, Permission.REPORT_GENERATE, Permission.REPORT_READ, Permission.GRAPH_REQUEST,
                               Permission.GRAPH_READ, Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE,
-                              Permission.INCIDENT_READ, Permission.INCIDENT_WRITE, Permission.INCIDENT_APPROVE, Permission.LEGAL_HOLD_READ}),
+                              Permission.INCIDENT_READ, Permission.INCIDENT_WRITE, Permission.INCIDENT_APPROVE, Permission.LEGAL_HOLD_READ,
+                              Permission.HUNT_READ, Permission.HUNT_WRITE, Permission.HUNT_RUN}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
                            Permission.AUDIT_VERIFY, Permission.AUDIT_READ, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
                            Permission.LICENSE_MANAGE, Permission.SELF_SERVICE, Permission.LEGAL_HOLD_READ, Permission.LEGAL_HOLD_MANAGE,

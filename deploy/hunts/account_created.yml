@@ -1,0 +1,21 @@
+id: account_created
+version: "1"
+title: Local account created
+hypothesis: An actor created a local account for persistence or later access.
+attack: [T1136.001]
+requires:
+  - {source: event, type: win.account_created}
+  - {source: event, type: auth.user_created}
+query:
+  source: event
+  type: "*"
+  any:
+    - {field: kind, op: eq, value: win.account_created}
+    - {field: kind, op: eq, value: auth.user_created}
+false_positives: Provisioning by administrators or configuration management.
+next_steps: Confirm with the owner whether the account is authorised; review its logons.
+validation:
+  positive:
+    - {type: auth.user_created, fields: {kind: auth.user_created, data: {user: backup2}}}
+  negative:
+    - {type: auth.sudo, fields: {kind: auth.sudo}}

@@ -334,6 +334,31 @@ try {
       await shot(page, "13-report");
     });
 
+    await step("threat hunting: a library hunt matches recorded events; a hunt without its data says 'no data'", async () => {
+      const hunt = async (label) => {
+        await page.goto(`${BASE}/hunts`);
+        await page.getByRole("button", { name: "New hunt" }).click();
+        await page.getByLabel("Case", { exact: true }).selectOption({ label: "E2E-0001 Synthetic SSH intrusion" });
+        await page.getByLabel("Library hunt").selectOption({ label });
+        await page.getByRole("button", { name: "Create hunt" }).click();
+        await page.waitForURL(/\/hunts\/[^/]+$/, { timeout: 15000 });
+        await page.getByRole("button", { name: "Run hunt" }).click();
+        return page.locator("[data-run-status]").first();
+      };
+      const hit = await hunt("Local account created (T1136.001)");
+      await hit.waitFor({ timeout: 15000 });
+      expect(await hit.getAttribute("data-run-status") === "matches", `account_created: ${await hit.getAttribute("data-run-status")}`);
+      await page.getByText("account backdoor created").first().waitFor({ timeout: 10000 });
+      const huntId = page.url().split("/").pop();
+      const h = (await inPage(page, `${BASE}/api/v1/hunts/${huntId}`)).json;
+      expect(h.last_run.status === "matches" && h.last_run.match_count === 1, `api: ${h.last_run.status} ${h.last_run.match_count}`);
+      await shot(page, "13b-hunt");
+      const none = await hunt("Windows event log cleared (T1070.001)");
+      await none.waitFor({ timeout: 15000 });
+      expect(await none.getAttribute("data-run-status") === "no_data", `log_cleared: ${await none.getAttribute("data-run-status")}`);
+      await page.getByText("No data to hunt over").first().waitFor();
+    });
+
     // ---- Detections & behaviour: Sigma over a Windows event log and static analysis of an executable (SYNTHETIC evidence, real engine) ----
     for (const f of ["synthetic-sysmon.evtx", "synthetic-injector.exe"]) {
       await step(`ingest evidence ${f}`, async () => {

@@ -67,8 +67,8 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | Normalized artifacts, entities, relationships with provenance | V | `graph/` | Verified vs inferred edge labels need to be explicit (L6) |
 | Timeline (deterministic; undated items kept apart) | V | `graph/timeline.py`, `engine/timeline.py` | — |
 | Cross-evidence correlation (executable↔capture, etc.) | V | `engine/correlate.py` | — |
-| IOC enrichment / threat intel feeds | M | — | L3: offline STIX/CSV/MISP import; online lookups only with explicit opt-in |
-| ATT&CK mapping | P | capa and Sigma tags | A case-level ATT&CK matrix is missing (L3) |
+| IOC enrichment / threat intel feeds | P | offline STIX/CSV/MISP import (L3, `hunting.py`) | Online lookups are not built; they need an explicit opt-in and must never send evidence out |
+| ATT&CK mapping | V | capa and Sigma tags, hunt techniques, `/v1/cases/{id}/attack-coverage` | Matrix visual not built (table view) |
 
 ## 5. Incident response (pre-launch scope)
 
@@ -85,8 +85,18 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 
 ## 6. Threat hunting (pre-launch scope)
 
-Every row is **M**: hypothesis hunts, IOC hunts, behavioural hunts over normalized artifacts, ATT&CK mapping, saved queries, playbooks,
-execution status, coverage and missing data, detection validation, and the link to incidents. Built in L3.
+| Capability | Status | Where / evidence | Gap |
+|---|---|---|---|
+| Hypothesis hunts from a library: validated at load against positive and negative examples, SHA-256 recorded, definition copied at creation | V | `hunting.py`, `deploy/hunts/` (9 hunts), `service_hunt.py`, docs/THREAT_HUNTING.md, tests/unit/test_hunting.py | Library is small; it grows with L4/L5 data types |
+| Behavioural hunts: a bounded query language (12 operators, no regex, no code) over graph artefacts and engine findings, events and indicators | V | `validate_query`, `run_query` | Event coverage is the engine's recorded sample per evidence item, stated on every run |
+| IOC hunts: offline CSV, STIX 2.1 (simple equality patterns) and MISP import; unusable entries listed with reasons | V | `parse_iocs`, `run_iocs`, migration 0015 | Online enrichment is not built (needs an explicit opt-in design) |
+| Execution status, coverage and missing data: `no_data` is never reported as "no matches"; matches carry exact/text assurance | V | `execute`, `coverage`; web e2e step | — |
+| ATT&CK mapping and case-level coverage (hunts that ran plus Sigma/capa findings) | V | `attack_coverage`, `/v1/cases/{id}/attack-coverage` | A matrix visual is not built (table only) |
+| Saved hunts, runs, notes, conclusion with rationale, reopen; append-only and audited | V | tests/api/test_api_hunting.py, PG append-only test | — |
+| Link to incidents: escalation opens a `hunt` incident in the same case | V | `escalate_hunt` | — |
+| Detection validation | P | each library hunt carries its own validation examples; Sigma reference tests exist | No labelled corpus to measure hunt false positives/negatives (section 10) |
+| Licence gating (`threat_hunting` feature) and case scoping | V | tests/security/test_authorization.py, test_10 in tests/unit/test_hunting.py | — |
+| Console: hunts list, library, new hunt (library/query/IOC), run results with coverage, conclusion, escalation | V | apps/web `/hunts`, web e2e step | — |
 
 ## 7. Endpoint investigation and live response (pre-launch scope)
 
@@ -143,7 +153,7 @@ execution status, coverage and missing data, detection validation, and the link 
 | Playbook | Status | Gap |
 |---|---|---|
 | Ransomware, account compromise, malware, network intrusion, endpoint investigation, containment and recovery | V as response workflows (validation, approvals, closing, report tested through the API) | Steps that collect from endpoints or cloud become executable in L4/L5; until then they are guided manual steps, and the playbook says so |
-| Threat hunting | P | The playbook exists; hunt execution is L3 |
+| Threat hunting | V for hunts over recorded data (library, query and IOC hunts; web e2e) | Hunting across endpoints needs L4 collection; until then a hunt covers what was ingested and investigated, and every run says so |
 
 ## Build order (dependency-aware)
 

@@ -31,3 +31,5 @@ GRANT SELECT, INSERT ON license_installs TO argus_api;
 GRANT SELECT, INSERT ON incidents, incident_events, incident_tasks, incident_task_events TO argus_api;
 -- Legal hold, retention and disposal (migration 0014): append-only.
 GRANT SELECT, INSERT ON legal_holds, disposal_requests, disposal_events, evidence_disposals TO argus_api;
+-- Threat hunting (migration 0015): append-only.
+GRANT SELECT, INSERT ON ioc_sets, hunts, hunt_events, hunt_runs TO argus_api;

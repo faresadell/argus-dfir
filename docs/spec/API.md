@@ -45,6 +45,22 @@ and send the header itself.
 | GET | `/v1/incidents/{incident_id}/report` | Bearer | Incident report from recorded data (`format=json` or `html`; `X-Report-SHA256`) | - |
 | POST | `/v1/incident-tasks/{task_id}/events` | Bearer | Task status, note, link (same case only), approval request, execution, verification | - |
 | POST | `/v1/incident-tasks/{task_id}/decision` | Bearer | Approve or reject (with reason) a requested action; never the requester (`incident.approve`) | - |
+| GET | `/v1/hunt-library` | Bearer | Hunt library of this build: validated hunts with ATT&CK ids, required data and SHA-256 | - |
+| POST | `/v1/cases/{case_id}/ioc-sets` | Bearer | Import an IOC set (CSV, STIX 2.1 indicators, MISP event); unusable entries are listed with reasons | - |
+| GET | `/v1/cases/{case_id}/ioc-sets` | Bearer | IOC sets of a case | - |
+| GET | `/v1/ioc-sets/{set_id}` | Bearer | An IOC set with its indicators and unsupported entries | - |
+| POST | `/v1/cases/{case_id}/hunts` | Bearer | Create a hunt from the library, a query or an IOC set; the definition is fixed at creation | - |
+| GET | `/v1/cases/{case_id}/hunts` | Bearer | Hunts of a case | - |
+| GET | `/v1/hunts` | Bearer | Hunts of every case the caller is a member of | - |
+| GET | `/v1/hunts/{hunt_id}` | Bearer | A hunt: definition, state, notes and last run | - |
+| POST | `/v1/hunts/{hunt_id}/runs` | Bearer | Run over the case's recorded data; `no_data` when the needed data is absent | - |
+| GET | `/v1/hunts/{hunt_id}/runs` | Bearer | Runs of a hunt (summaries without matches) | - |
+| GET | `/v1/hunt-runs/{run_id}` | Bearer | A run with its matches, coverage and the data it examined | - |
+| POST | `/v1/hunts/{hunt_id}/notes` | Bearer | Add a note | - |
+| POST | `/v1/hunts/{hunt_id}/conclude` | Bearer | Conclude (confirmed, refuted, inconclusive) with a rationale; needs a recorded run | - |
+| POST | `/v1/hunts/{hunt_id}/reopen` | Bearer | Reopen a concluded hunt, with a reason | - |
+| POST | `/v1/hunts/{hunt_id}/escalate` | Bearer | Open an incident (category `hunt`) in the same case and link it | - |
+| GET | `/v1/cases/{case_id}/attack-coverage` | Bearer | ATT&CK techniques hunted or detected in a case (absence is not evidence) | - |
 | GET | `/v1/retention` | Bearer | Retention policy and every case's retention status, metadata only (admin) | - |
 | GET | `/v1/cases/{case_id}/legal-hold` | Bearer | Legal hold state and append-only history (members; admins) | - |
 | POST | `/v1/cases/{case_id}/legal-hold` | Bearer | Place or release a legal hold with a reason (admin) | - |

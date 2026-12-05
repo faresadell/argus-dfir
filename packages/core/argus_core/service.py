@@ -21,6 +21,7 @@ from . import licensing
 from .authz_gate import requires  # noqa: F401  (re-exported: service.requires)
 from .service_incident import IncidentServiceMixin
 from .service_retention import RetentionServiceMixin
+from .service_hunt import HuntServiceMixin
 from .anchors import AnchorLog, analyze as analyze_anchors
 from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
@@ -62,7 +63,7 @@ def sanitize_filename(name: str) -> str:
 _DERIVED_LOCK = threading.Lock()
 
 
-class EvidenceService(IncidentServiceMixin, RetentionServiceMixin):
+class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMixin):
     def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
@@ -120,7 +121,7 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin):
         return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
 
     _SCOPED = ("case", "evidence", "run", "finding", "report", "job", "graph_request", "artifact", "entity", "relationship",
-               "engine_request", "engine_task", "incident", "incident_task")
+               "engine_request", "engine_task", "incident", "incident_task", "hunt", "ioc_set", "hunt_run")
 
     def _case_of(self, kind: str, target: str) -> str:
         r = self.repo
@@ -152,6 +153,12 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin):
             return r.get_incident_row(target)["case_id"]
         if kind == "incident_task":
             return r.get_incident_row(r.get_incident_task_row(target)["incident_id"])["case_id"]
+        if kind == "hunt":
+            return r.get_hunt_row(target)["case_id"]
+        if kind == "ioc_set":
+            return r.get_ioc_set_row(target)["case_id"]
+        if kind == "hunt_run":
+            return r.get_hunt_run_row(target)["case_id"]
         raise ValidationError(f"unknown target kind {kind!r}")
 
     def _deny(self, principal, permission: Permission, target_kind, target, reason: str) -> None:

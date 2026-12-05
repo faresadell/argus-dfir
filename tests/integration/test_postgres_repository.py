@@ -224,7 +224,18 @@ class StatementsPrepareOnRealServer(unittest.TestCase):
                                             session=SessionRecord("a" * 64, "s", "t", "t2", 2)),
                      lambda: r.record_login(username_norm="x", subject_id=None, success=False, at="t", detail="u"),
                      lambda: r.recent_logins("alice", 5), lambda: r.get_session("a" * 64),
-                     lambda: r.revoke_session(token_hash="a" * 64, at="t", reason="logout", actor="a")):
+                     lambda: r.revoke_session(token_hash="a" * 64, at="t", reason="logout", actor="a"),
+                     # threat hunting (migration 0015)
+                     lambda: r.create_ioc_set({"id": "s1", "case_id": "c1", "name": "n", "format": "csv", "source_sha256": "a" * 64, "iocs": [],
+                                               "unsupported": [], "created_by": "u", "created_at": "t"}),
+                     lambda: r.get_ioc_set_row("s1"), lambda: r.ioc_sets_of_case("c1"),
+                     lambda: r.create_hunt({"id": "h1", "case_id": "c1", "title": "t", "kind": "query", "hypothesis": "", "definition": {},
+                                            "attack": [], "created_by": "u", "created_at": "t"}),
+                     lambda: r.get_hunt_row("h1"), lambda: r.hunts_of_cases(["c1", "c2"]),
+                     lambda: r.append_hunt_event("h1", "note", {"text": "x"}, "u", "t", "c1"), lambda: r.hunt_events("h1"),
+                     lambda: r.record_hunt_run({"id": "r1", "hunt_id": "h1", "case_id": "c1", "status": "no_data", "match_count": 0,
+                                                "examined": 0, "result": {}, "actor": "u", "at": "t"}),
+                     lambda: r.get_hunt_run_row("r1"), lambda: r.hunt_runs_of("h1"), lambda: r.latest_hunt_runs_of_case("c1")):
             try:
                 call()
             except Exception:  # noqa: BLE001 - NotFound on empty fake rows is expected; SQL was already captured

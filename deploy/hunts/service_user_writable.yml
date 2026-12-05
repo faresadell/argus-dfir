@@ -1,0 +1,19 @@
+id: service_user_writable
+version: "1"
+title: Service installed from a user-writable location
+hypothesis: Persistence was established with a service whose binary lives where ordinary users can write.
+attack: [T1543.003]
+requires:
+  - {source: finding, type: win_service_installed}
+query:
+  source: finding
+  type: win_service_installed
+  all:
+    - {field: data.user_writable_path, op: eq, value: true}
+false_positives: Some legitimate software installs services from ProgramData or user profiles.
+next_steps: Hash and analyse the service binary; check who installed it and when.
+validation:
+  positive:
+    - {fields: {data: {user_writable_path: true, image_path: 'C:\Users\Public\svc.exe'}}}
+  negative:
+    - {fields: {data: {user_writable_path: false, image_path: 'C:\Windows\System32\svchost.exe'}}}
