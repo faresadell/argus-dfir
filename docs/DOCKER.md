@@ -67,13 +67,9 @@ in front of it and set:
   `scripts/install_flare_tools.sh`, which pins the rules and signatures by commit and verifies them by tree hash. The image sets
   `ARGUS_CAPA_*` / `ARGUS_FLOSS_PATH`. Build with `--build-arg ARGUS_WITH_FLARE=0` to leave them out; the tools then show as unavailable.
   FLOSS emulation stays off unless you set `ARGUS_FLOSS_EMULATION=1` on the `runner` service. See [TOOL_ECOSYSTEM.md](TOOL_ECOSYSTEM.md).
-- The `forensic` build stage builds **The Sleuth Kit 4.14.0 (`fls`, `icat`, `mmls`), qpdf 11.9.0 and ExifTool 13.59** with
-  `scripts/build_forensic_tools.sh`. Sources are checked before use: release tarballs by sha256, ExifTool by commit and by the digest of its
-  `exiftool` script, which must equal the lock's. qpdf and TSK are linked statically. ExifTool needs the full `perl`, which the runtime stage
-  installs. The tools are at `/opt/argus-tools/forensic/bin`, on `PATH`. Build with `--build-arg ARGUS_WITH_FORENSIC_TOOLS=0` to leave them out;
-  the adapters then report them missing. These binaries are built in the image, so they are **not** the lock machine's files and do not
-  satisfy the release gate (see [RELEASE_ENVIRONMENT.md](RELEASE_ENVIRONMENT.md)). The CI job `image` builds the image and checks the
-  versions and the isolation probe inside it.
+- The image does **not** contain The Sleuth Kit, qpdf or ExifTool. In this stack those tools run only through the analyzer worker,
+  which is not included (see above), so shipping them here would add nothing the deployment uses. (A forensic stage was added on
+  2026-12-04 and removed the same day for that reason.)
 - `deploy/docker/Dockerfile.web`: multi-stage `node:22-alpine` build of `apps/web`; the runtime holds only the standalone server and static assets.
 - Building behind a TLS-intercepting proxy: pass its CA as a BuildKit secret. It is used only in the install steps and is never stored in a layer:
   `docker build --secret id=build_ca,src=/path/proxy-ca.pem -f deploy/docker/Dockerfile.argus -t argus:local .`

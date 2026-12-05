@@ -14,28 +14,6 @@ RUN --mount=type=secret,id=build_ca,required=false \
       PIP_NO_CACHE_DIR=1 /src/scripts/install_flare_tools.sh /opt/argus-tools/flare; \
     fi
 
-# --- Forensic tools (the full python image already has gcc, git, curl and the zlib/libjpeg -dev packages; cmake comes from PyPI, build stage only):
-# The Sleuth Kit 4.14.0, qpdf 11.9.0, ExifTool 13.59, built from pinned sources whose hashes the script checks
-# (release tarballs by sha256; ExifTool by commit, and its script must equal the lock's digest). Disable with --build-arg ARGUS_WITH_FORENSIC_TOOLS=0
-# (the adapters then report the tools missing; nothing is simulated). Built here, so the binaries are not the lock machine's: the release
-# gate is not satisfied by this image and is not loosened for it (docs/RELEASE_ENVIRONMENT.md).
-FROM python:3.13 AS forensic
-ARG ARGUS_WITH_FORENSIC_TOOLS=1
-COPY scripts/build_forensic_tools.sh /src/scripts/
-RUN --mount=type=secret,id=build_ca,required=false \
-    mkdir -p /opt/argus-tools/forensic; \
-    if [ "$ARGUS_WITH_FORENSIC_TOOLS" = "1" ]; then \
-      if [ -s /run/secrets/build_ca ]; then export CURL_CA_BUNDLE=/run/secrets/build_ca GIT_SSL_CAINFO=/run/secrets/build_ca PIP_CERT=/run/secrets/build_ca; fi; \
-      pip install --no-cache-dir cmake==3.31.6 \
-      && PREFIX_ROOT=/opt/argus-tools/build TOOLS="tsk qpdf exiftool" /src/scripts/build_forensic_tools.sh \
-      && mkdir -p /opt/argus-tools/forensic/bin \
-      && cp /opt/argus-tools/build/tsk-4.14.0/bin/fls /opt/argus-tools/build/tsk-4.14.0/bin/icat /opt/argus-tools/build/tsk-4.14.0/bin/mmls \
-            /opt/argus-tools/build/qpdf-11.9.0/bin/qpdf /opt/argus-tools/forensic/bin/ \
-      && cp -a /opt/argus-tools/build/exiftool-13.59 /opt/argus-tools/forensic/exiftool \
-      && ln -s ../exiftool/exiftool /opt/argus-tools/forensic/bin/exiftool \
-      && rm -rf /opt/argus-tools/build; \
-    fi
-
 FROM python:3.13-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements/ /tmp/requirements/
@@ -58,14 +36,8 @@ COPY services/runner services/runner
 COPY capabilities capabilities
 COPY deploy/sigma deploy/sigma
 COPY deploy/yara deploy/yara
-COPY deploy/docker/bootstrap.sh deploy/docker/healthcheck.py scripts/isolation_probe.py /opt/argus/bin/
+COPY deploy/docker/bootstrap.sh deploy/docker/healthcheck.py /opt/argus/bin/
 COPY --from=flare /opt/argus-tools/flare /opt/argus-tools/flare
-COPY --from=forensic /opt/argus-tools/forensic /opt/argus-tools/forensic
-# ExifTool needs the full perl (the slim image has only perl-base, which lacks modules such as Encode). qpdf and TSK are linked
-# statically against zlib/libjpeg/libtsk and need only libstdc++, which the base image has.
-RUN if [ -e /opt/argus-tools/forensic/bin/exiftool ]; then \
-      apt-get update -q && apt-get install -y -q --no-install-recommends perl && rm -rf /var/lib/apt/lists/*; fi
-ENV PATH=/opt/argus-tools/forensic/bin:$PATH
 ENV ARGUS_CAPA_PATH=/opt/argus-tools/flare/venv/bin/capa ARGUS_CAPA_RULES=/opt/argus-tools/flare/capa-rules \
     ARGUS_CAPA_SIGS=/opt/argus-tools/flare/capa-sigs ARGUS_FLOSS_PATH=/opt/argus-tools/flare/venv/bin/floss
 ENV PYTHONPATH=/opt/argus/packages/core:/opt/argus/packages/client:/opt/argus/services/api:/opt/argus/services/runner \

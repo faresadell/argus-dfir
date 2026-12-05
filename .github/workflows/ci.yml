@@ -86,43 +86,51 @@ jobs:
       - name: Build TSK, qpdf and ExifTool from verified sources
         if: steps.tools-cache.outputs.cache-hit != 'true'
         run: PREFIX_ROOT="$RUNNER_TEMP/argus-tools" TOOLS="tsk qpdf exiftool" scripts/build_forensic_tools.sh
-      - name: Tests with the real tools
+      - name: Network namespaces for the worker path (runner environment only)
+        # The worker refuses to run a forensic tool without `unshare --net`, which a non-root user cannot do. A file capability on the
+        # ephemeral runner's unshare lets the tests stay NON-root (running as root hid three bugs). Confined engine runs set no_new_privs,
+        # which ignores file capabilities: they detect that and run without a namespace (Landlock + seccomp), as on such a production host.
+        run: sudo setcap cap_sys_admin+ep "$(command -v unshare)"
+      - name: Tests with the real tools (non-root)
         run: |
           set -eo pipefail
           T="$RUNNER_TEMP/argus-tools"
           export PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH"
           [ "$(mmls -V | awk '{print $NF}')" = 4.14.0 ]; qpdf --version | head -1 | grep -qx "qpdf version 11.9.0"; [ "$(exiftool -ver)" = 13.59 ]
-          for p in test_sleuthkit_real.py test_mmls_real.py test_partition_real.py test_fls_states_real.py test_qpdf_real.py test_exiftool_adapter.py \
+          for p in test_sleuthkit_real.py test_mmls_real.py test_partition_real.py test_qpdf_real.py test_exiftool_adapter.py \
                    test_engine_documents.py test_engine_forensics.py test_engine_deleted.py; do
             echo "=== tests/integration/$p"; python3 -I -m unittest discover -s tests/integration -p "$p" -v 2>&1 | tee -a tools.log
           done
-          for p in test_worker_qpdf.py test_worker_sleuthkit.py test_worker_mmls.py; do
-            echo "=== tests/isolation/$p"; python3 -I -m unittest discover -s tests/isolation -p "$p" -v 2>&1 | tee -a tools.log
-          done
+      - name: Tests that need root (rootful runc worker boundary, loop-mounted kernel deletion)
+        run: |
+          set -eo pipefail
+          T="$RUNNER_TEMP/argus-tools"
+          PY="$(command -v python3)"
+          run() { sudo env PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH" "$PY" -I -m unittest discover "$@" -v 2>&1 | tee -a tools.log; }
+          run -s tests/integration -p test_fls_states_real.py
+          for p in test_worker_qpdf.py test_worker_sleuthkit.py test_worker_mmls.py; do echo "=== tests/isolation/$p"; run -s tests/isolation -p "$p"; done
+      - name: No test may be skipped
+        run: |
           # One skip reason is allowed, by exact text: the recorded-mmls FIXTURE variant hands over to the real-TSK test when fls is installed.
           ! grep -E " \.\.\. skipped " tools.log | grep -vF "skipped 'fls is installed: slot outcomes differ (covered by the real-TSK test)'"
 
   image:
-    # Builds the production image (with the pinned forensic tools and capa/FLOSS) and checks it from the inside, under the same
+    # Builds the production image (with capa/FLOSS) and checks it from the inside, under the same
     # restrictions as the compose services: read-only root, all capabilities dropped, no-new-privileges, non-root user.
-    name: Production image — pinned tools and verified isolation inside the container
+    name: Production image — capa/FLOSS and verified isolation inside the container
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Build
         run: docker build -f deploy/docker/Dockerfile.argus -t argus:ci .
-      - name: Pinned tool versions inside the image
+      - name: Runtime facts inside the image
         run: |
           set -euo pipefail
           run() { docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=256m,mode=1777 --entrypoint "$@"; }
-          [ "$(run mmls argus:ci -V | awk '{print $NF}')" = 4.14.0 ]
-          [ "$(run fls argus:ci -V | awk '{print $NF}')" = 4.14.0 ]
-          [ "$(run icat argus:ci -V | awk '{print $NF}')" = 4.14.0 ]
-          [ "$(run qpdf argus:ci --version | head -1)" = "qpdf version 11.9.0" ]
-          [ "$(run exiftool argus:ci -ver)" = 13.59 ]
-          run perl argus:ci -MEncode -MCompress::Zlib -MDigest::MD5 -e 'print "perl modules present\n"'
           [ "$(run id argus:ci -u)" = 10001 ]
+          run /opt/argus-tools/flare/venv/bin/capa argus:ci --version
+          run /opt/argus-tools/flare/venv/bin/floss argus:ci --version
       - name: Isolation probe inside the image (Landlock + seccomp must be verified, not assumed)
         run: |
           docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=256m,mode=1777 \

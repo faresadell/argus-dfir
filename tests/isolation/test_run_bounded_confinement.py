@@ -288,3 +288,44 @@ class ReadRootsNeverWiden(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetnsProbeMatchesTheConfinedRun(unittest.TestCase):
+    """Regression: the namespace probe ran `unshare --net` WITHOUT no_new_privs, while a confined run sets no_new_privs (Landlock, seccomp) before
+    exec'ing unshare. Where unshare works only through a file capability (a non-root host with `setcap cap_sys_admin+ep unshare`), the probe said
+    yes, the run recorded network_namespace=true, and then every confined tool failed to start. The probe must answer for the conditions of the run."""
+
+    @staticmethod
+    def _unshare_works(no_new_privs: bool) -> bool:
+        import shutil
+        import subprocess
+        u = shutil.which("unshare")
+        if u is None:
+            return False
+
+        def nnp():
+            if SB._libc().prctl(38, 1, 0, 0, 0) != 0:
+                raise OSError("prctl")
+        try:
+            return subprocess.run([u, "--net", "true"], capture_output=True, timeout=10, preexec_fn=nnp if no_new_privs else None).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def setUp(self):
+        SB._NET_OK.clear()
+        self.addCleanup(SB._NET_OK.clear)
+
+    def test_the_probe_answers_for_each_condition_separately(self):
+        self.assertEqual(SB.net_isolation_available(no_new_privs=True), self._unshare_works(True))
+        self.assertEqual(SB.net_isolation_available(no_new_privs=False), self._unshare_works(False))
+
+    def test_a_confined_run_uses_the_namespace_only_if_it_works_under_no_new_privs(self):
+        with mock.patch.object(SB, "net_isolation_available", side_effect=lambda no_new_privs=False: not no_new_privs) as probe:
+            with SB.private_run(b"x", "argus-t-", "in.bin") as pr:
+                r = SB.run_bounded([PY, "-I", "-c", "print(1)"], timeout_s=20, env_extra=pr.env, confine=pr.confinement(PY_TREE))
+        confined = r["isolation"]["filesystem"]["confined"] or r["isolation"].get("inet_sockets_denied_by_seccomp")
+        if not confined:
+            self.skipTest("neither Landlock nor seccomp available: no_new_privs is not set, nothing to check")
+        probe.assert_called_with(no_new_privs=True)
+        self.assertFalse(r["isolation"].get("network_namespace", False))
+        self.assertEqual(r["exit_code"], 0, r)

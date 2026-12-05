@@ -305,7 +305,7 @@ did not show the defect. Every earlier claim of EVTX analysis applied to synthet
   - Case activity filters engine steps on the server (bug fixed: the page looked empty after a second investigation).
   - The e2e covers the detections page with a synthetic EVTX file and executable, 33/33 passing.
 - **Pinned tools from verified sources.** TSK 4.14.0, qpdf 11.9.0 and ExifTool 13.59 are built by `scripts/build_forensic_tools.sh` (sha256 or
-  commit checked), in the CI job `forensic-tools` and in the production image (CI job `image`). With them, every environment-only failure in
+  commit checked) and used by the CI job `forensic-tools`. With them, every environment-only failure in
   TEST_FAILURES.md passes except the Debian setuptools quirk. These binaries are not the lock machine's: the release gate is unchanged, and
   a release still needs the owner key.
 - Details and the remaining environment-only failures: [TEST_FAILURES.md](TEST_FAILURES.md).

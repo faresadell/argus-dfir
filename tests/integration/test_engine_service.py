@@ -12,7 +12,8 @@ from argus_core.engine.runtime import EngineRunner  # noqa: E402
 from argus_core.errors import AuthenticationError, AuthorizationError, ValidationError  # noqa: E402
 from argus_core.hashchain import verify_chain  # noqa: E402
 
-QPDF = shutil.which("qpdf") is not None
+from argus_core.analysis.runner import network_isolation_available  # noqa: E402
+QPDF = shutil.which("qpdf") is not None and network_isolation_available()   # usable = on PATH and the worker can isolate it
 
 
 def evidence_tasks(ev, with_qpdf=False):
@@ -56,9 +57,9 @@ class DiscoveryAndRbac(EngineServiceBase):
         self.assertEqual({t["id"] for t in self.svc.engine_list_tools(self.examiner, "pdf.structure.inspect")}, {"analysis.qpdf"})
         self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.qpdf")["status"], "available" if QPDF else "missing_dependency")
         self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.exiftool")["status"],
-                         "available" if shutil.which("exiftool") else "missing_dependency")
+                         "available" if shutil.which("exiftool") and network_isolation_available() else "missing_dependency")
         # partition adapters are reported by their real probe: available only where mmls is actually installed
-        self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.sleuthkit_mmls")["status"], "available" if shutil.which("mmls") else "missing_dependency")
+        self.assertEqual(self.svc.engine_tool_status(self.examiner, "analysis.sleuthkit_mmls")["status"], "available" if shutil.which("mmls") and network_isolation_available() else "missing_dependency")
 
     def test_unauthenticated_and_unauthorised_roles_denied(self):
         for who in (self.admin, self.auth.authenticate({"username": "norole"})):
@@ -182,8 +183,8 @@ class RealExecution(EngineServiceBase):
         self.assertEqual({t["state"] for t in self.svc.repo.list_engine_tasks(view["id"])}, {"cancelled"})
 
     def test_missing_tool_is_rejected_not_faked(self):
-        if shutil.which("exiftool"):
-            self.skipTest("exiftool is installed here")
+        if shutil.which("exiftool") and network_isolation_available():
+            self.skipTest("exiftool is usable here")
         view = self.submit([{"node": "x", "capability": "file.metadata.extract", "inputs": {"evidence_id": self.rec.id}, "tools": ["analysis.exiftool"],
                              "permissions": ["analysis.run", "evidence.open_for_analysis"]}])
         done = self.run_it(view)

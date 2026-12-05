@@ -76,7 +76,8 @@ Keep `release.key` offline or in a hardware-backed store and back it up; if it i
   - ExifTool: git commit pinned; the `exiftool` script at that commit is byte-identical to the lock's (`tools.exiftool.sha256`), checked on every build.
     The rest of the ExifTool tree was not compared with the lock (the lock holds only a digest over the lock machine's layout).
 
-  The CI job `forensic-tools` builds them and runs the tool-dependent tests, failing on any skip. The production image has them too (CI job `image`).
+  The CI job `forensic-tools` builds them and runs the tool-dependent tests, failing on any skip. The tests run as a non-root user, except
+  those that need root (the rootful runc worker boundary and a loop-mount test).
   What this does **not** change: the binaries are compiled on the runner, so their hashes differ from the lock machine's. `repro_env.sh build`
   still refuses elsewhere, and the release gate is neither run against them nor loosened. A release still needs the owner key and the lock
   machine (or a lock regenerated from this build and reviewed by the owner).

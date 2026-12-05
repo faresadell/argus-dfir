@@ -24,19 +24,25 @@ from pathlib import Path
 from typing import Optional
 
 MAX_OUT = 512 * 1024
-_NET_OK: Optional[bool] = None
+_NET_OK: dict = {}
 
 
-def net_isolation_available() -> bool:
-    """True when `unshare --net` can start a process here (probed once, with a real run)."""
-    global _NET_OK
-    if _NET_OK is None:
+def net_isolation_available(no_new_privs: bool = False) -> bool:
+    """True when `unshare --net` can start a process here, probed once per condition with a real run. `no_new_privs=True` probes it the way a
+    confined run starts it: after PR_SET_NO_NEW_PRIVS, which makes the kernel ignore file capabilities. Where unshare works only through a file
+    capability (a non-root host with `setcap cap_sys_admin+ep`), it works unconfined but NOT for a confined run."""
+    if no_new_privs not in _NET_OK:
         u = shutil.which("unshare")
+
+        def nnp() -> None:
+            if _libc().prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+                raise OSError(ctypes.get_errno(), "prctl(PR_SET_NO_NEW_PRIVS)")
         try:
-            _NET_OK = u is not None and subprocess.run([u, "--net", "true"], capture_output=True, timeout=5).returncode == 0
+            _NET_OK[no_new_privs] = u is not None and subprocess.run([u, "--net", "true"], capture_output=True, timeout=5,
+                                                                     preexec_fn=nnp if no_new_privs else None).returncode == 0
         except (OSError, subprocess.SubprocessError):
-            _NET_OK = False
-    return _NET_OK
+            _NET_OK[no_new_privs] = False
+    return _NET_OK[no_new_privs]
 
 
 # ---- Landlock ------------------------------------------------------------------------------------------------------------------------------
@@ -286,7 +292,8 @@ def run_bounded(argv: list, *, timeout_s: float = 60.0, max_out: int = MAX_OUT, 
     use_seccomp = confine is not None and confine.deny_inet and seccomp_inet_supported()
     if confine is not None:
         iso["inet_sockets_denied_by_seccomp"] = use_seccomp            # covers UDP; False means only Landlock (TCP) and the namespace (if any) apply
-    if want_net_isolation and net_isolation_available():
+    sets_nnp = bool(confine is not None and abi) or use_seccomp                      # limits() sets no_new_privs before exec'ing unshare
+    if want_net_isolation and net_isolation_available(no_new_privs=sets_nnp):
         cmd = [shutil.which("unshare") or "unshare", "--net", *cmd]
         iso["network_namespace"] = True
 

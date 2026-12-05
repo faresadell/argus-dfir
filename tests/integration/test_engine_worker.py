@@ -20,7 +20,10 @@ from support_api import ApiTestCase  # noqa: E402
 
 from argus_core.engine.runtime import EngineRunner  # noqa: E402
 
-QPDF = shutil.which("qpdf") is not None
+# Worker tools run only inside a network namespace (analysis.runner refuses otherwise), so a tool on PATH is usable only with `unshare --net`.
+from argus_core.analysis.runner import network_isolation_available  # noqa: E402
+NETNS = network_isolation_available()
+QPDF = shutil.which("qpdf") is not None and NETNS
 H = {"Content-Type": "application/octet-stream"}
 
 

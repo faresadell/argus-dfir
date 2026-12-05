@@ -82,8 +82,9 @@ is a resource policy and was **not** raised.
 | `test_tool_version_probe`, `test_tool_drift_closure`, `test_release_attestation` (items 8, 9) | 26, 22, 38 OK |
 | `test_api_workflow`, `test_api_postgres_split_roles` (item 6) | 6, 16 OK |
 
-CI: the new job `forensic-tools` builds the tools and runs the first three rows, failing on any skip except the one fixture hand-over, matched
-by its exact text. The job `image` builds the production image with the same tools and checks them, and the isolation probe, inside it.
+CI: the job `forensic-tools` builds the tools and runs the first three rows, failing on any skip except the one fixture hand-over, matched
+by its exact text. The job `image` builds the production image and runs the isolation probe inside it. The forensic tools were briefly part
+of that image and were removed: in the compose stack they run only through the analyzer worker, which the stack does not include.
 
 ## Found when GitHub's `ubuntu-latest` moved to Ubuntu 26.04 (gcc 15, e2fsprogs 1.47.2, systemd 259)
 
@@ -96,6 +97,21 @@ by its exact text. The job `image` builds the production image with the same too
 
 The production image job passed on the 26.04 runner. Its isolation probe reported Landlock ABI 8, the filesystem confined, TCP denied by
 Landlock and IPv4/IPv6 sockets denied by seccomp. Verdict: "filesystem confinement and socket filter in force".
+
+## Found by running the real-tool tests as a NON-root user (2026-12-05)
+
+The first `forensic-tools` run on the 26.04 runner skipped every real-tool test: `unshare --net` needs `CAP_SYS_ADMIN`, and the skip gate
+failed the job as intended. Running the same tests locally as a non-root user, with and without network namespaces, found:
+
+| Defect | Category | Fix and regression test |
+|---|---|---|
+| **The namespace probe did not match the confined run.** `net_isolation_available()` ran `unshare --net` without no_new_privs. A confined run sets no_new_privs (Landlock, seccomp) before exec'ing `unshare`, which makes the kernel ignore file capabilities. Where `unshare` works only through one (a non-root host with `setcap`), the probe said yes, the run recorded `network_namespace: true`, and then every confined tool (capa, FLOSS, yara, tshark, TSK recovery) failed to start. It failed closed (nothing ran unconfined) but it broke analysis on such hosts. | product bug | The probe is answered per condition, and a confined run asks for the no_new_privs answer. New tests `NetnsProbeMatchesTheConfinedRun`: the probe must equal what `unshare` really does under each condition, and a confined run must use the namespace only if it works under no_new_privs. tshark and deleted-file recovery then pass as non-root. |
+| Tests treated "on PATH" as "usable". Worker tools run only inside a network namespace, so without one the planner (correctly) leaves the PDF and disk branches unplanned, and the tests indexed branches that did not exist (`KeyError: 'e0.pdf'`, `'e0.partitions'`). | test bug | The flags `tw.QPDF` and `tp.HAVE_TSK`, and the exiftool/mmls expectations in `test_engine_service`, mean "on PATH **and** the worker can isolate it", the product's own rule. Checked as non-root without namespaces (no failures) and with them (all pass). |
+| The ext image builder's bytes depended on the builder's uid and umask (`mke2fs -d` copies them from the host files). Fixtures recorded as root failed as any other user. | test bug | Modes are pinned before `mke2fs`, the root directory owner with `-E root_owner=0:0`, other inodes with `debugfs sif ... uid/gid 0`. Every recorded image is byte-identical when built as root and as a non-root user. |
+
+The CI job now gives the runner's `unshare` a file capability (an ephemeral runner, environment only), so the worker-path tests run
+non-root with a real namespace. The tests that need root (rootful runc boundary, loop-mounted kernel deletion) run under `sudo` in their
+own step. No test was skipped or loosened.
 
 **Still open:**
 - Item 7, a Debian setuptools quirk outside CI.

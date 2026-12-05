@@ -11,6 +11,8 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import test_engine_investigate as _ti  # noqa: E402
+import test_engine_partition as tp  # noqa: E402
+import test_engine_worker as tw  # noqa: E402
 _Base = _ti.Investigate
 
 
@@ -236,7 +238,7 @@ class Forensics(_Base):
         self.assertIn("fs.created", {e["kind"] for e in r["timeline"]})
         self.assert_pdf_branch_skipped(ts)                                   # branches for other evidence types do not apply
 
-    @unittest.skipUnless(shutil.which("qpdf"), "qpdf not installed: NOT run")
+    @unittest.skipUnless(tw.QPDF, "qpdf not usable here (not installed, or no network namespace for the worker): NOT run")
     def test_end_to_end_three_evidence_types_with_honest_partial_analysis(self):
         """SYNTHETIC case, ground truth known: a real PDF (real qpdf + graph worker), an auth log and a PCAP in ONE request through API -> runner ->
         specialists -> timeline -> correlation -> report. Disk analysis is unavailable here (no Sleuth Kit) and the report must say so."""
@@ -244,7 +246,7 @@ class Forensics(_Base):
         plan = self.investigate(self.ev, self.upload(LOG.encode(), "e.log"), self.upload(PCAP, "e.pcap"))
         self.assertEqual(plan.status_code, 202, plan.text)
         unplanned = {u["capability"] for u in plan.json()["plan"]["unplanned"]}
-        if not shutil.which("mmls"):                                                 # Sleuth Kit absent here: the plan says so instead of pretending
+        if not tp.HAVE_TSK:                                                          # Sleuth Kit not usable here: the plan says so instead of pretending
             self.assertIn("disk.partition pipeline", unplanned)
         rid = plan.json()["id"]
         done = self.runner().run_request(rid)

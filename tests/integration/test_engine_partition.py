@@ -31,7 +31,8 @@ from argus_core.models import AnalysisRun, Observation  # noqa: E402
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "mmls"
 FLS, MMLS = "sleuthkit_fls_partition", "sleuthkit_mmls"
-HAVE_TSK = shutil.which("mmls") is not None and shutil.which("fls") is not None
+from argus_core.analysis.runner import network_isolation_available  # noqa: E402
+HAVE_TSK = shutil.which("mmls") is not None and shutil.which("fls") is not None and network_isolation_available()   # usable through the worker
 
 
 def discover(ev, node="disc", **extra):

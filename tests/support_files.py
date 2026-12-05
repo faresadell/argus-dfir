@@ -206,13 +206,20 @@ def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", 
             os.utime(p, (ts, ts))
         for name in (links or {}):
             os.utime(src / name, (EXT_FAKE_TIME - 3600, EXT_FAKE_TIME - 3600), follow_symlinks=False)
+        # mke2fs -d copies mode, uid and gid from the host files: pin them, or the bytes depend on who builds the image and their umask
+        # (found when the builders ran as a non-root user with umask 002; the fixtures were recorded as root, umask 022).
+        for dirpath, _dirs, fnames in os.walk(src):
+            os.chmod(dirpath, 0o755)
+            for fn in fnames:
+                if not os.path.islink(os.path.join(dirpath, fn)):
+                    os.chmod(os.path.join(dirpath, fn), 0o644)
         for dirpath, _dirs, _f in os.walk(src):
             os.utime(dirpath, (EXT_FAKE_TIME - 7200, EXT_FAKE_TIME - 7200))
         if path.exists():
             path.unlink()
         extra = ["-N", str(inodes)] if inodes else []
         subprocess.run(["mke2fs", "-q", "-F", "-t", fstype, "-b", "1024", *extra, "-U", "11111111-2222-3333-4444-555555555555",
-                        "-E", "hash_seed=11111111-2222-3333-4444-555555555555", *(["-O", "^has_journal"] if fstype != "ext3" else []), "-d", str(src), str(path), size],
+                        "-E", "hash_seed=11111111-2222-3333-4444-555555555555,root_owner=0:0", *(["-O", "^has_journal"] if fstype != "ext3" else []), "-d", str(src), str(path), size],
                        check=True, env=env, capture_output=True)
         cmds = []
         every = [rel for _p, _t, rel in paths] + list((links or {}))
@@ -220,6 +227,8 @@ def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", 
         # inodes are allocated 11 (lost+found), 12, 13, ... in a fixed order; addressing by number also works for names debugfs cannot quote
         for n in range(11, 11 + 1 + len(every) + len(dirs)):
             cmds.append(f"sif <{n}> ctime @{EXT_FAKE_TIME}")
+            cmds.append(f"sif <{n}> uid 0")
+            cmds.append(f"sif <{n}> gid 0")
         for name in (links or {}):        # reading a symlink moves its atime on the host (observed), so pin it
             cmds.append(f'sif "/{name}" atime @{EXT_FAKE_TIME - 3600}')
         for rel in delete:
@@ -229,7 +238,10 @@ def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", 
         for i, (rel, content) in enumerate((reuse or {}).items()):   # Phase 13: new files written AFTER the deletes (debugfs reuses the freed inodes)
             host = Path(d) / f"reuse{i}"
             host.write_bytes(content)
+            os.chmod(host, 0o644)
             cmds.append(f'write {host} "/{rel}"')
+            cmds.append(f'sif "/{rel}" uid 0')
+            cmds.append(f'sif "/{rel}" gid 0')
         script = Path(d) / "cmds"
         script.write_text("\n".join(cmds) + "\n")
         subprocess.run(["debugfs", "-w", "-f", str(script), str(path)], check=True, env=env, capture_output=True)
