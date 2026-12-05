@@ -293,8 +293,10 @@ def run_bounded(argv: list, *, timeout_s: float = 60.0, max_out: int = MAX_OUT, 
     if confine is not None:
         iso["inet_sockets_denied_by_seccomp"] = use_seccomp            # covers UDP; False means only Landlock (TCP) and the namespace (if any) apply
     sets_nnp = bool(confine is not None and abi) or use_seccomp                      # limits() sets no_new_privs before exec'ing unshare
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent", **(env_extra or {})}
     if want_net_isolation and net_isolation_available(no_new_privs=sets_nnp):
-        cmd = [shutil.which("unshare") or "unshare", "--net", *cmd]
+        from ..analysis.runner import in_network_namespace                          # sets env again inside: a capability unshare strips TMPDIR
+        cmd = in_network_namespace(shutil.which("unshare") or "unshare", env, cmd)
         iso["network_namespace"] = True
 
     def limits() -> None:
@@ -309,7 +311,6 @@ def run_bounded(argv: list, *, timeout_s: float = 60.0, max_out: int = MAX_OUT, 
         if use_seccomp:
             _seccomp_deny_inet()
 
-    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent", **(env_extra or {})}
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, preexec_fn=limits, start_new_session=True, close_fds=True)
     out: list = []
     err: list = []

@@ -329,3 +329,38 @@ class NetnsProbeMatchesTheConfinedRun(unittest.TestCase):
         probe.assert_called_with(no_new_privs=True)
         self.assertFalse(r["isolation"].get("network_namespace", False))
         self.assertEqual(r["exit_code"], 0, r)
+
+
+class EnvironmentSurvivesACapabilityUnshare(unittest.TestCase):
+    """Regression: where `unshare` works through a file capability (a non-root host with `setcap cap_sys_admin+ep`), the kernel runs it in
+    secure-execution mode and glibc strips TMPDIR (and other "unsafe" variables) before it execs the tool, so the tool lost its private TMPDIR
+    and fell back to the shared /tmp. Found by the full suite on a runner whose unshare carries the capability. The environment is now set again
+    inside the namespace by /usr/bin/env -i. The real-run checks prove the fix where unshare has a capability (CI) and still hold elsewhere."""
+    PRINT_ENV = "import os, json; print(json.dumps(dict(os.environ), sort_keys=True))"
+
+    def test_the_command_sets_the_environment_inside_the_namespace(self):
+        from argus_core.analysis.runner import in_network_namespace
+        cmd = in_network_namespace("/usr/bin/unshare", {"TMPDIR": "/r/tmp", "HOME": "/r"}, ["/usr/bin/tool", "-x"])
+        self.assertEqual(cmd, ["/usr/bin/unshare", "--net", "--", "/usr/bin/env", "-i", "HOME=/r", "TMPDIR=/r/tmp", "/usr/bin/tool", "-x"])
+        with self.assertRaises(Exception):                                  # env(1) would read it as an assignment
+            in_network_namespace("/usr/bin/unshare", {}, ["/opt/a=b/tool"])
+
+    @unittest.skipUnless(SB.net_isolation_available(), "unshare --net not permitted here: network namespace NOT verified")
+    def test_run_bounded_tool_sees_exactly_its_environment_including_tmpdir(self):
+        import json
+        d = tempfile.mkdtemp()
+        env = {"HOME": d, "TMPDIR": d, "XDG_CACHE_HOME": d}
+        r = SB.run_bounded([PY, "-I", "-c", self.PRINT_ENV], timeout_s=20, env_extra=env)
+        self.assertTrue(r["isolation"]["network_namespace"])
+        self.assertEqual(r["exit_code"], 0, r["stderr"])
+        self.assertEqual(json.loads(r["stdout"]), {"PATH": "/usr/bin:/bin", "LC_ALL": "C", **env})
+
+    def test_analysis_runner_tool_sees_its_tmpdir(self):
+        import json
+        from argus_core.analysis import Limits, network_isolation_available, run_isolated
+        if not network_isolation_available():
+            self.skipTest("unshare --net not permitted here: network namespace NOT verified")
+        d = tempfile.mkdtemp()
+        r = run_isolated([PY, "-I", "-c", self.PRINT_ENV], cwd=d, limits=Limits(timeout_s=20, cpu_s=20, memory_bytes=1 << 30, max_output_bytes=1 << 20))
+        self.assertTrue(r.network_isolated)
+        self.assertEqual(json.loads(r.stdout), {"HOME": d, "LANG": "C", "LC_ALL": "C", "PATH": "/usr/bin:/bin", "TMPDIR": d})

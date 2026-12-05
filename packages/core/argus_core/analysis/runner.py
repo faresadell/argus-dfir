@@ -75,6 +75,24 @@ def network_isolation_available() -> bool:
     return _netns_ok
 
 
+ENV_BIN = "/usr/bin/env"
+
+
+def in_network_namespace(unshare: str, env: dict, argv: Sequence[str]) -> list:
+    """`unshare --net` then the tool, with the environment set again INSIDE the namespace by /usr/bin/env -i.
+
+    Where `unshare` works through a file capability (`setcap cap_sys_admin+ep`, a non-root host), the kernel runs it in secure-execution
+    mode and glibc strips the "unsafe" variables (TMPDIR, LOCPATH, TZDIR, ...) before it execs the tool: the tool then ran without its private
+    TMPDIR and fell back to the shared /tmp. env(1) carries no capability, so what it sets reaches the tool unchanged; `-i` keeps it exactly
+    the given environment. An executable whose path contains '=' is refused, since env(1) would read it as an assignment."""
+    argv = [str(a) for a in argv]
+    if not argv or "=" in argv[0]:
+        raise ValidationError("the executable path must not contain '=' (it would be read as an environment assignment)")
+    if not os.access(ENV_BIN, os.X_OK):
+        raise ToolUnavailableError(f"{ENV_BIN} is missing: the tool's environment cannot be set inside the network namespace")
+    return [unshare, "--net", "--", ENV_BIN, "-i", *[f"{k}={v}" for k, v in sorted(env.items())], *argv]
+
+
 def _limiter(limits: Limits):
     def apply() -> None:
         resource.setrlimit(resource.RLIMIT_CPU, (limits.cpu_s, limits.cpu_s))
@@ -95,8 +113,8 @@ def run_isolated(argv: Sequence[str], *, cwd: str, limits: Limits = Limits(),
     if require_network_isolation and not isolated:
         raise ToolUnavailableError("network isolation (unshare --net) is not available here; refusing to run a "
                                    "forensic tool without it")
-    full = ([shutil.which("unshare") or "unshare", "--net", "--"] if isolated else []) + argv
     env = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "HOME": cwd, "TMPDIR": cwd}
+    full = in_network_namespace(shutil.which("unshare") or "unshare", env, argv) if isolated else argv
     started = time.monotonic()
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         p = subprocess.Popen(full, stdin=subprocess.DEVNULL, stdout=out, stderr=err, cwd=cwd, env=env,
