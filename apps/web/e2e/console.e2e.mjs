@@ -201,6 +201,28 @@ try {
       caseUrl = page.url();
     });
 
+    await step("incident: open from a case, apply a playbook, approval cannot be self-granted", async () => {
+      await page.goto(`${BASE}/incidents`);
+      await page.getByRole("button", { name: "New incident" }).click();
+      await page.getByLabel("Case").selectOption({ label: "E2E-0001 Synthetic SSH intrusion" });
+      await page.getByLabel("Title").fill("E2E synthetic ransomware drill");
+      await page.getByLabel("Category").selectOption("ransomware");
+      await page.getByRole("button", { name: "Open incident" }).click();
+      await page.waitForURL(/\/incidents\/[^/]+$/, { timeout: 15000 });
+      await page.getByLabel("Playbook").selectOption({ label: "Ransomware investigation and recovery" });
+      await page.getByRole("button", { name: "Apply", exact: true }).click();
+      const iso = page.locator("div", { has: page.getByLabel(/^Note for Isolate/) }).last();
+      await iso.getByRole("button", { name: "Request approval" }).click();
+      await iso.getByText("Waiting for a second responder to decide.").waitFor({ timeout: 10000 });
+      expect(await iso.getByRole("button", { name: "Approve" }).count() === 0, "requester was offered Approve");
+      const incId = page.url().split("/").pop();
+      const inc = await inPage(page, `${BASE}/api/v1/incidents/${incId}`);
+      const t = inc.json.tasks.find((x) => x.step_id === "isolate-hosts");
+      expect(t && t.approval === "pending" && t.approved_by == null, `approval ${t && t.approval}`);
+      expect(inc.json.tasks.length === 9, `tasks ${inc.json.tasks.length}`);
+      await page.goto(caseUrl);                      // the next steps continue on the case page
+    });
+
     await step("change case status with a note (recorded in history)", async () => {
       await page.getByRole("group", { name: "New status" }).getByRole("button", { name: "In progress" }).click();
       await page.getByLabel("Reason / note").fill("Evidence received from client");

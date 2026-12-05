@@ -32,6 +32,19 @@ and send the header itself.
 | POST | `/v1/auth/password` | Bearer | Change own password; revokes all own sessions | rate:sensitive |
 | GET | `/v1/license` | Bearer | Licence state, plan, entitlements and usage (verified offline; never phones home) | - |
 | POST | `/v1/license` | Bearer | Install a vendor-signed licence (admin); the signature is verified before it is recorded | - |
+| GET | `/v1/playbooks` | Bearer | Incident playbooks with steps, approval requirements and file SHA-256 (examiners) | - |
+| GET | `/v1/incidents` | Bearer | Incidents in the caller's cases | - |
+| POST | `/v1/cases/{case_id}/incidents` | Bearer | Open an incident in a case (member; `incident.write`) | - |
+| GET | `/v1/cases/{case_id}/incidents` | Bearer | Incidents of one case (member) | - |
+| GET | `/v1/incidents/{incident_id}` | Bearer | Incident state derived from its append-only events, with tasks | - |
+| POST | `/v1/incidents/{incident_id}/update` | Bearer | Status, severity, priority, assignee, summary; closing needs finished tasks and a lesson | - |
+| POST | `/v1/incidents/{incident_id}/playbooks` | Bearer | Apply a playbook: creates its tasks atomically (once per playbook) | - |
+| POST | `/v1/incidents/{incident_id}/tasks` | Bearer | Add a manual task (never carries a system action) | - |
+| POST | `/v1/incidents/{incident_id}/lessons` | Bearer | Record a lesson, follow-up or review note | - |
+| GET | `/v1/incidents/{incident_id}/timeline` | Bearer | Ordered incident and task events | - |
+| GET | `/v1/incidents/{incident_id}/report` | Bearer | Incident report from recorded data (`format=json` or `html`; `X-Report-SHA256`) | - |
+| POST | `/v1/incident-tasks/{task_id}/events` | Bearer | Task status, note, link (same case only), approval request, execution, verification | - |
+| POST | `/v1/incident-tasks/{task_id}/decision` | Bearer | Approve or reject (with reason) a requested action; never the requester (`incident.approve`) | - |
 | GET | `/v1/users` | Bearer | List accounts (admin) | - |
 | POST | `/v1/users` | Bearer | Create an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/role` | Bearer | Set the single role of an account (admin) | rate:sensitive |

@@ -1,0 +1,25 @@
+id: containment_recovery
+version: 1.0.0
+title: Containment and recovery
+categories: [ransomware, malware, account_compromise, network_intrusion, data_exfiltration, insider, dos, phishing, other]
+summary: >-
+  Generic containment, eradication and recovery workflow with two-person approval for every action that changes customer systems.
+prerequisites:
+  - Scope is established by an investigation playbook.
+  - Approvers are named by the customer.
+evidence_sources:
+  - The findings of the investigation that established scope
+success_criteria:
+  - Every containment and recovery action is approved by a second person, executed and verified.
+  - Recovery is verified before the incident is closed.
+failure_handling:
+  - A rejected or failed action is recorded with its reason; the incident cannot close while an approved action is unverified.
+report_sections: [containment, eradication, recovery, verification, lessons_learned]
+steps:
+  - {id: contain, phase: contain, kind: contain, action: containment.execute, requires_approval: true, title: Execute approved containment,
+     guidance: "Each containment action is approved by a second responder before it is executed.", success: Each action verified}
+  - {id: eradicate, phase: eradicate, kind: eradicate, action: recommend.eradicate, title: Eradicate, guidance: "Remove attacker access and tooling.", success: Remediation recorded}
+  - {id: recover, phase: recover, kind: recover, action: recovery.restore, requires_approval: true, title: Recover services,
+     guidance: "Restore and monitor; verify integrity.", success: Recovery verified}
+  - {id: monitor, phase: recover, kind: investigate, title: Monitor for recurrence, guidance: "Hunt for the incident's indicators after recovery.", success: Monitoring result recorded}
+  - {id: review, phase: post_incident, kind: review, title: Post-incident review, guidance: "Lessons learned and follow-ups.", success: Recorded}

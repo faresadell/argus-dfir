@@ -74,6 +74,7 @@ GRAPH_TABLES = ("graph_requests", "graph_runs", "artifacts", "artifact_sources",
 ENGINE_TABLES = ("engine_requests", "engine_tasks", "engine_task_events")
 CASE_TABLES = ("case_events",)  # migration 0011
 LICENSE_TABLES = ("license_installs",)  # migration 0012
+INCIDENT_TABLES = ("incidents", "incident_events", "incident_tasks", "incident_task_events")  # migration 0013
 PHASE3_TABLES = ("case_access_events", "analysis_runs", "observations", "findings", "finding_observations",
                  "finding_reviews", "reports")
 
@@ -88,7 +89,7 @@ class MigrationRunnerTests(PgBase):
             digest = __import__("hashlib").sha256(f.read_bytes()).hexdigest()
             expected.append(f"{int(f.name[:4])}|{f.name}|{digest}")
         self.assertEqual(out.strip().splitlines(), expected)
-        self.assertEqual(len(expected), 12)
+        self.assertEqual(len(expected), 13)
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skip   0001_initial.sql", r.stdout)
@@ -103,7 +104,8 @@ class MigrationRunnerTests(PgBase):
         self.assertIn("skip   0010_engine.sql", r.stdout)
         self.assertIn("skip   0011_case_lifecycle.sql", r.stdout)
         self.assertIn("skip   0012_licensing.sql", r.stdout)
-        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "12")
+        self.assertIn("skip   0013_incident_response.sql", r.stdout)
+        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "13")
 
     def test_modified_applied_migration_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -146,13 +148,14 @@ class SchemaObjectsTests(PgBase):
     def test_tables_triggers_and_indexes_exist(self):
         tables = set(self.ok("SELECT tablename FROM pg_tables WHERE schemaname='public'").split())
         self.assertEqual(tables, {"cases", "evidence_items", "integrity_checks", "custody_events", "audit_log",
-                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES) | set(CASE_TABLES) | set(LICENSE_TABLES))
+                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES) | set(CASE_TABLES) | set(LICENSE_TABLES) | set(INCIDENT_TABLES))
         triggers = set(self.ok("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal").split())
         for t in ("custody_events_append_only", "custody_events_no_truncate", "audit_log_append_only",
                   "audit_log_no_truncate", "integrity_checks_append_only", "integrity_checks_no_truncate",
                   "evidence_items_no_delete", "evidence_items_no_truncate", "evidence_items_update_guard",
                   "custody_events_link_guard", "audit_log_link_guard", "case_events_append_only", "case_events_no_truncate",
-                  "license_installs_append_only", "license_installs_no_truncate"):
+                  "license_installs_append_only", "license_installs_no_truncate") + tuple(
+                      f"{t}_{k}" for t in INCIDENT_TABLES for k in ("append_only", "no_truncate")):
             self.assertIn(t, triggers)
         indexes = set(self.ok("SELECT indexname FROM pg_indexes WHERE schemaname='public'").split())
         for i in ("evidence_items_case_idx", "evidence_items_sha256_idx", "integrity_checks_evidence_idx",
@@ -194,6 +197,22 @@ class ConstraintTests(PgBase):
 
 
 class AppendOnlyTests(PgBase):
+    def test_incident_tables_are_append_only(self):
+        self.ok(SEED_CASE)
+        case = self.ok("SELECT id FROM cases LIMIT 1").strip()
+        self.ok(f"INSERT INTO incidents VALUES ('i1','{case}','t','malware','','high','p1',NULL,'u','t');"
+                "INSERT INTO incident_events(incident_id,kind,payload_json,actor,at) VALUES ('i1','update','{}','u','t');"
+                "INSERT INTO incident_tasks VALUES ('k1','i1',NULL,NULL,'t','contain','contain','endpoint.isolate',1,'','','u','t');"
+                "INSERT INTO incident_task_events(task_id,kind,payload_json,actor,at) VALUES ('k1','approved','{}','u','t');")
+        for t in ("incidents", "incident_events", "incident_tasks", "incident_task_events"):
+            self.rejected(f"DELETE FROM {t}", "append-only")
+            self.rejected(f"TRUNCATE {t} CASCADE", "append-only")
+        self.rejected("UPDATE incident_task_events SET kind='rejected'", "append-only")
+        self.rejected("UPDATE incidents SET severity='low'", "append-only")
+        self.rejected("INSERT INTO incident_task_events(task_id,kind,payload_json,actor,at) VALUES ('k1','self_approved','{}','u','t')",
+                      "violates check constraint")
+        self.rejected("INSERT INTO incident_events(incident_id,kind,payload_json,actor,at) VALUES ('i1','update','not json','u','t')", "json")
+
     def test_license_installs_are_append_only(self):
         self.ok("INSERT INTO license_installs(license_id,document,document_sha256,installed_by,installed_at) "
                 f"VALUES ('L-1','{{}}','{'a' * 64}','admin','2027-01-01T00:00:00+00:00');")

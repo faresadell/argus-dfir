@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import licensing
+from .authz_gate import requires  # noqa: F401  (re-exported: service.requires)
+from .service_incident import IncidentServiceMixin
 from .anchors import AnchorLog, analyze as analyze_anchors
 from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
@@ -44,22 +46,6 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
-def requires(permission: Permission, target_kind: Optional[str] = None, target_arg: Optional[str] = None):
-    """Deny-by-default gate. The wrapped method's first argument after self MUST be the Principal.
-    Authentication state and permission are checked before the body runs; denials by an authenticated
-    principal are written to the audit chain."""
-    def deco(fn):
-        sig = inspect.signature(fn)
-
-        @functools.wraps(fn)
-        def wrapper(self, principal, *args, **kwargs):
-            bound = sig.bind(self, principal, *args, **kwargs)
-            target = bound.arguments.get(target_arg) if target_arg else None
-            self._authorize(principal, permission, target_kind, target)
-            return fn(self, principal, *args, **kwargs)
-        wrapper.__required_permission__ = permission
-        return wrapper
-    return deco
 
 
 log = logging.getLogger("argus.service")
@@ -75,7 +61,7 @@ def sanitize_filename(name: str) -> str:
 _DERIVED_LOCK = threading.Lock()
 
 
-class EvidenceService:
+class EvidenceService(IncidentServiceMixin):
     def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
@@ -129,7 +115,7 @@ class EvidenceService:
         return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
 
     _SCOPED = ("case", "evidence", "run", "finding", "report", "job", "graph_request", "artifact", "entity", "relationship",
-               "engine_request", "engine_task")
+               "engine_request", "engine_task", "incident", "incident_task")
 
     def _case_of(self, kind: str, target: str) -> str:
         r = self.repo
@@ -157,6 +143,10 @@ class EvidenceService:
             return r.get_entity(target).case_id
         if kind == "relationship":
             return r.get_relationship(target).case_id
+        if kind == "incident":
+            return r.get_incident_row(target)["case_id"]
+        if kind == "incident_task":
+            return r.get_incident_row(r.get_incident_task_row(target)["incident_id"])["case_id"]
         raise ValidationError(f"unknown target kind {kind!r}")
 
     def _deny(self, principal, permission: Permission, target_kind, target, reason: str) -> None:

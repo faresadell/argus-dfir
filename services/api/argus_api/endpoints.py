@@ -3,6 +3,7 @@ through an allowlist model. No authorization decision is made here: the service 
 integrity gates, audit). The table also drives routing, rate-limit classes and the OpenAPI document."""
 from __future__ import annotations
 
+import hashlib as _hashlib
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -169,6 +170,75 @@ def h_license(c: Ctx):
 
 def h_license_install(c: Ctx):
     return _one(S.LicenseStatusOut, c.svc.install_license(c.principal, c.body.document))
+
+
+def h_playbooks(c: Ctx):
+    return _list(S.PlaybookOut, c.svc.list_playbooks(c.principal))
+
+
+def h_incidents_mine(c: Ctx):
+    return _list(S.IncidentOut, c.svc.list_my_incidents(c.principal))
+
+
+def h_incidents_case(c: Ctx):
+    return _list(S.IncidentOut, c.svc.list_case_incidents(c.principal, c.params["case_id"]))
+
+
+def h_incident_create(c: Ctx):
+    b = c.body
+    return _one(S.IncidentOut, c.svc.create_incident(c.principal, c.params["case_id"], b.title, b.category, b.severity, b.priority, b.summary,
+                                                     b.detected_at))
+
+
+def h_incident_get(c: Ctx):
+    return _one(S.IncidentOut, c.svc.get_incident(c.principal, c.params["incident_id"]))
+
+
+def h_incident_update(c: Ctx):
+    b = c.body
+    return _one(S.IncidentOut, c.svc.update_incident(c.principal, c.params["incident_id"], status=b.status, severity=b.severity,
+                                                     priority=b.priority, assignee=b.assignee, note=b.note))
+
+
+def h_incident_playbook(c: Ctx):
+    return _one(S.IncidentOut, c.svc.apply_playbook(c.principal, c.params["incident_id"], c.body.playbook_id))
+
+
+def h_incident_task_add(c: Ctx):
+    b = c.body
+    return _one(S.IncidentOut, c.svc.add_incident_task(c.principal, c.params["incident_id"], b.title, b.phase, b.kind, b.guidance))
+
+
+def h_incident_lesson(c: Ctx):
+    return _one(S.IncidentOut, c.svc.add_lesson(c.principal, c.params["incident_id"], c.body.kind, c.body.text))
+
+
+def h_incident_timeline(c: Ctx):
+    return _list(S.IncidentTimelineItemOut, c.svc.incident_timeline(c.principal, c.params["incident_id"]))
+
+
+def h_incident_report(c: Ctx):
+    fmt = c.query.get("format", "json")
+    if fmt not in ("json", "html"):
+        raise ValidationError("format must be json or html")
+    rep = c.svc.incident_report(c.principal, c.params["incident_id"])
+    if fmt == "json":
+        return rep
+    from argus_core.incidents import report_html
+    body = report_html(rep).encode("utf-8")
+    return Response(content=body, media_type="text/html; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="argus-incident-{c.params["incident_id"]}.html"',
+        "X-Report-SHA256": _hashlib.sha256(body).hexdigest()})
+
+
+def h_task_event(c: Ctx):
+    b = c.body
+    return _one(S.IncidentTaskOut, c.svc.update_incident_task(c.principal, c.params["task_id"], b.kind, status=b.status, note=b.note,
+                                                              link_kind=b.link_kind, link_id=b.link_id))
+
+
+def h_task_decision(c: Ctx):
+    return _one(S.IncidentTaskOut, c.svc.decide_incident_task(c.principal, c.params["task_id"], c.body.decision, c.body.note))
 
 
 def h_cases(c: Ctx):
@@ -628,6 +698,33 @@ ENDPOINTS: list[Endpoint] = [
       h_license, response=S.LicenseStatusOut),
     E("POST", "/v1/license", "license_install", "Install a vendor-signed licence (admin); the signature is verified before it is recorded",
       "license", h_license_install, body=S.LicenseInstallIn, response=S.LicenseStatusOut),
+    E("GET", "/v1/playbooks", "playbooks", "Incident response playbooks shipped with this build (reviewed data, with SHA-256)", "incidents", h_playbooks,
+      response=S.PlaybookOut, is_list=True),
+    E("GET", "/v1/incidents", "incidents_mine", "Incidents of every case the caller is a member of (response queue)", "incidents", h_incidents_mine,
+      response=S.IncidentOut, is_list=True),
+    E("POST", "/v1/cases/{case_id}/incidents", "incident_create", "Open an incident in a case", "incidents", h_incident_create,
+      body=S.IncidentCreateIn, status=201, response=S.IncidentOut),
+    E("GET", "/v1/cases/{case_id}/incidents", "incidents_case", "Incidents of a case", "incidents", h_incidents_case, response=S.IncidentOut, is_list=True),
+    E("GET", "/v1/incidents/{incident_id}", "incident_get", "An incident: current state, tasks, approvals, lessons and its append-only history",
+      "incidents", h_incident_get, response=S.IncidentOut),
+    E("POST", "/v1/incidents/{incident_id}/update", "incident_update", "Change status, severity, priority or assignee (appended; closing needs the review)",
+      "incidents", h_incident_update, body=S.IncidentUpdateIn, response=S.IncidentOut, rate="sensitive"),
+    E("POST", "/v1/incidents/{incident_id}/playbooks", "incident_playbook", "Apply a playbook: creates its response tasks in one transaction",
+      "incidents", h_incident_playbook, body=S.PlaybookApplyIn, response=S.IncidentOut),
+    E("POST", "/v1/incidents/{incident_id}/tasks", "incident_task_add", "Add a hand-made task (never an action on customer systems)",
+      "incidents", h_incident_task_add, body=S.IncidentTaskIn, response=S.IncidentOut),
+    E("POST", "/v1/incidents/{incident_id}/lessons", "incident_lesson", "Record a lesson learned or a follow-up (post-incident review)",
+      "incidents", h_incident_lesson, body=S.LessonIn, response=S.IncidentOut),
+    E("GET", "/v1/incidents/{incident_id}/timeline", "incident_timeline", "Response timeline in recording order (recorded times, not causation)",
+      "incidents", h_incident_timeline, response=S.IncidentTimelineItemOut, is_list=True),
+    E("GET", "/v1/incidents/{incident_id}/report", "incident_report", "Incident report built from recorded data (json or html)", "incidents",
+      h_incident_report, query=(("format", "json (default) or html"),), rate="sensitive"),
+    E("POST", "/v1/incident-tasks/{task_id}/events", "incident_task_event",
+      "Task progress: status, note, link (same-case records only), approval request, execution, verification", "incidents", h_task_event,
+      body=S.TaskEventIn, response=S.IncidentTaskOut, rate="sensitive"),
+    E("POST", "/v1/incident-tasks/{task_id}/decision", "incident_task_decision",
+      "Approve or reject an action (two-person rule: never the requester)", "incidents", h_task_decision, body=S.TaskDecisionIn,
+      response=S.IncidentTaskOut, rate="sensitive"),
     E("GET", "/v1/users", "users_list", "List accounts (admin)", "accounts", h_users, response=S.UserOut, is_list=True),
     E("POST", "/v1/users", "users_create", "Create an account (admin)", "accounts", h_user_create, body=S.UserCreateIn,
       status=201, response=S.UserOut, rate="sensitive"),

@@ -1,0 +1,47 @@
+id: ransomware
+version: 1.0.0
+title: Ransomware investigation and recovery
+categories: [ransomware]
+summary: >-
+  Scope an encryption event, preserve evidence before anything is rebuilt, contain spread under approval, establish the initial
+  access path and the encryption timeline, then recover from known-good backups and verify.
+prerequisites:
+  - A case exists and the responders are members of it.
+  - The customer has named who may approve containment (two different people approve and execute).
+  - Backups and their integrity status are known or being established.
+evidence_sources:
+  - Windows event logs (Security, System, PowerShell, TaskScheduler) from affected and adjacent hosts
+  - Memory images of affected hosts taken BEFORE shutdown where feasible
+  - Disk images or triage collections of patient-zero candidates
+  - A sample of encrypted files and the ransom note (hashes only leave the lab)
+  - Firewall, VPN and proxy logs for the encryption window
+success_criteria:
+  - Every affected host is identified, with the evidence that places it in scope.
+  - The initial access vector is either established from evidence or explicitly recorded as not established.
+  - No host is restored before its evidence is preserved and hashed in ARGUS.
+  - Recovery is verified host by host and recorded.
+failure_handling:
+  - If evidence cannot be preserved before recovery, record the decision, who approved it and what was lost.
+  - If the initial access vector cannot be established, keep the hypothesis open in the report; do not state a cause.
+report_sections: [scope, timeline, initial_access, impact, containment, recovery, lessons_learned]
+steps:
+  - {id: preserve-memory, phase: triage, kind: collect, title: Preserve memory of affected hosts before shutdown,
+     guidance: "Capture memory with the customer's approved tool; ingest into ARGUS and verify the hash.", success: Memory images ingested and verified}
+  - {id: preserve-logs, phase: triage, kind: collect, title: Collect event logs and the ransom note,
+     guidance: "Export EVTX from affected and adjacent hosts; ingest the note and 3 encrypted samples.", success: Logs ingested; hashes recorded}
+  - {id: scope-hosts, phase: investigate, kind: investigate, title: Identify affected hosts and patient zero,
+     guidance: "Run ARGUS investigations over the collected logs; Sigma detections for shadow-copy deletion, service creation and lateral movement.", success: Scope list with evidence references}
+  - {id: isolate-hosts, phase: contain, kind: contain, action: endpoint.isolate, requires_approval: true,
+     title: Isolate affected hosts from the network,
+     guidance: "Network isolation through the customer's EDR/NAC or an enrolled ARGUS endpoint agent. Two-person approval required.", success: Isolation confirmed per host}
+  - {id: disable-accounts, phase: contain, kind: contain, action: account.disable, requires_approval: true,
+     title: Disable accounts used by the attacker,
+     guidance: "Disable (do not delete) accounts with evidence of misuse; reset privileged credentials.", success: Accounts disabled; change recorded}
+  - {id: initial-access, phase: investigate, kind: investigate, title: Establish the initial access vector,
+     guidance: "Correlate VPN/RDP/phishing evidence with the earliest malicious activity on patient zero.", success: "Vector established with evidence, or recorded as not established"}
+  - {id: eradicate, phase: eradicate, kind: eradicate, action: recommend.eradicate, title: Remove persistence and attacker tooling,
+     guidance: "From the persistence findings (services, scheduled tasks, Run keys), list each item to remove.", success: Every persistence finding has a remediation record}
+  - {id: restore, phase: recover, kind: recover, action: recovery.restore, requires_approval: true, title: Restore from known-good backups,
+     guidance: "Restore only hosts whose evidence is preserved; verify backup integrity first.", success: Each restored host verified}
+  - {id: review, phase: post_incident, kind: review, title: Post-incident review,
+     guidance: "Record lessons learned and follow-up tasks (backup testing, MFA coverage, EDR gaps).", success: Lessons and follow-ups recorded}

@@ -83,6 +83,19 @@ OPS = {
     "cancel_engine_request": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.cancel_engine_request(p, t.ereq["id"])),
     "create_user": (Permission.USER_MANAGE, lambda t, p: t.svc.create_user(p, "someone.new", "long enough pass", "examiner")),
     "list_users": (Permission.USER_MANAGE, lambda t, p: t.svc.list_users(p)),
+    "list_playbooks": (Permission.INCIDENT_READ, lambda t, p: t.svc.list_playbooks(p)),
+    "list_my_incidents": (Permission.INCIDENT_READ, lambda t, p: t.svc.list_my_incidents(p)),
+    "list_case_incidents": (Permission.INCIDENT_READ, lambda t, p: t.svc.list_case_incidents(p, t.case.id)),
+    "get_incident": (Permission.INCIDENT_READ, lambda t, p: t.svc.get_incident(p, t.incident["id"])),
+    "incident_timeline": (Permission.INCIDENT_READ, lambda t, p: t.svc.incident_timeline(p, t.incident["id"])),
+    "incident_report": (Permission.INCIDENT_READ, lambda t, p: t.svc.incident_report(p, t.incident["id"])),
+    "create_incident": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.create_incident(p, t.case.id, "i", "malware", "low", "p4")),
+    "update_incident": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.update_incident(p, t.incident["id"], severity="high")),
+    "apply_playbook": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.apply_playbook(p, t.incident["id"], "malware")),
+    "add_incident_task": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.add_incident_task(p, t.incident["id"], "t", "triage", "collect")),
+    "add_lesson": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.add_lesson(p, t.incident["id"], "lesson", "l")),
+    "update_incident_task": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.update_incident_task(p, t.itask, "note", note="n")),
+    "decide_incident_task": (Permission.INCIDENT_APPROVE, lambda t, p: t.svc.decide_incident_task(p, t.itask, "approve")),
     "license_status": (Permission.SELF_SERVICE, lambda t, p: t.svc.license_status(p)),
     "install_license": (Permission.LICENSE_MANAGE, lambda t, p: t.svc.install_license(p, "{}")),
     "set_user_role": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_role(p, "u-other", "examiner")),
@@ -108,7 +121,7 @@ UNKNOWN_ID_OPS = {"get_artifact", "artifact_provenance", "get_entity", "get_rela
 SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_user_role", "set_user_disabled",
                 "revoke_user_sessions", "reset_user_password", "change_password", "logout",
                 "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding",
-                "install_license"}
+                "install_license", "update_incident", "apply_playbook", "decide_incident_task"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
@@ -119,7 +132,10 @@ EXPECTED = {
                  "artifact_provenance", "graph_freshness", "get_memberships", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline",
                  "engine_list_agents", "engine_list_tools", "engine_tool_status", "submit_engine_request", "submit_investigation", "get_engine_request",
                  "list_engine_requests", "engine_report", "review_engine_finding", "engine_finding_reviews", "get_engine_task", "cancel_engine_request", "engine_run_pending", "engine_serve",
-                 "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard", "license_status"},
+                 "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard", "license_status",
+                 "list_playbooks", "list_my_incidents", "list_case_incidents", "get_incident", "incident_timeline", "incident_report",
+                 "create_incident", "update_incident", "apply_playbook", "add_incident_task", "add_lesson", "update_incident_task",
+                 "decide_incident_task"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
               "revoke_case_access", "case_members", "list_audit_events", "license_status", "install_license"},
@@ -147,6 +163,8 @@ class AuthzBase(ServiceTestCase):
         self.greq = self.svc.request_graph(self.examiner, self.case.id)
         self.ereq = self.svc.submit_engine_request(self.examiner, self.case.id, {
             "tasks": [{"node": "d", "capability": "evidence.describe", "inputs": {"evidence_id": self.rec.id}}], "evidence_ids": [self.rec.id]})
+        self.incident = self.svc.create_incident(self.examiner, self.case.id, "authz incident", "ransomware", "high", "p2")
+        self.itask = self.svc.apply_playbook(self.examiner, self.incident["id"], "ransomware")["tasks"][0]["id"]
         self.norole = self.auth.authenticate({"username": "norole"})
         self.who = {"examiner": self.examiner, "admin": self.admin, "norole": self.norole}
 

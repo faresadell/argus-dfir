@@ -21,6 +21,7 @@ _RAW_OUTPUTS_DDL = """CREATE TABLE IF NOT EXISTS run_raw_outputs(
 from .repository_engine import ENGINE_DDL  # noqa: E402
 from .repository_case import CASE_DDL  # noqa: E402
 from .repository_license import LICENSE_DDL  # noqa: E402
+from .repository_incident import INCIDENT_DDL  # noqa: E402
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases(
@@ -363,6 +364,7 @@ class SqliteRepository(SqlRepositoryBase):
             c.executescript(ENGINE_DDL)
             c.executescript(CASE_DDL)
             c.executescript(LICENSE_DDL)
+            c.executescript(INCIDENT_DDL)
             self._upgrade_raw_stream_check(c)
             if "seq" not in [r[1] for r in c.execute("PRAGMA table_info(graph_runs)")]:   # database created by an earlier Phase 8 build
                 c.execute("ALTER TABLE graph_runs ADD COLUMN seq INTEGER NOT NULL DEFAULT 0")   # old rows keep 0: ordered by finished_at, id

@@ -27,3 +27,5 @@ GRANT UPDATE (cancel_requested) ON engine_requests TO argus_api;
 GRANT SELECT, INSERT ON case_events TO argus_api;
 -- Licensing (migration 0012): the API appends licence installations; never updates or deletes.
 GRANT SELECT, INSERT ON license_installs TO argus_api;
+-- Incident response (migration 0013): append-only.
+GRANT SELECT, INSERT ON incidents, incident_events, incident_tasks, incident_task_events TO argus_api;

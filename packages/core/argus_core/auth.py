@@ -62,6 +62,9 @@ class Permission(str, enum.Enum):
     ENGINE_READ = "engine.read"
     USER_MANAGE = "user.manage"
     LICENSE_MANAGE = "license.manage"
+    INCIDENT_READ = "incident.read"
+    INCIDENT_WRITE = "incident.write"
+    INCIDENT_APPROVE = "incident.approve"
     SELF_SERVICE = "account.self"
 
 
@@ -73,7 +76,8 @@ ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
                               Permission.CASE_READ, Permission.CASE_UPDATE, Permission.CASE_ACCESS_MANAGE, Permission.ANALYSIS_RUN,
                               Permission.ANALYSIS_READ, Permission.FINDING_CREATE, Permission.FINDING_REVIEW,
                               Permission.FINDING_READ, Permission.REPORT_GENERATE, Permission.REPORT_READ, Permission.GRAPH_REQUEST,
-                              Permission.GRAPH_READ, Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE}),
+                              Permission.GRAPH_READ, Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE,
+                              Permission.INCIDENT_READ, Permission.INCIDENT_WRITE, Permission.INCIDENT_APPROVE}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
                            Permission.AUDIT_VERIFY, Permission.AUDIT_READ, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
                            Permission.LICENSE_MANAGE, Permission.SELF_SERVICE}),

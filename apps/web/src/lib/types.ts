@@ -364,3 +364,24 @@ export interface InvestigationReport {
 export interface ApiErrorBody {
   error: { code: string; message: string; request_id?: string };
 }
+
+// ---- incident response (L2) ----
+export interface PlaybookStep { id: string; phase: string; kind: string; title: string; guidance: string; success: string; action?: string | null; requires_approval: boolean }
+export interface Playbook {
+  id: string; version: string; title: string; categories: string[]; summary: string; prerequisites: string[]; evidence_sources: string[];
+  success_criteria: string[]; failure_handling: string[]; report_sections: string[]; sha256: string; steps: PlaybookStep[];
+}
+export interface IncidentTask {
+  id: string; incident_id: string; playbook_id?: string | null; step_id?: string | null; title: string; phase: string; kind: string;
+  action?: string | null; requires_approval: boolean; guidance: string; success: string; created_at: string; status: string; approval: string;
+  approval_requested_by?: string | null; approved_by?: string | null; executed_by?: string | null; verified_by?: string | null;
+  links: { kind: string; id: string }[]; notes: { text: string; at: string; by: string; event: string }[]; updated_at: string;
+}
+export interface Incident {
+  id: string; case_id: string; title: string; category: string; summary: string; status: string; severity: string; priority: string;
+  assignee?: string | null; detected_at?: string | null; created_by: string; created_at: string; updated_at: string; updated_by: string;
+  playbooks: { id: string; version: string; sha256: string; at: string; by: string }[];
+  lessons: { kind: string; text: string; at: string; by: string }[];
+  open_approvals: number; task_counts?: Record<string, number> | null; tasks?: IncidentTask[] | null;
+}
+export interface IncidentTimelineItem { at: string; actor: string; kind: string; text: string; ref: string }

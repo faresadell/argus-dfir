@@ -739,3 +739,164 @@ class LicenseStatusOut(Out):
 
 
 REQUEST_MODELS.append(LicenseInstallIn)
+
+
+# ---- incident response (L2) --------------------------------------------------------------------------------------------
+_ID128 = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+
+
+class IncidentCreateIn(In):
+    title: str = Field(min_length=1, max_length=200)
+    category: Literal["ransomware", "account_compromise", "malware", "phishing", "data_exfiltration", "network_intrusion", "insider", "dos",
+                      "hunt", "other"]
+    severity: Literal["low", "medium", "high", "critical"]
+    priority: Literal["p1", "p2", "p3", "p4"]
+    summary: str = Field(default="", max_length=4000)
+    detected_at: Optional[str] = Field(default=None, max_length=64)
+
+
+class IncidentUpdateIn(In):
+    status: Optional[Literal["new", "triage", "investigating", "containing", "eradicating", "recovering", "post_incident", "closed"]] = None
+    severity: Optional[Literal["low", "medium", "high", "critical"]] = None
+    priority: Optional[Literal["p1", "p2", "p3", "p4"]] = None
+    assignee: Optional[str] = Field(default=None, pattern=_ID128)
+    note: str = Field(default="", max_length=4000)
+
+
+class PlaybookApplyIn(In):
+    playbook_id: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,63}$")
+
+
+class IncidentTaskIn(In):
+    title: str = Field(min_length=1, max_length=200)
+    phase: Literal["triage", "investigate", "contain", "eradicate", "recover", "post_incident"]
+    kind: Literal["collect", "investigate", "hunt", "contain", "eradicate", "recover", "review"]
+    guidance: str = Field(default="", max_length=4000)
+
+
+class LessonIn(In):
+    kind: Literal["lesson", "followup"]
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class TaskEventIn(In):
+    kind: Literal["status", "note", "link", "approval_requested", "executed", "verified"]
+    status: Optional[Literal["open", "in_progress", "done", "skipped", "blocked"]] = None
+    note: str = Field(default="", max_length=4000)
+    link_kind: Optional[Literal["evidence", "engine_request", "finding", "hunt"]] = None
+    link_id: Optional[str] = Field(default=None, pattern=_ID128)
+
+
+class TaskDecisionIn(In):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=4000)
+
+
+class PlaybookStepOut(Out):
+    id: str
+    phase: str
+    kind: str
+    title: str
+    guidance: str
+    success: str
+    action: Optional[str] = None
+    requires_approval: bool
+
+
+class PlaybookOut(Out):
+    id: str
+    version: str
+    title: str
+    categories: list[str]
+    summary: str
+    prerequisites: list[str]
+    evidence_sources: list[str]
+    success_criteria: list[str]
+    failure_handling: list[str]
+    report_sections: list[str]
+    sha256: str
+    steps: list[PlaybookStepOut]
+
+
+class TaskNoteOut(Out):
+    text: str
+    at: str
+    by: str
+    event: str
+
+
+class TaskLinkOut(Out):
+    kind: str
+    id: str
+
+
+class IncidentTaskOut(Out):
+    id: str
+    incident_id: str
+    playbook_id: Optional[str] = None
+    step_id: Optional[str] = None
+    title: str
+    phase: str
+    kind: str
+    action: Optional[str] = None
+    requires_approval: bool
+    guidance: str
+    success: str
+    created_at: str
+    status: str
+    approval: str
+    approval_requested_by: Optional[str] = None
+    approved_by: Optional[str] = None
+    executed_by: Optional[str] = None
+    verified_by: Optional[str] = None
+    links: list[TaskLinkOut]
+    notes: list[TaskNoteOut]
+    updated_at: str
+
+
+class AppliedPlaybookOut(Out):
+    id: str
+    version: str
+    sha256: str
+    at: str
+    by: str
+
+
+class LessonOut(Out):
+    kind: str
+    text: str
+    at: str
+    by: str
+
+
+class IncidentOut(Out):
+    id: str
+    case_id: str
+    title: str
+    category: str
+    summary: str
+    status: str
+    severity: str
+    priority: str
+    assignee: Optional[str] = None
+    detected_at: Optional[str] = None
+    created_by: str
+    created_at: str
+    updated_at: str
+    updated_by: str
+    playbooks: list[AppliedPlaybookOut]
+    lessons: list[LessonOut]
+    open_approvals: int = 0
+    task_counts: Optional[dict[str, int]] = None
+    tasks: Optional[list[IncidentTaskOut]] = None
+
+
+class IncidentTimelineItemOut(Out):
+    at: str
+    actor: str
+    kind: str
+    text: str
+    ref: str
+
+
+REQUEST_MODELS.extend([IncidentCreateIn, IncidentUpdateIn, PlaybookApplyIn, IncidentTaskIn, LessonIn, TaskEventIn, TaskDecisionIn])

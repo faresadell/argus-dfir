@@ -164,3 +164,6 @@ export function evidenceTypeLabel(t: string | null | undefined): string {
   if (!t) return "Not classified yet";
   return EVIDENCE_TYPE_LABEL[t] || t.replace(/_/g, " ");
 }
+
+/** Badge tone per incident severity. */
+export const SEV_TONE: Record<string, string> = { critical: "danger", high: "danger", medium: "warn", low: "" };

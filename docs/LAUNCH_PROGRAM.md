@@ -72,8 +72,16 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 
 ## 5. Incident response (pre-launch scope)
 
-Every row is **M**: incidents, severity and priority, triage, playbooks, containment and remediation recommendations, response tracking,
-recovery, incident timeline, report, post-incident review and lessons learned. Built in L2, on top of cases.
+| Capability | Status | Where / evidence | Gap |
+|---|---|---|---|
+| Incidents on cases: status, severity, priority, assignee, append-only history | V | `incidents.py`, `service_incident.py`, migration 0013, docs/INCIDENT_RESPONSE.md | — |
+| Data-driven playbooks, validated at load, SHA-256 recorded when applied | V | `deploy/playbooks/` (7 playbooks, 40 steps), tests/unit/test_incidents.py | — |
+| Response tasks, two-person approval, execution and independent verification | V | tests/api/test_api_incidents.py | Action dispatch to endpoints is L4 |
+| Containment and remediation recommendations (guidance per step) | V | playbook steps | — |
+| Incident timeline and report (JSON/HTML with hash) from recorded data | V | `build_report`, `report_html` | Signed export bundle (L2b) |
+| Post-incident review, lessons learned, follow-ups; close rules | V | `check_close` | — |
+| Console: queue, detail, approvals, playbooks, review | V | apps/web `/incidents`, web e2e step | — |
+| Legal hold, retention, secure disposal | M | — | L2b |
 
 ## 6. Threat hunting (pre-launch scope)
 
@@ -88,7 +96,7 @@ execution status, coverage and missing data, detection validation, and the link 
 | Endpoint enrollment, inventory, scoped credentials, revocation | M | L4 |
 | Remote collection jobs (predefined collectors only, no shell), status, cancel, timeout, audit | M | L4 |
 | Signed collector packages and updates | M | L4: Ed25519 manifest signing. The real signing key is the owner's (same rule as the release key). |
-| Endpoint isolation and other high-impact actions behind policy and two-person approval | M | L2 (approval model) + L4 (action dispatch) |
+| Endpoint isolation and other high-impact actions behind policy and two-person approval | P | Approval model is V (L2); action dispatch is L4 |
 
 ## 8. Enterprise
 
@@ -132,9 +140,10 @@ execution status, coverage and missing data, detection validation, and the link 
 
 ## 12. Playbooks (end-to-end, tested)
 
-Ransomware, account compromise, malware, threat hunting, endpoint, network, containment and recovery: all **M**. They are shipped as
-data-driven playbooks in L2/L3, each with prerequisites, evidence sources, authorised actions, approvals, success criteria, failure
-handling and report.
+| Playbook | Status | Gap |
+|---|---|---|
+| Ransomware, account compromise, malware, network intrusion, endpoint investigation, containment and recovery | V as response workflows (validation, approvals, closing, report tested through the API) | Steps that collect from endpoints or cloud become executable in L4/L5; until then they are guided manual steps, and the playbook says so |
+| Threat hunting | P | The playbook exists; hunt execution is L3 |
 
 ## Build order (dependency-aware)
 
