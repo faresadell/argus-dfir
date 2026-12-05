@@ -18,8 +18,8 @@ FROM ${BASE} AS apt-base
 ARG SNAPSHOT=20261201T000000Z
 ENV DEBIAN_FRONTEND=noninteractive
 # 1. ca-certificates from the regular archive (plain HTTP, signature-checked by apt) only to reach the HTTPS snapshot; 2. everything else from the snapshot.
-# ca() prints the apt option that points TLS at the optional build secret for this one command; nothing is copied into the image.
-RUN --mount=type=secret,id=extra_ca,required=false set -eu; \
+# mode=0444: apt fetches as the unprivileged _apt user; the bundle holds public CA certificates only. ca-opt prints the apt option that points TLS at the optional build secret for this one command; nothing is copied into the image.
+RUN --mount=type=secret,id=extra_ca,required=false,mode=0444 set -eu; \
     apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates; \
     sed -i "s#^URIs: http://\(archive\|security\).ubuntu.com/ubuntu/\?#URIs: https://snapshot.ubuntu.com/ubuntu/${SNAPSHOT}/#" /etc/apt/sources.list.d/ubuntu.sources; \
     grep -q "snapshot.ubuntu.com/ubuntu/${SNAPSHOT}" /etc/apt/sources.list.d/ubuntu.sources; \
@@ -28,24 +28,24 @@ RUN --mount=type=secret,id=extra_ca,required=false set -eu; \
     apt-get $(ca-opt) update -q
 
 FROM apt-base AS tools
-RUN --mount=type=secret,id=extra_ca,required=false set -eu; \
+RUN --mount=type=secret,id=extra_ca,required=false,mode=0444 set -eu; \
     apt-get $(ca-opt) install -y -q --no-install-recommends gcc g++ make curl git perl cmake libjpeg-dev zlib1g-dev xz-utils
 COPY scripts/build_forensic_tools.sh /build/build_forensic_tools.sh
-RUN --mount=type=secret,id=extra_ca,required=false set -eu; \
+RUN --mount=type=secret,id=extra_ca,required=false,mode=0444 set -eu; \
     if [ -s /run/secrets/extra_ca ]; then export CURL_CA_BUNDLE=/run/secrets/extra_ca GIT_SSL_CAINFO=/run/secrets/extra_ca; fi; \
     PREFIX_ROOT=/opt/argus-tools TOOLS="tsk qpdf exiftool" /build/build_forensic_tools.sh
 ARG PY_URL=https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz
 ARG PY_SHA256=74476ed07c13f985dec8d55715c71154c1b2e88c9bcd0ef3c3ed39e8e14fef0c
-RUN --mount=type=secret,id=extra_ca,required=false set -eu; \
+RUN --mount=type=secret,id=extra_ca,required=false,mode=0444 set -eu; \
     if [ -s /run/secrets/extra_ca ]; then export CURL_CA_BUNDLE=/run/secrets/extra_ca; fi; curl -fsSL -o /tmp/python.tgz "$PY_URL"; echo "$PY_SHA256  /tmp/python.tgz" | sha256sum -c -; \
     mkdir -p /opt && tar -xzf /tmp/python.tgz -C /opt && rm /tmp/python.tgz && /opt/python/bin/python3 -c "import sys; assert sys.version_info[:2] == (3, 13)"
 COPY env/portable/requirements.txt /build/requirements.txt
-RUN --mount=type=secret,id=extra_ca,required=false set -eu; \
+RUN --mount=type=secret,id=extra_ca,required=false,mode=0444 set -eu; \
     if [ -s /run/secrets/extra_ca ]; then export PIP_CERT=/run/secrets/extra_ca; fi; \
     /opt/python/bin/python3 -m pip install -q --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: -r /build/requirements.txt
 
 FROM apt-base AS final
-RUN --mount=type=secret,id=extra_ca,required=false set -eu; \
+RUN --mount=type=secret,id=extra_ca,required=false,mode=0444 set -eu; \
     apt-get $(ca-opt) install -y -q --no-install-recommends e2fsprogs=1.47.0-2.4~exp1ubuntu4.1 git perl openssl util-linux && \
     rm -rf /var/lib/apt/lists/* /usr/local/bin/ca-opt
 COPY --from=tools /opt/argus-tools /opt/argus-tools
