@@ -36,6 +36,9 @@ The OS-level separation (different Unix users and directories) is a procedure he
 - **Licence (production).** A production instance without a valid licence is **read-only**: data stays readable and verifiable, but nothing new can be
   created. After the first admin signs in, install the vendor-signed licence (console → Licence, or `POST /v1/license`). Migration 0012 and
   `GRANT SELECT, INSERT ON license_installs TO argus_api` are required. See [LICENSING.md](LICENSING.md).
+- **Retention and legal hold.** Disposal stays disabled until `ARGUS_RETENTION_DAYS` is set; the period is the customer's legal decision.
+  Disposal needs two administrators. Migration 0014 and the grants in `deploy/postgres/grants_api.sql` / `grants_worker.sql` are required.
+  Disposal deletes files only: align backup retention and media sanitisation with it. See [RETENTION.md](RETENTION.md).
 
 ## 4. Database setup and migrations (tested on PG16)
 ```

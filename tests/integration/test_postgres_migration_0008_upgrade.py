@@ -92,7 +92,7 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.sql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations").stdout.strip(), "1,2,3,4,5,6,7")
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.sql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations").stdout.strip(), "1,2,3,4,5,6,7,8,9,10,11,12,13")
+        self.assertEqual(self.sql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations").stdout.strip(), "1,2,3,4,5,6,7,8,9,10,11,12,13,14")
         self.assertEqual(digest(self.pg, self.db), self.before)                    # not one pre-existing row changed (jobs, runs, artifacts, graph runs)
         self.assertEqual(self.sql("SELECT count(*) FROM analysis_job_inputs").stdout.strip(), "0")   # old jobs are whole-evidence jobs: no input row
         self.assertEqual(self.pg.migrate(self.db).returncode, 0)

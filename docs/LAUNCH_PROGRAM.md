@@ -78,10 +78,10 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, or B with
 | Data-driven playbooks, validated at load, SHA-256 recorded when applied | V | `deploy/playbooks/` (7 playbooks, 40 steps), tests/unit/test_incidents.py | — |
 | Response tasks, two-person approval, execution and independent verification | V | tests/api/test_api_incidents.py | Action dispatch to endpoints is L4 |
 | Containment and remediation recommendations (guidance per step) | V | playbook steps | — |
-| Incident timeline and report (JSON/HTML with hash) from recorded data | V | `build_report`, `report_html` | Signed export bundle (L2b) |
+| Incident timeline and report (JSON/HTML with hash) from recorded data | V | `build_report`, `report_html` | Signed export bundle (L7, with the support bundle) |
 | Post-incident review, lessons learned, follow-ups; close rules | V | `check_close` | — |
 | Console: queue, detail, approvals, playbooks, review | V | apps/web `/incidents`, web e2e step | — |
-| Legal hold, retention, secure disposal | M | — | L2b |
+| Legal hold, retention, secure disposal | V | docs/RETENTION.md, tests/unit/test_retention.py, tests/api/test_api_retention.py | — |
 
 ## 6. Threat hunting (pre-launch scope)
 
@@ -107,8 +107,8 @@ execution status, coverage and missing data, detection validation, and the link 
 | MFA (TOTP) | M | — | L1b |
 | SSO (OIDC) | M | — | L1b: OIDC code flow. A real IdP test is **B** (needs a customer or dev tenant). |
 | Organizations / multi-tenancy | M | — | L1b: `org_id` on cases. Deployment-per-customer is the default isolation model. |
-| Tamper-evident audit + export | V | hash chain, `/v1/audit/events` | Signed export bundle (L2) |
-| Retention, legal hold, secure disposal | M | — | L2 |
+| Tamper-evident audit + export | V | hash chain, `/v1/audit/events` | Signed export bundle (L7) |
+| Retention, legal hold, two-person disposal with certificate | V | `service_retention.py`, migration 0014, docs/RETENTION.md | Media sanitisation and backup expiry are operator duties (documented) |
 | Backup / restore | P | `deploy/docker/backup.sh` | Restore test (L7) |
 | Upgrades and migrations | V | `scripts/pg_migrate.sh` (checksum-pinned) | — |
 | Support diagnostics without evidence | M | — | L7 |

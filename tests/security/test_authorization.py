@@ -111,6 +111,14 @@ OPS = {
     "case_activity": (Permission.CASE_READ, lambda t, p: t.svc.case_activity(p, t.case.id)),
     "dashboard": (Permission.CASE_READ, lambda t, p: t.svc.dashboard(p)),
     "list_audit_events": (Permission.AUDIT_READ, lambda t, p: t.svc.list_audit_events(p)),
+    "retention_overview": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.retention_overview(p)),
+    "legal_hold": (Permission.LEGAL_HOLD_READ, lambda t, p: t.svc.legal_hold(p, t.case.id)),
+    "set_legal_hold": (Permission.LEGAL_HOLD_MANAGE, lambda t, p: t.svc.set_legal_hold(p, t.case.id, "place", "litigation expected")),
+    "request_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.request_disposal(p, t.case.id, "retention elapsed")),
+    "list_disposals": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.list_disposals(p)),
+    "get_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.get_disposal(p, "no-such-request")),
+    "decide_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.decide_disposal(p, "no-such-request", "approve")),
+    "execute_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.execute_disposal(p, "no-such-request")),
 }
 # run_analysis needs a real tool and a supported file; for it the "allowed" check is only that AUTHORIZATION passes
 # (the synthetic .bin evidence is rejected as an unsupported type, which proves the call got past the gate).
@@ -121,7 +129,8 @@ UNKNOWN_ID_OPS = {"get_artifact", "artifact_provenance", "get_entity", "get_rela
 SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_user_role", "set_user_disabled",
                 "revoke_user_sessions", "reset_user_password", "change_password", "logout",
                 "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding",
-                "install_license", "update_incident", "apply_playbook", "decide_incident_task"}
+                "install_license", "update_incident", "apply_playbook", "decide_incident_task",
+                "request_disposal", "get_disposal", "decide_disposal", "execute_disposal"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
@@ -135,10 +144,12 @@ EXPECTED = {
                  "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard", "license_status",
                  "list_playbooks", "list_my_incidents", "list_case_incidents", "get_incident", "incident_timeline", "incident_report",
                  "create_incident", "update_incident", "apply_playbook", "add_incident_task", "add_lesson", "update_incident_task",
-                 "decide_incident_task"},
+                 "decide_incident_task", "legal_hold"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
-              "revoke_case_access", "case_members", "list_audit_events", "license_status", "install_license"},
+              "revoke_case_access", "case_members", "list_audit_events", "license_status", "install_license",
+              "retention_overview", "legal_hold", "set_legal_hold", "request_disposal", "list_disposals", "get_disposal", "decide_disposal",
+              "execute_disposal"},
     "norole": set(),
 }
 

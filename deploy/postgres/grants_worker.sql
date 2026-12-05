@@ -11,6 +11,7 @@ GRANT SELECT ON cases, case_events, evidence_items, case_access_events, analysis
 GRANT SELECT (id, subject_id, action, roles_json, at) ON auth_user_events TO argus_worker;
 GRANT SELECT, INSERT ON integrity_checks, custody_events, audit_log, analysis_job_events TO argus_worker;
 GRANT UPDATE (state) ON evidence_items TO argus_worker;     -- quarantine on an integrity failure
+GRANT SELECT ON evidence_disposals TO argus_worker;          -- disposed evidence is refused before any byte is read
 GRANT INSERT ON analysis_runs, observations, analysis_run_provenance, run_raw_outputs, worker_status_events TO argus_worker;
 GRANT SELECT ON analysis_runs, analysis_run_provenance, run_raw_outputs TO argus_worker;     -- the result transaction reads back what it wrote; the orphan sweeper asks which runs have recorded raw output
 -- Evidence graph (migration 0006): the worker reads recorded observations/requests and writes graph results (one transaction).

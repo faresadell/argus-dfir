@@ -900,3 +900,87 @@ class IncidentTimelineItemOut(Out):
 
 
 REQUEST_MODELS.extend([IncidentCreateIn, IncidentUpdateIn, PlaybookApplyIn, IncidentTaskIn, LessonIn, TaskEventIn, TaskDecisionIn])
+
+
+# ---- legal hold, retention, disposal (service_retention.py; docs/RETENTION.md) --------------------------------------------------------
+class LegalHoldIn(In):
+    action: Literal["place", "release"]
+    reason: str = Field(min_length=1, max_length=2000)
+    matter_ref: str = Field(default="", max_length=200)
+
+
+class DisposalRequestIn(In):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class DisposalDecisionIn(In):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=2000)
+
+
+class LegalHoldEventOut(Out):
+    id: int
+    action: str
+    reason: str
+    matter_ref: str
+    actor: str
+    at: str
+
+
+class LegalHoldOut(Out):
+    case_id: str
+    on_hold: bool
+    events: list[LegalHoldEventOut]
+
+
+class RetentionCaseOut(Out):
+    """Metadata only: no case name, description or evidence content."""
+    case_id: str
+    status: str
+    created_at: str
+    closed_at: Optional[str] = None
+    eligible_at: Optional[str] = None
+    evidence_items: int
+    evidence_bytes: int
+    legal_hold: bool
+    disposed: bool
+    open_incidents: int
+    eligible: bool
+    blocking_reasons: list[str]
+
+
+class RetentionOverviewOut(Out):
+    retention_days: Optional[int] = None
+    disposal_enabled: bool
+    cases: list[RetentionCaseOut]
+
+
+class DisposalEventOut(Out):
+    id: int
+    kind: str
+    note: str
+    detail: dict
+    actor: str
+    at: str
+
+
+class DisposalOut(Out):
+    id: str
+    case_id: str
+    reason: str
+    basis: dict
+    requested_by: str
+    requested_at: str
+    state: Literal["pending", "approved", "rejected", "executed"]
+    approved_by: Optional[str] = None
+    approved_at: Optional[str] = None
+    rejected_by: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    executed_by: Optional[str] = None
+    executed_at: Optional[str] = None
+    bytes_remaining: list[str]
+    events: list[DisposalEventOut]
+    certificate: Optional[dict] = None
+
+
+REQUEST_MODELS.extend([LegalHoldIn, DisposalRequestIn, DisposalDecisionIn])

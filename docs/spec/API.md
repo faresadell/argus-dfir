@@ -45,6 +45,14 @@ and send the header itself.
 | GET | `/v1/incidents/{incident_id}/report` | Bearer | Incident report from recorded data (`format=json` or `html`; `X-Report-SHA256`) | - |
 | POST | `/v1/incident-tasks/{task_id}/events` | Bearer | Task status, note, link (same case only), approval request, execution, verification | - |
 | POST | `/v1/incident-tasks/{task_id}/decision` | Bearer | Approve or reject (with reason) a requested action; never the requester (`incident.approve`) | - |
+| GET | `/v1/retention` | Bearer | Retention policy and every case's retention status, metadata only (admin) | - |
+| GET | `/v1/cases/{case_id}/legal-hold` | Bearer | Legal hold state and append-only history (members; admins) | - |
+| POST | `/v1/cases/{case_id}/legal-hold` | Bearer | Place or release a legal hold with a reason (admin) | - |
+| POST | `/v1/cases/{case_id}/disposals` | Bearer | Request disposal of an eligible closed case's evidence bytes (admin) | - |
+| GET | `/v1/disposals` | Bearer | Disposal requests and their state (admin) | - |
+| GET | `/v1/disposals/{request_id}` | Bearer | A disposal request, its events and, once executed, its certificate (admin) | - |
+| POST | `/v1/disposals/{request_id}/decision` | Bearer | Approve or reject (with reason); never the requester (admin) | - |
+| POST | `/v1/disposals/{request_id}/execute` | Bearer | Record every item with its hash, then remove the bytes; re-run removes leftovers (admin) | - |
 | GET | `/v1/users` | Bearer | List accounts (admin) | - |
 | POST | `/v1/users` | Bearer | Create an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/role` | Bearer | Set the single role of an account (admin) | rate:sensitive |

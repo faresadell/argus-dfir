@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional
 from . import licensing
 from .authz_gate import requires  # noqa: F401  (re-exported: service.requires)
 from .service_incident import IncidentServiceMixin
+from .service_retention import RetentionServiceMixin
 from .anchors import AnchorLog, analyze as analyze_anchors
 from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
@@ -61,7 +62,7 @@ def sanitize_filename(name: str) -> str:
 _DERIVED_LOCK = threading.Lock()
 
 
-class EvidenceService(IncidentServiceMixin):
+class EvidenceService(IncidentServiceMixin, RetentionServiceMixin):
     def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
@@ -69,7 +70,7 @@ class EvidenceService(IncidentServiceMixin):
                  job_max_attempts: int = 3, worker_report_ttl_s: int = 180,
                  max_pending_graph: int = 20, engine_agents=None, engine_tools=None, max_pending_engine: int = 50,
                  engine_adapter_mode: Optional[str] = None, license_keys: Optional[dict] = None,
-                 license_required: bool = False) -> None:
+                 license_required: bool = False, retention_days: Optional[int] = None) -> None:
         if not isinstance(authenticator, Authenticator):
             raise AuthenticationError("an Authenticator is required (there is no anonymous mode)")
         self.repo, self.store, self.anchors, self.authenticator = repo, store, anchors, authenticator
@@ -83,6 +84,9 @@ class EvidenceService(IncidentServiceMixin):
         # Licensing (licensing.py): verifying keys and whether a licence is mandatory (production). Enforced in _authorize.
         self.license_keys = dict(license_keys or {})
         self.license_required = bool(license_required)
+        if retention_days is not None and (isinstance(retention_days, bool) or not isinstance(retention_days, int) or not 1 <= retention_days <= 36500):
+            raise ValidationError("retention_days must be 1..36500 or None")
+        self.retention_days = retention_days      # None: disposal is disabled (service_retention.py)
         if engine_adapter_mode not in (None, "worker", "inprocess", "disabled"):
             raise ValidationError("engine_adapter_mode must be worker, inprocess or disabled")
         # How engine analysis tools execute: through the durable worker queue (API deployments), in this process (CLI/dev) or not at all (policy).
@@ -112,6 +116,7 @@ class EvidenceService(IncidentServiceMixin):
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
         kw.setdefault("license_keys", licensing.trusted_keys(cfg.license_keys_file))
         kw.setdefault("license_required", cfg.env == "production")
+        kw.setdefault("retention_days", cfg.retention_days)
         return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
 
     _SCOPED = ("case", "evidence", "run", "finding", "report", "job", "graph_request", "artifact", "entity", "relationship",
@@ -325,6 +330,8 @@ class EvidenceService(IncidentServiceMixin):
                    declared_sha256: Optional[str] = None, declared_size: Optional[int] = None,
                    max_bytes: Optional[int] = None) -> EvidenceRecord:
         self.repo.get_case(case_id)  # NotFoundError if unknown
+        if case_id in self.repo.disposed_case_ids():
+            raise ValidationError("the evidence of this case was disposed of under the retention policy; no new evidence is accepted")
         if original_filename is None:
             original_filename = os.path.basename(os.fspath(source)) if not hasattr(source, "read") else "unnamed"
         filename = sanitize_filename(original_filename)
@@ -418,6 +425,7 @@ class EvidenceService(IncidentServiceMixin):
         if context not in CONTEXTS:
             raise ValidationError(f"context must be one of {CONTEXTS}")
         rec = self.repo.get_evidence(evidence_id)
+        self._refuse_if_disposed(actor, evidence_id)       # disposed bytes are gone by design: not an integrity failure, never a quarantine
         computed, detail = None, ""
         try:
             path = self.store.path_for(rec.storage_relpath)
@@ -451,6 +459,7 @@ class EvidenceService(IncidentServiceMixin):
         else:
             actor_user = actor
         self._actor_may(actor_user, Permission.EVIDENCE_OPEN, rec.case_id)
+        self._refuse_if_disposed(actor, evidence_id)
         if rec.state != "available":
             raise EvidenceIntegrityError(f"evidence is {rec.state}; it is not read")
         path = self.store.path_for(rec.storage_relpath)

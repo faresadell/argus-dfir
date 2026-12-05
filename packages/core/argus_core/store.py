@@ -150,6 +150,20 @@ class EvidenceStore:
             os.chmod(d, 0o700)
             shutil.rmtree(d, ignore_errors=True)
 
+    def dispose_object(self, evidence_id: str) -> bool:
+        """Remove a DISPOSED item's bytes (the caller has already recorded the disposal with the item's hash). Returns False when nothing was there
+        (an earlier attempt finished). This is a filesystem deletion: it does not sanitise the physical medium (docs/RETENTION.md)."""
+        uuid.UUID(evidence_id)
+        d = self.objects / evidence_id
+        if d.is_symlink():
+            raise ValidationError("evidence object directory is a symlink")
+        if not d.exists():
+            return False
+        os.chmod(d, 0o700)
+        shutil.rmtree(d)
+        self._fsync_dir(self.objects)
+        return True
+
     @staticmethod
     def _fsync_dir(path: Path) -> None:
         fd = os.open(path, os.O_RDONLY)

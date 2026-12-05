@@ -66,6 +66,40 @@ def _one(model, item):
     return model.model_validate(item).model_dump(mode="json")
 
 
+# ---- legal hold, retention, disposal ------------------------------------------------------------------------------------------------
+def h_retention(c: Ctx):
+    return _one(S.RetentionOverviewOut, c.svc.retention_overview(c.principal))
+
+
+def h_legal_hold_get(c: Ctx):
+    return _one(S.LegalHoldOut, c.svc.legal_hold(c.principal, c.params["case_id"]))
+
+
+def h_legal_hold_set(c: Ctx):
+    b = c.body
+    return _one(S.LegalHoldOut, c.svc.set_legal_hold(c.principal, c.params["case_id"], b.action, b.reason, b.matter_ref))
+
+
+def h_disposal_request(c: Ctx):
+    return _one(S.DisposalOut, c.svc.request_disposal(c.principal, c.params["case_id"], c.body.reason))
+
+
+def h_disposals(c: Ctx):
+    return _list(S.DisposalOut, c.svc.list_disposals(c.principal))
+
+
+def h_disposal_get(c: Ctx):
+    return _one(S.DisposalOut, c.svc.get_disposal(c.principal, c.params["request_id"]))
+
+
+def h_disposal_decision(c: Ctx):
+    return _one(S.DisposalOut, c.svc.decide_disposal(c.principal, c.params["request_id"], c.body.decision, c.body.note))
+
+
+def h_disposal_execute(c: Ctx):
+    return _one(S.DisposalOut, c.svc.execute_disposal(c.principal, c.params["request_id"]))
+
+
 # ---- health / meta ---------------------------------------------------------------------------------------------------
 def h_healthz(c: Ctx):
     return {"status": "ok"}
@@ -725,6 +759,22 @@ ENDPOINTS: list[Endpoint] = [
     E("POST", "/v1/incident-tasks/{task_id}/decision", "incident_task_decision",
       "Approve or reject an action (two-person rule: never the requester)", "incidents", h_task_decision, body=S.TaskDecisionIn,
       response=S.IncidentTaskOut, rate="sensitive"),
+    E("GET", "/v1/retention", "retention", "Retention policy and the retention status of every case (metadata only; admin)", "retention",
+      h_retention, response=S.RetentionOverviewOut),
+    E("GET", "/v1/cases/{case_id}/legal-hold", "legal_hold_get", "Legal hold state and its append-only history", "retention", h_legal_hold_get,
+      response=S.LegalHoldOut),
+    E("POST", "/v1/cases/{case_id}/legal-hold", "legal_hold_set", "Place or release a legal hold, with a reason (admin)", "retention",
+      h_legal_hold_set, body=S.LegalHoldIn, response=S.LegalHoldOut, rate="sensitive"),
+    E("POST", "/v1/cases/{case_id}/disposals", "disposal_request", "Request disposal of a case's evidence bytes under the retention policy (admin)",
+      "retention", h_disposal_request, body=S.DisposalRequestIn, status=201, response=S.DisposalOut, rate="sensitive"),
+    E("GET", "/v1/disposals", "disposals", "Disposal requests with their state (admin)", "retention", h_disposals, response=S.DisposalOut, is_list=True),
+    E("GET", "/v1/disposals/{request_id}", "disposal_get", "A disposal request, its events and, once executed, its certificate", "retention",
+      h_disposal_get, response=S.DisposalOut),
+    E("POST", "/v1/disposals/{request_id}/decision", "disposal_decision", "Approve or reject a disposal request (never the requester)", "retention",
+      h_disposal_decision, body=S.DisposalDecisionIn, response=S.DisposalOut, rate="sensitive"),
+    E("POST", "/v1/disposals/{request_id}/execute", "disposal_execute",
+      "Execute an approved disposal: record every item with its hash, then remove the bytes (re-run removes what is left)", "retention",
+      h_disposal_execute, response=S.DisposalOut, rate="sensitive"),
     E("GET", "/v1/users", "users_list", "List accounts (admin)", "accounts", h_users, response=S.UserOut, is_list=True),
     E("POST", "/v1/users", "users_create", "Create an account (admin)", "accounts", h_user_create, body=S.UserCreateIn,
       status=201, response=S.UserOut, rate="sensitive"),

@@ -20,7 +20,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from argus_core.licensing import LicenseError
-from argus_core.errors import (ArgusError, AuthenticationError, AuthorizationError, EvidenceIntegrityError,
+from argus_core.errors import (ArgusError, AuthenticationError, AuthorizationError, EvidenceDisposedError, EvidenceIntegrityError,
                                NotFoundError, QueueFullError, QuotaExceededError, ToolUnavailableError, ValidationError)
 from argus_core.store import write_owner_record
 from argus_core.session_auth import PasswordSessionAuthenticator
@@ -220,6 +220,8 @@ class Api:
             return error_response(422, "validation_error", str(e)[:300], rid)
         if isinstance(e, QuotaExceededError):
             return error_response(413, "payload_too_large", "upload exceeds the configured maximum", rid)
+        if isinstance(e, EvidenceDisposedError):
+            return error_response(410, "evidence_disposed", str(e)[:300], rid)
         if isinstance(e, EvidenceIntegrityError):
             return error_response(409, "integrity_failure", str(e)[:300], rid)
         if isinstance(e, QueueFullError):

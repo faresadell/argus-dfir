@@ -14,6 +14,7 @@ Variables (see .env.example):
   ARGUS_ARGON2_MEMORY_KIB / ARGUS_ARGON2_ITERATIONS / ARGUS_ARGON2_LANES   (defaults 65536 / 3 / 4; production floor 19456 KiB, t>=2)
 
   ARGUS_LICENSE_PUBLIC_KEYS licence verification keys (development/test builds only; a release build embeds the vendor key)
+  ARGUS_RETENTION_DAYS      days a closed case is kept before its evidence may be disposed of (1..36500). Unset: disposal is disabled.
 
 Passwords should come from PGPASSFILE / PGPASSWORD / the secret file, not from the repository.
 """
@@ -98,6 +99,7 @@ class Config:
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD
     auth: AuthSettings = field(default_factory=AuthSettings)
     license_keys_file: Optional[str] = None
+    retention_days: Optional[int] = None
 
     def __repr__(self) -> str:  # never print credentials
         url = redact_url(self.database_url) if self.database_url else None
@@ -137,7 +139,16 @@ class Config:
         if backend == "postgres":
             url = cls._database_url(e)
             cls._check_url(url, env)
-        return cls(env, backend, Path(data_dir), url, max_bytes, AuthSettings.from_env(e, env), e.get("ARGUS_LICENSE_PUBLIC_KEYS") or None)
+        return cls(env, backend, Path(data_dir), url, max_bytes, AuthSettings.from_env(e, env), e.get("ARGUS_LICENSE_PUBLIC_KEYS") or None,
+                   cls._retention_days(e.get("ARGUS_RETENTION_DAYS")))
+
+    @staticmethod
+    def _retention_days(v: Optional[str]) -> Optional[int]:
+        if v is None or v.strip() == "":
+            return None
+        if not v.strip().isdigit() or not 1 <= int(v) <= 36500:
+            raise ConfigError("ARGUS_RETENTION_DAYS must be a whole number of days between 1 and 36500")
+        return int(v)
 
     @staticmethod
     def _database_url(e: Mapping[str, str]) -> str:

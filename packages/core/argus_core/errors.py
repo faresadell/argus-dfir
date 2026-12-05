@@ -21,6 +21,10 @@ class EvidenceIntegrityError(ArgusError):
     """Evidence bytes do not match the recorded hash, or are missing/unreadable."""
 
 
+class EvidenceDisposedError(EvidenceIntegrityError):
+    """The evidence bytes were disposed of under the retention policy; the record and its hashes remain."""
+
+
 class ConfigError(ArgusError):
     """Missing or unsafe configuration. Raised instead of falling back to a default that weakens security."""
 

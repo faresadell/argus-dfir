@@ -175,6 +175,13 @@ try {
       await shot(page, "04b-license");
     });
 
+    await step("retention page: disposal disabled without a retention period; holds managed by admins", async () => {
+      await page.goto(`${BASE}/admin/retention`);
+      await page.getByText("Disposal is disabled").waitFor({ timeout: 10000 });
+      const r = await inPage(page, `${BASE}/api/v1/retention`);
+      expect(r.status === 200 && r.json.disposal_enabled === false && r.json.retention_days == null, `retention ${r.status}`);
+    });
+
     await step("admin is refused case content by the API (separation of duties)", async () => {
       const r = await inPage(page, `${BASE}/api/v1/engine/agents`, { expectFailure: true });
       expect(r.status === 403, `status ${r.status}`);

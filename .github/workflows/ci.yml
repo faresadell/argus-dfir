@@ -35,6 +35,7 @@ jobs:
           python3 -I -m unittest discover -s tests/api -p "test_api_security.py"
           python3 -I -m unittest discover -s tests/api -p "test_api_license.py"
           python3 -I -m unittest discover -s tests/api -p "test_api_incidents.py"
+          python3 -I -m unittest discover -s tests/api -p "test_api_retention.py"
           python3 -I -m unittest discover -s tests/integration -p "test_engine_sigma.py"
           python3 -I -m unittest discover -s tests/integration -p "test_engine_flare.py"   # fixture parts; real-tool parts run in the flare-tools job
 
