@@ -99,17 +99,21 @@ jobs:
           [ "$(mmls -V | awk '{print $NF}')" = 4.14.0 ]; qpdf --version | head -1 | grep -qx "qpdf version 11.9.0"; [ "$(exiftool -ver)" = 13.59 ]
           for p in test_sleuthkit_real.py test_mmls_real.py test_partition_real.py test_qpdf_real.py test_exiftool_adapter.py \
                    test_engine_documents.py test_engine_forensics.py test_engine_deleted.py; do
-            echo "=== tests/integration/$p"; python3 -I -m unittest discover -s tests/integration -p "$p" -v 2>&1 | tee -a tools.log
+            echo "=== tests/integration/$p"; python3 -I -m unittest discover -s tests/integration -p "$p" -v 2>&1 | tee -a tools.log || rc=1
           done
+          exit "${rc:-0}"                                                   # every file runs; the step fails if any failed
       - name: Tests that need root (rootful runc worker boundary, loop-mounted kernel deletion)
+        if: success() || failure()
         run: |
           set -eo pipefail
           T="$RUNNER_TEMP/argus-tools"
           PY="$(command -v python3)"
           run() { sudo env PATH="$T/tsk-4.14.0/bin:$T/qpdf-11.9.0/bin:$T/exiftool-13.59:$PATH" "$PY" -I -m unittest discover "$@" -v 2>&1 | tee -a tools.log; }
-          run -s tests/integration -p test_fls_states_real.py
-          for p in test_worker_qpdf.py test_worker_sleuthkit.py test_worker_mmls.py; do echo "=== tests/isolation/$p"; run -s tests/isolation -p "$p"; done
+          run -s tests/integration -p test_fls_states_real.py || rc=1
+          for p in test_worker_qpdf.py test_worker_sleuthkit.py test_worker_mmls.py; do echo "=== tests/isolation/$p"; run -s tests/isolation -p "$p" || rc=1; done
+          exit "${rc:-0}"
       - name: No test may be skipped
+        if: success() || failure()
         run: |
           # One skip reason is allowed, by exact text: the recorded-mmls FIXTURE variant hands over to the real-TSK test when fls is installed.
           ! grep -E " \.\.\. skipped " tools.log | grep -vF "skipped 'fls is installed: slot outcomes differ (covered by the real-TSK test)'"

@@ -218,8 +218,10 @@ def make_ext_image(path: Path, files=None, *, delete=(), links=None, size="2M", 
         if path.exists():
             path.unlink()
         extra = ["-N", str(inodes)] if inodes else []
+        # metadata_csum_seed is off explicitly: e2fsprogs 1.47.2 (Ubuntu 26.04) turns it on by default and 1.47.0 does not, which changed
+        # every recorded image's bytes. With it pinned off both versions write identical images (verified in ubuntu:24.04-era 1.47.0 and 26.04).
         subprocess.run(["mke2fs", "-q", "-F", "-t", fstype, "-b", "1024", *extra, "-U", "11111111-2222-3333-4444-555555555555",
-                        "-E", "hash_seed=11111111-2222-3333-4444-555555555555,root_owner=0:0", *(["-O", "^has_journal"] if fstype != "ext3" else []), "-d", str(src), str(path), size],
+                        "-E", "hash_seed=11111111-2222-3333-4444-555555555555,root_owner=0:0", "-O", ",".join((["^has_journal"] if fstype != "ext3" else []) + ["^metadata_csum_seed"]), "-d", str(src), str(path), size],
                        check=True, env=env, capture_output=True)
         cmds = []
         every = [rel for _p, _t, rel in paths] + list((links or {}))

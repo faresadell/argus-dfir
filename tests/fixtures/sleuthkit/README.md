@@ -3,7 +3,7 @@
 REAL tool output, recorded. Each `<name>.body` / `.exit` / `.stderr` triple is what `fls -f ext -r -p -m / <image>` printed (stdout), returned (exit
 code) and wrote (stderr, temporary directory replaced by `<dir>`), captured with **The Sleuth Kit 4.14.0** (built from the official release
 tarball, see docs/LICENSE_MATRIX.md) on Linux x86-64. The images are NOT stored: `tests/support_files.py::make_ext_image` rebuilds them byte for byte with the
-system `mke2fs` / `debugfs` (mke2fs 1.47.0 (5-Feb-2023); fixed UUID, hash seed and `E2FSPROGS_FAKE_TIME`; ctime pinned with debugfs because `mke2fs -d` stamps
+system `mke2fs` / `debugfs` (recorded with mke2fs 1.47.0 (5-Feb-2023), also reproduced byte for byte by 1.47.2 because `metadata_csum_seed`, a 1.47.2 default, is turned off explicitly; fixed UUID, hash seed and `E2FSPROGS_FAKE_TIME`; ctime pinned with debugfs because `mke2fs -d` stamps
 the real clock). `images.json` holds the SHA-256 of every image; the integration test checks it, so a different e2fsprogs build that lays the
 image out differently is reported as such instead of silently producing a different fixture.
 
