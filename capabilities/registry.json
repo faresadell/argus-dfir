@@ -8,7 +8,7 @@
     "dependencies": {
      "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
      "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
-     "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+     "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
      "file:packages/core/argus_core/analysis/sleuthkit.py": "453320c88008637fe7f3756190200ba6eb4b0928de44cc824843d276d439ca19",
      "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
      "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
@@ -90,7 +90,7 @@
      "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
      "file:packages/core/argus_core/analysis/mmls.py": "f8a491c27f7268698b80b167cb1d25171867fc1f9420de2c613f9012c98146bf",
      "file:packages/core/argus_core/analysis/partition.py": "c5f0409931448b4080491802438c40470a7c82ac67a3ed034de6afe768aa70a7",
-     "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+     "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
      "file:packages/core/argus_core/analysis/sleuthkit.py": "453320c88008637fe7f3756190200ba6eb4b0928de44cc824843d276d439ca19",
      "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
      "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
@@ -170,7 +170,7 @@
      "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
      "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
      "file:packages/core/argus_core/analysis/mmls.py": "f8a491c27f7268698b80b167cb1d25171867fc1f9420de2c613f9012c98146bf",
-     "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+     "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
      "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
      "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
      "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
@@ -249,7 +249,7 @@
      "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
      "file:packages/core/argus_core/analysis/exiftool.py": "20fd1ee925c089fc505261fdf2c3ffb0946e12d85db45b5abdad1195a2c64f97",
      "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
-     "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+     "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
      "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
      "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
      "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
@@ -324,7 +324,7 @@
      "file:packages/core/argus_core/analysis/adapter.py": "430496ab534ad4692df10f6dbd70ef3f6df27aba371b70dad92a6fc65b1c1560",
      "file:packages/core/argus_core/analysis/filetype.py": "14efaf7103ca3dc5e3edc3697ea0e9a0d6161b95ad81a600ba02ba8c4b61a038",
      "file:packages/core/argus_core/analysis/qpdf.py": "afe9958199d3e9d3fdc6f524002d1169422bb14249f683e2aa98a77418eaf1f0",
-     "file:packages/core/argus_core/analysis/runner.py": "29ad7eb4a399132b6f4f7a038eac758911dd9d1a0cae8f2f3311d249593fd3b3",
+     "file:packages/core/argus_core/analysis/runner.py": "46b1243fb0b77f644e9e38aa1fa36c746a9ca2acafab5ef13c60c8b0374d4f30",
      "file:packages/core/argus_core/graph/schema.py": "e75b732701ac457bace24e670e1eb0b552b334cc4115b36be89908f12ed72566",
      "file:packages/core/argus_core/graph/timeutil.py": "e270289862a26546fbfe4ad558ff2dfd516d822009edb7901eab119311d61d9e",
      "file:packages/core/argus_core/models.py": "1a2ea84ccc2a7b8f34fc2f88d88913e5aa0c0a414e49a240cce781919084b09b",
@@ -392,8 +392,8 @@
   }
  },
  "contract_version": "1",
- "evidence_sha256": "e565c63daaea740cfd2ef677bfa325caf6999b13faa387cbd80f284a73f04e97",
+ "evidence_sha256": "6e98eef1ae74966e107ced9c360eac69395d52a9f21ac3c844584b2fc6ed65a8",
  "notice": "Statuses are derived from recorded test evidence; they are not certifications. See docs/spec/CAPABILITY_REGISTRY.md.",
  "schema": 2,
- "tool_probe_sha256": "7ad666d52fc221d635063f6e1b7cc23c017a141d978f3e393548948e4e6561a3"
+ "tool_probe_sha256": "9c521e50b1f6141babcca8834499d46ef53888fb2a28ada9c5d490829e2b122f"
 }
