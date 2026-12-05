@@ -134,7 +134,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B w
 |---|---|---|
 | Signed offline licence, editions, seats, entitlements, 7-day trial, expiry → read-only | V | L1 done: docs/LICENSING.md; unit, API, PG and web e2e tests. A vendor production key is the owner's action. |
 | Billing (Paddle), modular, vendor-side | V | L7e done: `services/billing` (Paddle signature verification checked against the official SDK's test vector, append-only idempotent ledger, licences issued only from the price map), docs/BILLING.md, tests/billing. Automated licence delivery to customers is not built. The Paddle account, live secrets and the vendor key are **B**; terms of sale are **LR**. |
-| Website (product, pricing, downloads, docs, legal) | M | L7. Claims are generated from this ledger. Privacy and terms texts are **LR**. |
+| Website (product, pricing, downloads, docs, legal) | P | L7f: static site (`scripts/build_site.py`, docs/WEBSITE.md). Every claim must map to a V row or the build fails, and the limits page is generated from this ledger. Contact-sales pricing; the release gate refuses placeholders and unreviewed legal pages. No public documentation page yet. Privacy and terms texts are **LR**; domain and hosting are **B** (owner). |
 | Desktop apps (Windows, macOS, Linux) | M | L7. Linux builds here. Windows/macOS code signing is **B** (certificates are the owner's). |
 
 ## 10. Validation framework
@@ -169,7 +169,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B w
 4. **L4** Endpoints: enrollment, collectors, signed jobs, and approved actions through the L2 approval model.
 5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts. **Done** (offline exports). **L5b**: email (EML/MBOX) and VPN, firewall, DNS and proxy logs.
 6. **L6** (done: manager review, explanation records, verified/inferred labels; dynamic-analysis VM interface not built, see INVESTIGATION_MANAGER.md) Investigation manager (coverage and missing evidence), unified graph labels, explanation records, dynamic-analysis VM backend interface.
-7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md). **L7b done**: restore drill (docs/DOCKER.md) and SBOM (docs/SBOM.md). **L7c done**: support bundle without evidence (docs/SUPPORT_BUNDLE.md). **L7d done**: signed case export (docs/EXPORT.md) and a gating PostgreSQL CI job. **L7e done**: Paddle billing webhooks and licence issuance (docs/BILLING.md). Organisations: deferred by decision (one install per customer).
+7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md). **L7b done**: restore drill (docs/DOCKER.md) and SBOM (docs/SBOM.md). **L7c done**: support bundle without evidence (docs/SUPPORT_BUNDLE.md). **L7d done**: signed case export (docs/EXPORT.md) and a gating PostgreSQL CI job. **L7e done**: Paddle billing webhooks and licence issuance (docs/BILLING.md). Organisations: deferred by decision (one install per customer). **L7f**: website built from the ledger (docs/WEBSITE.md).
 
 Decisions:
 - **Deployment-per-customer** is the primary tenancy model: self-hosted, or a dedicated cloud instance. It is the strongest separation for

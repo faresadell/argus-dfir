@@ -1,0 +1,15 @@
+{
+  "product": "ARGUS",
+  "tagline": "Evidence-first digital forensics and incident response, on your own infrastructure.",
+  "company": "[Company legal name]",
+  "contact_email": "[sales@your-domain]",
+  "support_email": "[support@your-domain]",
+  "pricing_mode": "contact",
+  "plans": [
+    {"id": "individual", "name": "Individual", "for": "One examiner on a workstation or a small server"},
+    {"id": "professional", "name": "Professional", "for": "One examiner who also needs endpoint collection, cloud logs and the API"},
+    {"id": "team", "name": "Team", "for": "A DFIR team sharing cases, up to 10 examiner seats by default"},
+    {"id": "enterprise", "name": "Enterprise", "for": "Larger teams, with seats and terms as licensed"}
+  ],
+  "legal_reviewed": false
+}

@@ -110,7 +110,8 @@ class Evaluate(unittest.TestCase):
         L.check(active, "incident.write")
         L.check(active, "endpoint.collect")                       # team includes endpoints
         expired = L.evaluate(self.lic, now="2029-01-01T00:00:00+00:00", newest_audit_at=None, production=True)
-        for p in ("case.read", "evidence.verify", "audit.verify", "custody.read", "report.read", "user.manage", "license.manage"):
+        for p in ("case.read", "evidence.verify", "audit.verify", "custody.read", "report.read", "user.manage", "license.manage",
+                  "case.export", "support.bundle"):    # the website promises read and export after expiry
             L.check(expired, p)                                   # reading and integrity work never stop
         with self.assertRaises(L.LicenseError) as cm:
             L.check(expired, "evidence.ingest")
