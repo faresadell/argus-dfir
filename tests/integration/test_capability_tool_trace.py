@@ -4,7 +4,7 @@ observed. The executables that were really started must equal the capability's d
 (an analyzer is run through the isolated runner, a fixture builder is started directly by the test support code and never through it).
 
 Scope: it proves the mapping for what the mapped tests execute. It cannot see a tool that a code path not exercised by those tests would start, and it does
-not hash or version the isolation wrapper (`unshare`, util-linux) or `/bin/true` (the runner's own self-check); they are listed as untracked below."""
+not hash or version the isolation wrapper (`unshare`, util-linux; `/usr/bin/env -i`, coreutils) or `/bin/true` (the runner's own self-check); they are listed as untracked below."""
 import importlib.util
 import json
 import os
@@ -21,7 +21,9 @@ TOOLS = json.loads((ROOT / "capabilities" / "tools.json").read_text())["tools"]
 # Executables the mapped tests start that are NOT version-tracked, with the reason. Anything else that is started fails this test.
 UNTRACKED = {"unshare": "isolation wrapper of the runner (util-linux); not a forensic tool, behaviour covered by the isolation group",
              "true": "/bin/true, started by the runner's own network-isolation self-check",
-             "perl": "interpreter of the exiftool script (ExifTool is a Perl program; its own version is tracked, the interpreter's is not)"}
+             "perl": "interpreter of the exiftool script (ExifTool is a Perl program; its own version is tracked, the interpreter's is not)",
+             "env": "/usr/bin/env -i, part of the isolation wrapper: it sets the tool's environment again inside the namespace (a capability unshare "
+                    "makes glibc strip TMPDIR); coreutils, not a forensic tool"}
 INTERPRETERS = ("perl",)
 
 
@@ -36,15 +38,21 @@ def exe_of(argv):
     """The programs a Popen really starts, and whether it went through the isolated runner: through `unshare ... -- <exe>` it is the program after the
     `--`; for an interpreter (perl) it is the interpreter AND the script it runs. Returns (list of basenames, wrapped)."""
     wrapped = False
+    wrapper = []
     if os.path.basename(argv[0]) == "unshare" and "--" in argv:
-        argv, wrapped = argv[argv.index("--") + 1:], True
+        argv, wrapped, wrapper = argv[argv.index("--") + 1:], True, ["unshare"]
+        if argv[:2] == ["/usr/bin/env", "-i"]:                         # the runner's env(1) step: skip it and its NAME=VALUE assignments
+            argv = argv[2:]
+            while argv and "=" in argv[0]:
+                argv = argv[1:]
+            wrapper.append("env")
     first = os.path.basename(argv[0])
     out = [first]
     if first in INTERPRETERS:
         script = next((a for a in argv[1:] if not a.startswith("-")), None)
         if script:
             out.append(os.path.basename(script))
-    return out + (["unshare"] if wrapped else []), wrapped
+    return out + wrapper, wrapped
 
 
 class ToolTrace(unittest.TestCase):
@@ -60,7 +68,7 @@ class ToolTrace(unittest.TestCase):
             if argv and "cid" in current:
                 exes, wrapped = exe_of(argv)
                 for exe in exes:
-                    cls.seen[current["cid"]].setdefault(exe, []).append(wrapped and exe != "unshare")
+                    cls.seen[current["cid"]].setdefault(exe, []).append(wrapped and exe not in ("unshare", "env"))
             return orig(self, args, *a, **k)
 
         subprocess.Popen.__init__ = hook
