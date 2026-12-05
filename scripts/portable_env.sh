@@ -46,8 +46,7 @@ repro)
   docker run --rm --network none --read-only --tmpfs /work:exec --tmpfs /tmp:exec --cap-drop ALL --cap-add SYS_ADMIN \
     --security-opt no-new-privileges --security-opt apparmor=unconfined -e GIT_OPTIONAL_LOCKS=0 \
     -v "$repo:/repo:ro" -v "$PWD/env:/envspec:ro" "$image" sh -c 'set -e
-      git config --global --add safe.directory "*"
-      git clone -q /repo /work/src && cd /work/src && git checkout -q --detach '"$head"'
+      git -c safe.directory="*" clone -q /repo /work/src && cd /work/src && git checkout -q --detach '"$head"'
       python3 -I -B scripts/run_capability_tests.py --require-clean > /work/run.log 2>&1 || { tail -40 /work/run.log; echo "FAIL: capability tests did not all pass inside the container"; exit 1; }
       tail -1 /work/run.log
       python3 -I -B scripts/capability_registry.py record-probe
