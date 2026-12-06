@@ -12,6 +12,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import test_engine_forensics as _tf  # noqa: E402
 import test_engine_investigate as _ti  # noqa: E402
 import test_engine_malware as _tm  # noqa: E402
+import cfbfix as CF  # noqa: E402
 import winfix as W  # noqa: E402
 from argus_core.engine.report import verify_report  # noqa: E402
 
@@ -195,6 +196,24 @@ class Windows(_ti.Investigate):
     def test_scheduled_task_builtin_is_quiet(self):
         _, rep = self._go(W.task_xml())                                                             # a built-in maintenance task
         self.assertEqual([f["rule"] for f in rep["findings"] if f["rule"]], [])
+
+    def test_jump_list(self):
+        t = W.ft(2024, 6, 1, 3, 0, 0)
+        targets = ["\\\\10.0.0.9\\C$\\Windows\\Temp\\p.exe", "C:\\Users\\alice\\Downloads\\setup.exe", "C:\\Users\\alice\\Documents\\q3.docx"]
+        links = [W.build_lnk(local_path=x, created=t, accessed=t, written=t, size=5000) for x in targets]
+        ts, rep = self._go(CF.jumplist(links, [(i + 1, "WS-7", t + i * 10_000_000, i == 2, x) for i, x in enumerate(targets)]))
+        self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "ole_compound_file")
+        self.assertEqual(ts["e0.windows"]["state"], "completed")
+        self.assertEqual(sorted(f["rule"] for f in rep["findings"] if f["rule"]), ["jumplist_admin_share", "jumplist_user_writable_executable"])
+        adm = next(f for f in rep["findings"] if f["rule"] == "jumplist_admin_share")
+        self.assertEqual(adm["basis"][0]["locator"], "DestList entry 1 (number 1)")
+        self.assertTrue(all(f["explanation"]["catalogued"] for f in rep["findings"] if f["rule"]))
+        self.assertEqual(len([e for e in rep["timeline"] if e["kind"] == "win.jumplist_entry"]), 3)
+
+    def test_other_compound_file_is_listed_not_analysed(self):
+        _, rep = self._go(CF.build([("WordDocument", b"\xec\xa5" + b"\0" * 5000), ("1Table", b"\0" * 100)]))
+        self.assertEqual([f for f in rep["findings"] if f["rule"]], [])
+        self.assertIn("Compound files of kind 'legacy_word' are listed, not analysed: no rule was evaluated on their content", rep["limitations"])
 
     def test_mam_compressed_prefetch_is_reported_unsupported_not_guessed(self):
         self.start()

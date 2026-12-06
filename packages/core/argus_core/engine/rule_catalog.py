@@ -66,6 +66,10 @@ CATALOG: dict = {
                                           benign="Management and monitoring agents", limits="Arguments are matched after redaction of secrets; obfuscation beyond these markers is not decoded."),
     "task_hidden": R(nature="record_fact", logic="Settings/Hidden is true in the task definition.", thresholds="none", benign="Several built-in Windows tasks",
                      limits="Says nothing about what the task does."),
+    "jumplist_admin_share": R(nature="record_fact", logic="A Jump List DestList path on another host's administrative share (\\\\host\\C$, ADMIN$, IPC$).",
+                              thresholds="none", benign="Administrators working on remote hosts", limits="Records that an item was opened through an application, not by whom; the application (AppID) is not known from content."),
+    "jumplist_user_writable_executable": R(nature="record_fact", logic="A Jump List DestList path to an executable or script under a user-writable folder.", thresholds="none",
+                                           benign="Portable tools and installers", limits="The path is as recorded; the file may since have moved or been deleted."),
     "utmp_failed_login_burst": R(nature="pattern", logic="Five or more LOGIN_PROCESS records with the same remote source (the records the login stack writes "
                                  "to btmp for failed logins).", thresholds="5 records per source, whole file",
                                  benign="A user mistyping a password repeatedly; monitoring probes", limits="btmp keeps what PAM/sshd chose to log; rotation drops older records; no time window is applied."),

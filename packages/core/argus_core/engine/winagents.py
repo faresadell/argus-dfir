@@ -14,6 +14,8 @@ from .forensics import _ANY, _IN, SUM_OUT
 from .parsers import evtx as EV
 from .parsers import lnk as LK
 from .parsers import mft as MF
+from .parsers import cfb as CF
+from .parsers import jumplist as JL
 from .parsers import recyclebin as RB
 from .parsers import schtask as ST
 from .parsers.linuxart import ips_in, redact
@@ -71,6 +73,14 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
                 e["data_truncated"] = cut
         return d
 
+    def compound_fn(d):
+        c = CF.CFB(d)
+        names = [(p, e["type"], e["size"]) for p, e in c.walk()]
+        out = {"kind": compound_kind(c, names), "streams": [{"path": p, "type": t, "size": s} for p, t, s in names[:500]], "streams_total": len(names)}
+        if out["kind"] == "jump_list":
+            out["jumplist"] = JL.parse(d)
+        return out
+
     def task_fn(d):
         t = ST.parse(d)
         for a in t["actions"]:                       # stored output carries redacted argument text only; the rules read the same redacted text
@@ -94,7 +104,9 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
             ("windows.recyclebin", "Parses a Recycle Bin $I file (Vista and later, versions 1 and 2): original path, original size, deletion time.",
              "recycle", MAX_SMALL, RB.parse, "windows.recyclebin.analyze", True),
             ("windows.schtask", "Parses a Task Scheduler task definition (XML): triggers, principal, hidden flag, actions. Document type declarations are "
-             "refused; nothing is executed or resolved.", "task", ST.MAX_BYTES, task_fn, "windows.schtask.analyze", True)):
+             "refused; nothing is executed or resolved.", "task", ST.MAX_BYTES, task_fn, "windows.schtask.analyze", True),
+            ("windows.compound", "Opens a Compound File Binary (OLE2) file read-only: lists its storages and streams and decides its kind; Jump Lists "
+             "(*.automaticDestinations-ms) are parsed (DestList and LNK streams). Nothing is executed.", "compound", MAX_MFT, compound_fn, "windows.compound.analyze", True)):
         tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
                                 permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
 
@@ -564,9 +576,84 @@ def run_task(self, ctx: ExecutionContext) -> Result:
     return r
 
 
-WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "windows_scheduled_task"]}}, ["evidence_id", "evidence_type"])
-_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle, "windows_scheduled_task": run_task}
-_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin", "windows_scheduled_task": "windows.schtask"}
+def compound_kind(c, names) -> str:
+    top = {p.lower() for p, _t, _s in names if "/" not in p}
+    if JL.detect_streams(c):
+        return "jump_list"
+    if "worddocument" in top:
+        return "legacy_word"
+    if "workbook" in top or "book" in top:
+        return "legacy_excel"
+    if "powerpoint document" in top:
+        return "legacy_powerpoint"
+    if any(p.startswith("\u4840") for p, _t, _s in names):        # heuristic label only: MSI table streams carry a U+4840 prefix
+        return "msi_package"
+    if "__substg1.0_0037001f" in top or "__properties_version1.0" in top:
+        return "outlook_message"
+    return "unknown"
+
+
+UNC_HOST = re.compile(r"^\\\\([^\\]+)\\")
+ADMIN_SHARE = re.compile(r"^\\\\([^\\]+)\\([a-z]\$|admin\$|ipc\$)", re.I)
+
+
+def run_compound(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.compound", {"evidence_id": ev}).output
+    c, sha = out["compound"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    if c["kind"] != "jump_list":
+        r = Result("ok", f"compound file ({c['kind']}): {c['streams_total']} storage(s)/stream(s)", output={"counts": {"streams": c["streams_total"]}},
+                   evidence_refs=[whole])
+        r.observation(f"Compound file of kind '{c['kind']}' with {c['streams_total']} storage(s)/stream(s): "
+                      + ", ".join(s["path"] for s in c["streams"][:20])[:500], basis=[whole],
+                      data={"artifact": "compound_file", "kind": c["kind"], "streams": c["streams"][:100]})
+        r.warnings.append(f"Compound files of kind '{c['kind']}' are listed, not analysed: no rule was evaluated on their content")
+        return r
+    j = c["jumplist"]
+    dl = j["destlist"]
+    partial = bool(j["errors"] or dl["errors"])
+    r = Result("partial" if partial else "ok", f"Jump List: {len(dl['entries'])} DestList entr(y/ies), {j['links_total']} link(s)",
+               output={"counts": {"destlist_entries": len(dl["entries"]), "links": j["links_total"]}}, evidence_refs=[whole])
+    targets = [x["target"] for x in j["links"] if x["target"]]
+    hosts = sorted({e["hostname"] for e in dl["entries"] if e["hostname"]})
+    unc_hosts = {m.group(1) for t in targets + [e["path"] for e in dl["entries"]] for m in [UNC_HOST.match(t)] if m}
+    ips = sorted(h for h in unc_hosts if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", h))
+    r.observation(f"Jump List (DestList version {dl['version']}) with {len(dl['entries'])} entr(y/ies), {sum(e['pinned'] for e in dl['entries'])} pinned; "
+                  f"recorded host name(s): {', '.join(hosts) or 'none'}", basis=[whole],
+                  data={"artifact": "jump_list", "destlist_version": dl["version"], "hosts": hosts, "ips": ips[:50], "items": targets[:100]})
+    seen = set()
+    for i, e in enumerate(dl["entries"]):
+        loc = [EvidenceRef(ev, sha, f"DestList entry {i + 1} (number {e['entry_number']})")]
+        if e["modified"] and i < 500:
+            try:
+                r.timeline_event("win.jumplist_entry", f"Jump List entry: {e['path']}"[:400], e["modified"], ts_kind="iso", basis=loc,
+                                 source_field="DestList last modification time", data={"path": e["path"], "pinned": e["pinned"], "host": e["hostname"]})
+            except (ValidationError, TimestampError):
+                pass
+        p = e["path"]
+        m = ADMIN_SHARE.match(p)
+        if m and p.lower() not in seen:
+            seen.add(p.lower())
+            r.finding(f"Jump List records access to an administrative share: {p[:200]}", basis=loc, severity="medium", confidence=0.55,
+                      detail=f"Item on {m.group(2).upper()} of {m.group(1)} (last modified {e['modified']}). Opening files on another host's C$/ADMIN$ "
+                             "share is typical of lateral movement and of administrators.", data={"rule": "jumplist_admin_share", "path": p[:300], "host": m.group(1),
+                                                                                                    "ip": m.group(1) if m.group(1) in ips else None})
+        if MF.is_executable(p.rsplit("\\", 1)[-1]) and USER_WRITABLE.search(p) and p.lower() not in seen:
+            seen.add(p.lower())
+            r.finding(f"Jump List records an executable or script in a user-writable location: {p[:200]}", basis=loc, severity="low", confidence=0.45,
+                      detail=f"Last modified {e['modified']}. Programs run from Downloads, Temp or AppData are common for intruders and for portable tools.",
+                      data={"rule": "jumplist_user_writable_executable", "path": p[:300]})
+    for w in (j["errors"] + dl["errors"])[:20]:
+        r.warnings.append(w)
+    r.warnings.append("A Jump List's application is named by its file name (AppID), which a content upload does not carry; DestList fields marked "
+                      "unknown by the format documentation (including a possible access count) are not reported")
+    return r
+
+
+WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "windows_scheduled_task", "ole_compound_file"]}}, ["evidence_id", "evidence_type"])
+_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle, "windows_scheduled_task": run_task, "ole_compound_file": run_compound}
+_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin", "windows_scheduled_task": "windows.schtask", "ole_compound_file": "windows.compound"}
 
 
 class WindowsArtifactsAgent(Agent):

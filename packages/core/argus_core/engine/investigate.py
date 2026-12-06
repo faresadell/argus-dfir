@@ -101,7 +101,7 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
                 unplanned.append({"capability": cap, "reason": why})
         win_why = _usable(agents, tools, "windows.artifacts.analyze", "windows.evtx")           # ONE task per item for EVTX/registry/LNK/prefetch: keeps the request within its task limit
         if win_why is None:
-            win_tools = ["windows.evtx", "windows.registry", "windows.lnk", "windows.prefetch", "windows.mft", "windows.usnjrnl", "windows.recyclebin", "windows.schtask"] + [t for t in ("windows.sigma",) if tools.get(t) is not None and tools.status(t)["status"] in ("available", "degraded")]
+            win_tools = ["windows.evtx", "windows.registry", "windows.lnk", "windows.prefetch", "windows.mft", "windows.usnjrnl", "windows.recyclebin", "windows.schtask", "windows.compound"] + [t for t in ("windows.sigma",) if tools.get(t) is not None and tools.status(t)["status"] in ("available", "degraded")]
             tasks.append(_task(f"{p}.windows", "windows.artifacts.analyze", ev, win_tools, OPEN, depends_on=[f"{p}.classify"],
                                input_refs={"evidence_type": {"node": f"{p}.classify", "path": "/output/evidence_type"}},
                                condition={"node": f"{p}.classify", "path": "/output/family", "equals": "windows_artifact"}))
