@@ -111,3 +111,35 @@ def jumplist(links, entries, version=4, **kw):
     """links: [bytes of an LNK]; streams are named 1, 2, ... in hexadecimal, like Windows names them."""
     return build([("DestList", destlist(entries, version))] + [(format(i + 1, "x"), b) for i, b in enumerate(links)], **kw)
 
+
+def vba_compress(data: bytes) -> bytes:
+    """MS-OVBA container without back-references: full 4096-byte chunks as raw chunks (header 0x3FFF), a shorter last chunk as literal tokens
+    (valid, never smaller). Enough for fixtures, and checked against a published vector. A last chunk over 3640 bytes cannot be written this way."""
+    out = bytearray(b"\x01")
+    for i in range(0, max(len(data), 1), 4096):
+        chunk = data[i:i + 4096]
+        if len(chunk) == 4096:
+            out += struct.pack("<H", 0x3FFF) + chunk
+            continue
+        if len(chunk) > 3640:
+            raise ValueError("fixture compressor: last chunk too long for literal tokens")
+        body = bytearray()
+        for j in range(0, len(chunk), 8):
+            body += b"\x00" + chunk[j:j + 8]
+        out += struct.pack("<H", 0xB000 | (len(body) + 2 - 3)) + body
+    return bytes(out)
+
+
+def vba_project(modules, *, prefix="Macros", codepage=1252, cache=b"\xcc" * 50):
+    """[(module_name, source)] -> streams for a VBA storage at <prefix>/VBA: a dir stream and one stream per module (cache bytes + source)."""
+    rec = lambda rid, val: struct.pack("<HI", rid, len(val)) + val                       # noqa: E731
+    d = rec(0x0001, struct.pack("<I", 1)) + rec(0x0003, struct.pack("<H", codepage)) + rec(0x0004, b"Project")
+    d += struct.pack("<HIIH", 0x0009, 4, 1, 1)                                         # PROJECTVERSION: Size field 4, 6 bytes of data
+    d += rec(0x000F, struct.pack("<H", len(modules))) + rec(0x0013, b"\xff\xff")
+    streams = []
+    for name, src in modules:
+        n = name.encode(f"cp{codepage}")
+        d += rec(0x0019, n) + rec(0x001A, n) + rec(0x0032, name.encode("utf-16-le")) + rec(0x0031, struct.pack("<I", len(cache))) + rec(0x002B, b"")
+        streams.append((f"{prefix}/VBA/{name}", cache + vba_compress(src.encode(f"cp{codepage}"))))
+    d += rec(0x0010, b"")
+    return [(f"{prefix}/VBA/dir", vba_compress(d)), (f"{prefix}/VBA/_VBA_PROJECT", b"\xcc\x61\xff\xff\x00\x00\x00")] + streams

@@ -16,6 +16,7 @@ from .parsers import lnk as LK
 from .parsers import mft as MF
 from .parsers import cfb as CF
 from .parsers import jumplist as JL
+from .parsers import ovba as OV
 from .parsers import recyclebin as RB
 from .parsers import schtask as ST
 from .parsers.linuxart import ips_in, redact
@@ -79,6 +80,17 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
         out = {"kind": compound_kind(c, names), "streams": [{"path": p, "type": t, "size": s} for p, t, s in names[:500]], "streams_total": len(names)}
         if out["kind"] == "jump_list":
             out["jumplist"] = JL.parse(d)
+        out["vba"] = []
+        for vp in OV.find_vba(c)[:5]:
+            try:
+                proj = OV.read_project(c, vp)
+            except ValueError as e:
+                out["vba"].append({"path": vp, "modules": [], "declared_modules": 0, "errors": [f"VBA project not read: {e}"[:200]]})
+                continue
+            for m in proj["modules"]:                    # stored output: redacted preview only; the indicators were computed on the full source
+                m["ips"] = ips_in(m["preview"])[:20]
+                m["preview"] = redact(m["preview"], 1500)
+            out["vba"].append(proj)
         return out
 
     def task_fn(d):
@@ -602,6 +614,8 @@ def run_compound(self, ctx: ExecutionContext) -> Result:
     out = ctx.tools.invoke("windows.compound", {"evidence_id": ev}).output
     c, sha = out["compound"], out["evidence_sha256"]
     whole = EvidenceRef(ev, sha)
+    if c.get("vba"):
+        return _run_vba(ev, sha, whole, c)
     if c["kind"] != "jump_list":
         r = Result("ok", f"compound file ({c['kind']}): {c['streams_total']} storage(s)/stream(s)", output={"counts": {"streams": c["streams_total"]}},
                    evidence_refs=[whole])
@@ -648,6 +662,44 @@ def run_compound(self, ctx: ExecutionContext) -> Result:
         r.warnings.append(w)
     r.warnings.append("A Jump List's application is named by its file name (AppID), which a content upload does not carry; DestList fields marked "
                       "unknown by the format documentation (including a possible access count) are not reported")
+    return r
+
+
+VBA_RISKY = ("shell", "process_creation", "download", "powershell", "api_declare", "obfuscation")
+
+
+def _run_vba(ev, sha, whole, c) -> Result:
+    projs = c["vba"]
+    mods = [(p, m) for p in projs for m in p["modules"]]
+    errors = [e for p in projs for e in p["errors"]]
+    code = [(p, m) for p, m in mods if m["code_lines"] > 0]
+    r = Result("partial" if errors else "ok", f"compound file ({c['kind']}) with {len(mods)} VBA module(s), {len(code)} with code",
+               output={"counts": {"vba_modules": len(mods), "vba_modules_with_code": len(code)}}, evidence_refs=[whole])
+    ips = sorted({i for _p, m in mods for i in m["ips"]})
+    r.observation(f"VBA project(s) at {', '.join(p['path'] for p in projs)}: modules " + ", ".join(f"{m['name']} ({m['code_lines']} code line(s))" for _p, m in mods)[:500],
+                  basis=[whole], data={"artifact": "vba_project", "kind": c["kind"], "ips": ips[:50],
+                                       "modules": [{k: m[k] for k in ("name", "stream", "code_lines", "autoexec", "indicators")} for _p, m in mods][:100]})
+    if code:
+        r.finding(f"Legacy Office file ({c['kind']}) contains VBA macro code in {len(code)} module(s)", basis=[whole], severity="medium", confidence=0.9,
+                  detail="Macro source was decompressed and read, never run. Legacy (.doc/.xls/.ppt) files with macros are a long-standing malware "
+                         "delivery format; many business templates also carry macros.", data={"rule": "ole_vba_macros", "kind": c["kind"], "modules": len(code)})
+    for p, m in code:
+        loc = [EvidenceRef(ev, sha, f"{p['path']}/{m['stream']}")]
+        risky = sorted(k for k in m["indicators"] if k in VBA_RISKY)
+        if m["autoexec"]:
+            r.finding(f"VBA module {m['name']} runs automatically ({', '.join(m['autoexec'])})", basis=loc, severity="high" if risky else "medium",
+                      confidence=0.75 if risky else 0.6, detail="Auto-run procedures execute when the document is opened or closed if macros are allowed. "
+                      + (f"The same module also uses: {', '.join(risky)}." if risky else "No risky call was matched in the same module."),
+                      data={"rule": "ole_vba_autoexec", "module": m["name"], "procedures": m["autoexec"], "indicators": risky})
+        if risky:
+            r.finding(f"VBA module {m['name']} uses {', '.join(risky)}", basis=loc, severity="high" if {"shell", "process_creation", "download", "powershell"} & set(risky) else "medium",
+                      confidence=0.6, detail="Matched in the decompressed source: " + "; ".join(f"{k}: {', '.join(m['indicators'][k])}" for k in risky)[:600]
+                      + ". Source preview (redacted): " + m["preview"][:300], data={"rule": "ole_vba_suspicious_calls", "module": m["name"], "indicators": risky,
+                                                                                   "ips": m["ips"]})
+    for e in errors[:20]:
+        r.warnings.append(e)
+    r.warnings.append("VBA source was read; compiled p-code was not. A 'stomped' project (p-code that differs from its source) is not detected, "
+                      "and the document's own text and embedded objects were not analysed")
     return r
 
 

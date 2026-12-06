@@ -70,6 +70,15 @@ CATALOG: dict = {
                               thresholds="none", benign="Administrators working on remote hosts", limits="Records that an item was opened through an application, not by whom; the application (AppID) is not known from content."),
     "jumplist_user_writable_executable": R(nature="record_fact", logic="A Jump List DestList path to an executable or script under a user-writable folder.", thresholds="none",
                                            benign="Portable tools and installers", limits="The path is as recorded; the file may since have moved or been deleted."),
+    "ole_vba_macros": R(nature="record_fact", logic="A compound file (legacy Office) holding a VBA project with at least one module containing code "
+                        "beyond Attribute lines; the source is decompressed per MS-OVBA, never run.", thresholds="1 module with code",
+                        benign="Business templates and workbooks with macros", limits="P-code is not read; a stomped project's source may not match what runs."),
+    "ole_vba_autoexec": R(nature="pattern", logic="A VBA procedure named like an auto-run entry point (AutoOpen, Document_Open, Workbook_Open, Auto_Close, ...); high "
+                          "severity when the same module matches a risky call.", thresholds="none", benign="Templates that set up the document on open",
+                          limits="Procedure names are matched in source text; event procedures on other objects are not resolved."),
+    "ole_vba_suspicious_calls": R(nature="pattern", logic="VBA source matching shell or process creation, download objects, PowerShell, API declarations or "
+                                  "Chr()/StrReverse/Base64 obfuscation markers.", thresholds="1 match per indicator",
+                                  benign="Automation macros that call other programs", limits="Text matching on source; heavier obfuscation is not decoded."),
     "utmp_failed_login_burst": R(nature="pattern", logic="Five or more LOGIN_PROCESS records with the same remote source (the records the login stack writes "
                                  "to btmp for failed logins).", thresholds="5 records per source, whole file",
                                  benign="A user mistyping a password repeatedly; monitoring probes", limits="btmp keeps what PAM/sshd chose to log; rotation drops older records; no time window is applied."),
