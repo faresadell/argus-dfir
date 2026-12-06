@@ -76,7 +76,11 @@ def _agg(rows, idmap, fields, errors) -> tuple:
 
 
 def parse(data: bytes) -> dict:
-    db = ese.Database(data)
+    return summarize(ese.Database(data))
+
+
+def summarize(db: ese.Database) -> dict:
+    """SRUM summary of an opened database; any other ESE database comes back as kind 'unrecognised' with its tables listed."""
     out = {"kind": "srum" if is_srum(db) else "unrecognised", "database": {"format_version": f"0x{db.version:x}", "format_revision": f"0x{db.revision:x}",
                                                                           "page_size": db.page_size, "state": db.state_name},
            "tables": [], "errors": [], "truncated": False}

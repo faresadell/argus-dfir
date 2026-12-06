@@ -78,7 +78,7 @@ def _sig(head: bytes, size: int):
     if _mft_detect(head[:1024]):
         return "ntfs_mft", "mft_file_record", "NTFS 'FILE' record header with a consistent update-sequence array at offset 0 (an extracted $MFT)"
     if _ese_detect(head):
-        return "ese_database", "ese_header", "Extensible Storage Engine database header (signature 0x89ABCDEF at offset 4, format version 0x620): its kind (SRUM, ...) is decided from its tables by the analysing tool"
+        return "ese_database", "ese_header", "Extensible Storage Engine database header (signature 0x89ABCDEF at offset 4, format version 0x620): its kind (SRUM, WebCache, ...) is decided from its tables by the analysing tool"
     if head[:4] == b"regf":
         return "registry_hive", "regf_header", "'regf' header (Windows registry hive)"
     if head[:16] == b"SQLite format 3\x00":

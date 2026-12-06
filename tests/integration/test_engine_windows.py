@@ -259,6 +259,35 @@ class Windows(_ti.Investigate):
         self.assertEqual([x["rule"] for x in rep["findings"] if x["rule"]], [])
         self.assertTrue(any("not a kind ARGUS interprets" in w for w in rep["limitations"]))
 
+    def test_webcache(self):
+        db = EF.webcache([(1, "History", [("Visited: alice@http://93.184.216.34/login.php?token=Hunter2pass", EF.ft(2024, 6, 1, 10), EF.ft(2024, 6, 1, 10), 3, None),
+                                          ("Visited: alice@https://pastebin.com/raw/abcd", EF.ft(2024, 6, 1, 10, 30), EF.ft(2024, 6, 1, 10, 30), 1, None),
+                                          ("Visited: alice@https://intranet.example/", EF.ft(2024, 6, 1, 12), EF.ft(2024, 6, 1, 12), 9, None)]),
+                          (2, "iedownload", [("iedownload:{X}", EF.ft(2024, 6, 1, 11), 0, 1,
+                                              EF.download_blob("http://example.com/page", "application/octet-stream", "C:\\cache\\a[1].exe",
+                                                               "http://93.184.216.34/a.exe", "C:\\Users\\alice\\Downloads\\a.exe"))])])
+        ts, rep = self._go(db)
+        self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "ese_database")
+        self.assertEqual(ts["e0.windows"]["state"], "completed")
+        f = sorted((x["rule"], x["severity"]) for x in rep["findings"] if x["rule"])
+        self.assertEqual(f, [("webcache_download_executable", "medium"), ("webcache_download_from_ip", "medium"), ("webcache_file_sharing_site", "low"),
+                             ("webcache_ip_url_visit", "low")])
+        dl = next(x for x in rep["findings"] if x["rule"] == "webcache_download_executable")
+        self.assertEqual(dl["basis"][0]["locator"], "Container_2 entry 1")
+        self.assertTrue(all(x["explanation"]["catalogued"] for x in rep["findings"] if x["rule"]))
+        self.assertNotIn("Hunter2pass", repr(rep))
+        kinds = sorted(e["kind"] for e in rep["timeline"] if e["kind"].startswith("win.web"))
+        self.assertEqual(kinds, ["win.web_download"] + ["win.web_visit"] * 3)
+        self.assertTrue(any("download roles" in w for w in rep["limitations"]))
+
+    def test_webcache_ordinary_browsing_is_quiet(self):
+        db = EF.webcache([(1, "History", [("Visited: alice@https://intranet.example/", EF.ft(2024, 6, 1, 12), EF.ft(2024, 6, 1, 12), 9, None)]),
+                          (2, "iedownload", [("iedownload:{X}", EF.ft(2024, 6, 1, 11), 0, 1,
+                                              EF.download_blob("https://docs.example/p", "application/pdf", "C:\\c\\r[1].pdf", "https://docs.example/r.pdf",
+                                                               "C:\\Users\\alice\\Downloads\\r.pdf"))])])
+        _, rep = self._go(db)
+        self.assertEqual([x["rule"] for x in rep["findings"] if x["rule"]], [])
+
     def test_shellbags_admin_share(self):
         hive = SF.bagmru([(SF.root(), [(SF.volume("C:\\"), [(SF.folder("Users"), [])])]),
                           (SF.network("\\\\10.0.0.5\\C$"), [(SF.folder("Windows"), [(SF.folder("Temp"), [])])])])

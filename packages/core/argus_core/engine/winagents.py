@@ -17,7 +17,9 @@ from .parsers import mft as MF
 from .parsers import cfb as CF
 from .parsers import customdest as CD
 from .parsers import pshistory as PS
+from .parsers import esekind as EK
 from .parsers import srum as SR
+from .parsers import webcache as WC
 from .parsers import jumplist as JL
 from .parsers import ovba as OV
 from .parsers import recyclebin as RB
@@ -135,7 +137,8 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
             ("windows.pshistory", "Reads a PowerShell PSReadLine history file (ConsoleHost_history.txt): commands, continuation lines joined, pattern classes; "
              "command text redacted. Nothing is executed or decoded.", "pshistory", MAX_SMALL, PS.parse, "windows.pshistory.analyze", True),
             ("windows.ese", "Opens an Extensible Storage Engine database read-only (pages, catalog, records; transaction logs not applied) and decides its "
-             "kind from its tables; SRUM (SRUDB.dat) is summarised: network bytes and resource usage per application and user.", "ese", MAX_MFT, SR.parse,
+             "kind from its tables; SRUM (SRUDB.dat) is summarised: network bytes and resource usage per application and user; WebCache (WebCacheV01.dat): "
+             "browsing history, downloads and cookie domains, URL query strings removed.", "ese", MAX_MFT, EK.parse,
              "windows.ese.analyze", True)):
         tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
                                 permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
@@ -823,6 +826,8 @@ def run_ese(self, ctx: ExecutionContext) -> Result:
     out = ctx.tools.invoke("windows.ese", {"evidence_id": ev}).output
     x, sha = out["ese"], out["evidence_sha256"]
     whole = EvidenceRef(ev, sha)
+    if x["kind"] == "webcache":
+        return _run_webcache(ev, sha, whole, x)
     names = [t["name"] for t in x["tables"]]
     if x["kind"] != "srum":
         r = Result("ok", f"ESE database with {len(names)} table(s), not recognised as SRUM", output={"counts": {"tables": len(names)}}, evidence_refs=[whole])
@@ -895,6 +900,101 @@ def run_ese(self, ctx: ExecutionContext) -> Result:
     r.warnings.append("SRUM records hourly totals per application and user: it shows that a program ran or moved bytes in that hour, not which "
                       "host it contacted or which files it touched; only flagged applications are placed on the timeline, at their first and last record")
     return r
+
+
+WEB_SHARING = re.compile(r"(^|\.)(pastebin\.com|paste\.ee|ghostbin\.\w+|transfer\.sh|temp\.sh|file\.io|gofile\.io|mega\.nz|mega\.io|anonfiles\.com|"
+                         r"sendspace\.com|wetransfer\.com|we\.tl|mediafire\.com|ngrok\.io|ngrok-free\.app|trycloudflare\.com|catbox\.moe|0x0\.st)$", re.I)
+WEB_MAX_EVENTS = 500
+
+
+def _public_ip(h) -> bool:
+    import ipaddress
+    try:
+        return ipaddress.ip_address(h or "").is_global
+    except ValueError:
+        return False
+
+
+def _run_webcache(ev, sha, whole, x) -> Result:
+    hist, dls = x["history"], x["downloads"]
+    r = Result("partial" if x["errors"] else "ok", f"WebCache: {x['history_total']} history entr(y/ies), {len(dls)} download(s), "
+               f"{len(x['cookie_domains'])} cookie domain(s)", output={"counts": {"history": x["history_total"], "downloads": len(dls),
+               "cookie_domains": len(x["cookie_domains"])}}, evidence_refs=[whole])
+    hosts: dict = {}
+    for h in hist:
+        if h["host"]:
+            hosts[h["host"]] = hosts.get(h["host"], 0) + 1
+    top = sorted(hosts.items(), key=lambda kv: (-kv[1], kv[0]))[:20]
+    r.observation(f"WebCache for profile(s) {', '.join(x['profiles']) or 'unknown'}: most visited hosts " + ", ".join(f"{k} ({n})" for k, n in top[:8]),
+                  basis=[whole], data={"artifact": "webcache", "database": x["database"], "profiles": x["profiles"], "top_hosts": top,
+                                       "containers": [{k: c.get(k) for k in ("id", "name", "kind", "entries")} for c in x["containers"]][:100],
+                                       "cookie_domains": x["cookie_domains"][:100]})
+    for d in dls:
+        loc = [EvidenceRef(ev, sha, f"Container_{d['container']} entry {d['entry']}")]
+        r.observation(f"Download recorded: {d['source_url'] or '(no URL found)'} -> {d['saved_to'] or '(no path found)'}"[:400], basis=loc,
+                      data={"artifact": "webcache_download", "source_url": d["source_url"], "referrer": d["referrer"], "saved_to": d["saved_to"],
+                            "mime": d["mime"], "accessed": d["accessed"], "ip": _web_host(d["source_url"]) if _public_ip(_web_host(d["source_url"])) else None})
+        src_host = _web_host(d["source_url"])
+        if d["saved_to"] and MF.is_executable(d["saved_to"]):
+            uw = bool(USER_WRITABLE.search(d["saved_to"]))
+            r.finding(f"Browser download of an executable or script: {d['saved_to'][:200]}", basis=loc, severity="medium", confidence=0.55,
+                      detail=f"Downloaded from {d['source_url']} (record time {d['accessed']})" + (", saved in a user-writable folder" if uw else "")
+                      + ". Initial access often starts with a downloaded program or script; so do ordinary software installs. Roles of the record's "
+                      "strings are inferred from their shape (the layout is not publicly documented).",
+                      data={"rule": "webcache_download_executable", "saved_to": d["saved_to"], "source_url": d["source_url"], "host": src_host})
+        if _public_ip(src_host):
+            r.finding(f"Browser download from a bare IP address: {src_host}", basis=loc, severity="medium", confidence=0.5,
+                      detail=f"{d['source_url']} -> {d['saved_to']}. Payloads are often served from an IP address without a domain name; "
+                             "some appliances and test servers are too.", data={"rule": "webcache_download_from_ip", "ip": src_host, "source_url": d["source_url"]})
+    seen_ip, seen_share = set(), set()
+    for h in hist:
+        loc = [EvidenceRef(ev, sha, f"Container_{h['container']} url {h['url'][:200]}")]
+        if _public_ip(h["host"]) and h["host"] not in seen_ip:
+            seen_ip.add(h["host"])
+            r.finding(f"Browser history: page on a bare public IP address {h['host']}", basis=loc, severity="low", confidence=0.35,
+                      detail=f"{h['url']} visited by {h['user']} (last {h['accessed']}, count {h['access_count']}). Phishing and payload pages are often "
+                             "served without a domain name; so are some device consoles.", data={"rule": "webcache_ip_url_visit", "ip": h["host"], "url": h["url"]})
+    for h in hist + [{"host": _web_host(d["source_url"]), "url": d["source_url"], "container": d["container"], "user": None, "accessed": d["accessed"]} for d in dls]:
+        if h["host"] and WEB_SHARING.search(h["host"]) and h["host"] not in seen_share:
+            seen_share.add(h["host"])
+            r.finding(f"Browser use of a file-sharing or paste service: {h['host']}", basis=[EvidenceRef(ev, sha, f"Container_{h['container']} url {(h['url'] or '')[:200]}")],
+                      severity="low", confidence=0.4, detail=f"{h['url']} (record time {h['accessed']}). These services are used to stage tools and to "
+                      "move data out; they are also used legitimately.", data={"rule": "webcache_file_sharing_site", "host": h["host"], "url": h["url"]})
+    n, done = 0, set()
+    for d in dls:
+        try:
+            r.timeline_event("win.web_download", f"download {d['source_url']} -> {d['saved_to']}"[:400], d["accessed"], ts_kind="iso",
+                             basis=[EvidenceRef(ev, sha, f"Container_{d['container']} entry {d['entry']}")], source_field="iedownload AccessedTime (FILETIME)",
+                             data={"source_url": d["source_url"], "saved_to": d["saved_to"]})
+            n += 1
+        except (ValidationError, TimestampError):
+            pass
+    for h in hist:
+        if h["period"] or n >= WEB_MAX_EVENTS or (h["url"], h["accessed"]) in done:
+            continue
+        done.add((h["url"], h["accessed"]))
+        try:
+            r.timeline_event("win.web_visit", f"visited {h['url']}"[:400], h["accessed"], ts_kind="iso", basis=[EvidenceRef(ev, sha, f"Container_{h['container']} url {h['url'][:200]}")],
+                             source_field="History AccessedTime (FILETIME, last visit)", data={"url": h["url"], "user": h["user"], "count": h["access_count"]})
+            n += 1
+        except (ValidationError, TimestampError):
+            pass
+    if n >= WEB_MAX_EVENTS:
+        r.warnings.append(f"Timeline limited to {WEB_MAX_EVENTS} WebCache events (downloads first, then the most recent visits)")
+    if x["history_total"] > len(hist):
+        r.warnings.append(f"WebCache: {x['history_total']} history entries, the most recent {len(hist)} kept")
+    if x["database"]["state"] != "clean_shutdown":
+        r.warnings.append(f"The database state is {x['database']['state']}: changes still in its transaction logs (not applied) are missing")
+    if x["truncated"]:
+        r.warnings.append(f"More than {WC.MAX_ROWS} WebCache records: the remainder were not read")
+    r.warnings.extend(f"WebCache: {e}" for e in x["errors"][:10])
+    r.warnings.append("WebCache history keeps the last visit time and a count per URL, not every visit; URL query strings were removed; download roles "
+                      "(source, referrer, saved path) are inferred from string shape; MSHist (daily/weekly) times can be local time and are not placed on the timeline")
+    return r
+
+
+def _web_host(u):
+    return WC.host(u) if u else None
 
 
 VBA_RISKY = ("shell", "process_creation", "download", "powershell", "api_declare", "obfuscation")

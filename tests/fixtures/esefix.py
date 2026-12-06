@@ -209,3 +209,28 @@ def srum(apps, users, net_rows, app_rows, *, state=3, per_leaf=40, extra_tables=
     for name, cols, rows in extra_tables:
         b.table(name, cols, rows, per_leaf)
     return b.build(state=state)
+
+
+# ---- WebCache ----------------------------------------------------------------------------------------------------------------------
+CONTAINERS_COLS = [(1, "ContainerId", 15, 0), (2, "SetId", 4, 0), (3, "Flags", 4, 0), (128, "Name", 10, 1200), (129, "Directory", 10, 1200)]
+ENTRY_COLS = [(1, "EntryId", 15, 0), (2, "ContainerId", 15, 0), (3, "AccessCount", 4, 0), (4, "AccessedTime", 15, 0), (5, "ModifiedTime", 15, 0),
+              (256, "Url", 12, 1200), (257, "ResponseHeaders", 11, 0)]
+
+
+def ft(y, mo, d, h=0, mi=0, s=0):
+    return int((datetime(y, mo, d, h, mi, s, tzinfo=timezone.utc) - datetime(1601, 1, 1, tzinfo=timezone.utc)).total_seconds() * 10_000_000)
+
+
+def download_blob(*strings) -> bytes:
+    """A binary header followed by NUL-terminated UTF-16 strings, as the iedownload records observed in a real WebCacheV01.dat."""
+    return b"\x89\0\0\0\x0b\0\0\0" + b"\0" * 200 + b"".join((s + "\0").encode("utf-16-le") for s in strings)
+
+
+def webcache(containers, user="alice", state=3):
+    """containers: [(id, name, [(url, accessed_ft, modified_ft, count, response_bytes_or_None)])]."""
+    b = Builder()
+    b.table("Containers", CONTAINERS_COLS, [{1: cid, 2: 0, 3: 0, 128: name, 129: f"C:\\Users\\{user}\\AppData\\Local\\Microsoft\\Windows\\{name}\\"}
+                                            for cid, name, _r in containers])
+    for cid, _name, rows in containers:
+        b.table(f"Container_{cid}", ENTRY_COLS, [{1: n + 1, 2: cid, 3: c, 4: a, 5: m, 256: u, 257: resp} for n, (u, a, m, c, resp) in enumerate(rows)])
+    return b.build(state=state)

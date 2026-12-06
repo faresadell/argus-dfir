@@ -160,7 +160,7 @@ export const EVIDENCE_TYPE_LABEL: Record<string, string> = {
   ole_compound_file: "Compound file (OLE2: Jump List, legacy Office, MSI)",
   windows_custom_destinations: "Jump List (custom destinations)",
   windows_powershell_history: "PowerShell history (PSReadLine)",
-  ese_database: "ESE database (SRUM, ...)",
+  ese_database: "ESE database (SRUM, WebCache, ...)",
   linux_utmp: "Linux login records (utmp/wtmp/btmp)",
   windows_lnk: "Windows shortcut (LNK)",
   memory_image: "Memory image",

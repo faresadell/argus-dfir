@@ -53,6 +53,7 @@ jobs:
           python3 -I -m unittest discover -s tests/unit -p "test_shellbags.py"
           python3 -I -m unittest discover -s tests/unit -p "test_ese.py"
           python3 -I -m unittest discover -s tests/unit -p "test_srum.py"
+          python3 -I -m unittest discover -s tests/unit -p "test_webcache.py"
           python3 -I -m unittest discover -s tests/unit -p "test_process_list.py"
           python3 -I -m unittest discover -s tests/unit -p "test_utmp.py"
           python3 -I -m unittest discover -s tests/unit -p "test_rule_catalog.py"
@@ -210,6 +211,11 @@ jobs:
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/SRUDB.dat" https://raw.githubusercontent.com/log2timeline/plaso/main/test_data/SRUDB.dat
           echo "6536ae6bb5b91f6f8f37a4af26f6cfaecc8a1f745370bfba83af7ebae6694e3e  $RUNNER_TEMP/SRUDB.dat" | sha256sum -c -
           ARGUS_SRUM_SAMPLE="$RUNNER_TEMP/SRUDB.dat" python3 -I -m unittest discover -s tests/unit -p "test_srum.py" -v
+      - name: Real WebCache database (plaso test data, Apache-2.0; checked against its pinned sha256, never committed)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/WebCacheV01.dat" https://raw.githubusercontent.com/log2timeline/plaso/main/test_data/WebCacheV01.dat
+          echo "2713e7ff413c69659442c5dcb0f23f41230fa76bf760b8aeac0ffd430d10c83e  $RUNNER_TEMP/WebCacheV01.dat" | sha256sum -c -
+          ARGUS_WEBCACHE_SAMPLE="$RUNNER_TEMP/WebCacheV01.dat" python3 -I -m unittest discover -s tests/unit -p "test_webcache.py" -v
       - name: Real-data and reference tests
         env:
           ARGUS_EVTX_DATASET: ${{ runner.temp }}/evtx
