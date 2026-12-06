@@ -13,6 +13,7 @@ import test_engine_forensics as _tf  # noqa: E402
 import test_engine_investigate as _ti  # noqa: E402
 import test_engine_malware as _tm  # noqa: E402
 import cfbfix as CF  # noqa: E402
+import esefix as EF  # noqa: E402
 import shellfix as SF  # noqa: E402
 import winfix as W  # noqa: E402
 from argus_core.engine.report import verify_report  # noqa: E402
@@ -218,6 +219,45 @@ class Windows(_ti.Investigate):
     def test_powershell_history_routine_admin_is_quiet(self):
         _, rep = self._go(b"Get-Process\nGet-Service\nGet-ChildItem C:\\Temp\nSet-Location C:\\\nGet-Date\n")
         self.assertEqual([x["rule"] for x in rep["findings"] if x["rule"]], [])
+
+    def test_srum(self):
+        rclone = "\\Device\\HarddiskVolume3\\Users\\bob\\Downloads\\rclone.exe"
+        svchost = "\\Device\\HarddiskVolume3\\Windows\\System32\\svchost.exe"
+        backup = "\\Device\\HarddiskVolume3\\Program Files\\Backup\\agent.exe"
+        db = EF.srum({10: rclone, 11: svchost, 12: backup}, {20: "S-1-5-21-1-2-3-1001", 21: "S-1-5-18"},
+                     [(EF.ole(2024, 6, 1, 10), 10, 20, 300 << 20, 1 << 20), (EF.ole(2024, 6, 1, 13), 10, 20, 1 << 20, 0),
+                      (EF.ole(2024, 6, 1, 11), 11, 21, 4096, 8192), (EF.ole(2024, 6, 2, 1), 12, 21, 3 << 30, 1 << 20)],
+                     [(EF.ole(2024, 6, 1, 10), 10, 20, 5000, 4096), (EF.ole(2024, 6, 1, 9), 11, 21, 50, 0)])
+        ts, rep = self._go(db)
+        self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "ese_database")
+        self.assertEqual(ts["e0.windows"]["state"], "completed")
+        f = sorted((x["rule"], x["severity"]) for x in rep["findings"] if x["rule"])
+        self.assertEqual(f, [("srum_large_upload", "low"), ("srum_suspect_dir_execution", "low"), ("srum_suspect_dir_network", "medium"),
+                             ("srum_transfer_tool", "medium")])
+        tool = next(x for x in rep["findings"] if x["rule"] == "srum_transfer_tool")
+        self.assertEqual(tool["basis"][0]["locator"], f"table {{973F5D5C-1D90-4944-BE8E-24B94231A174}}, application {rclone}, user S-1-5-21-1-2-3-1001")
+        self.assertIn("301.0 MiB sent", tool["detail"])
+        self.assertTrue(all(x["explanation"]["catalogued"] for x in rep["findings"] if x["rule"]))
+        tl = [e for e in rep["timeline"] if e["kind"] == "win.srum"]
+        rc = sorted(e["when_utc"] for e in tl if "rclone.exe" in e["description"])
+        self.assertEqual(len(rc), 2)                                                        # first and last record, once per flagged application
+        self.assertTrue(rc[0].startswith("2024-06-01T10:00:00") and rc[1].startswith("2024-06-01T13:00:00"), rc)
+        self.assertTrue(any("SRUM records hourly totals" in w for w in rep["limitations"]))
+
+    def test_srum_ordinary_use_is_quiet(self):
+        db = EF.srum({11: "\\Device\\HarddiskVolume3\\Windows\\System32\\svchost.exe"}, {21: "S-1-5-18"},
+                     [(EF.ole(2024, 6, 1, 11), 11, 21, 4096, 8192)], [(EF.ole(2024, 6, 1, 9), 11, 21, 50, 0)], state=2)
+        _, rep = self._go(db)
+        self.assertEqual([x["rule"] for x in rep["findings"] if x["rule"]], [])
+        self.assertTrue(any("dirty_shutdown" in w for w in rep["limitations"]))
+
+    def test_other_ese_database_is_listed_not_analysed(self):
+        b = EF.Builder()
+        b.table("Containers", [(1, "ContainerId", 4, 0)], [{1: 1}])
+        ts, rep = self._go(b.build())
+        self.assertEqual(ts["e0.windows"]["state"], "completed")
+        self.assertEqual([x["rule"] for x in rep["findings"] if x["rule"]], [])
+        self.assertTrue(any("not a kind ARGUS interprets" in w for w in rep["limitations"]))
 
     def test_shellbags_admin_share(self):
         hive = SF.bagmru([(SF.root(), [(SF.volume("C:\\"), [(SF.folder("Users"), [])])]),

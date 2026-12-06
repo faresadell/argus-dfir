@@ -17,6 +17,7 @@ from .parsers import mft as MF
 from .parsers import cfb as CF
 from .parsers import customdest as CD
 from .parsers import pshistory as PS
+from .parsers import srum as SR
 from .parsers import jumplist as JL
 from .parsers import ovba as OV
 from .parsers import recyclebin as RB
@@ -132,7 +133,10 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
             ("windows.customdest", "Parses a custom destinations Jump List (*.customDestinations-ms): categories, user tasks and their Shell Link entries "
              "(target, arguments redacted, target times). Nothing is executed.", "customdest", MAX_SMALL, customdest_fn, "windows.customdest.analyze", True),
             ("windows.pshistory", "Reads a PowerShell PSReadLine history file (ConsoleHost_history.txt): commands, continuation lines joined, pattern classes; "
-             "command text redacted. Nothing is executed or decoded.", "pshistory", MAX_SMALL, PS.parse, "windows.pshistory.analyze", True)):
+             "command text redacted. Nothing is executed or decoded.", "pshistory", MAX_SMALL, PS.parse, "windows.pshistory.analyze", True),
+            ("windows.ese", "Opens an Extensible Storage Engine database read-only (pages, catalog, records; transaction logs not applied) and decides its "
+             "kind from its tables; SRUM (SRUDB.dat) is summarised: network bytes and resource usage per application and user.", "ese", MAX_MFT, SR.parse,
+             "windows.ese.analyze", True)):
         tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
                                 permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
 
@@ -804,6 +808,95 @@ def run_pshistory(self, ctx: ExecutionContext) -> Result:
     return r
 
 
+SRUM_TRANSFER = re.compile(r"(^|\\)(rclone|megasync|megacmdserver|megacmd|winscp|filezilla|pscp|psftp|restic|ngrok|plink)\.exe$", re.I)
+SRUM_SUSPECT_DIR = re.compile(r"\\(temp|downloads|users\\public|\$recycle\.bin|perflogs)\\", re.I)
+SRUM_UPLOAD_MIN = 1 << 30
+SRUM_MAX_FINDINGS = 20
+
+
+def _mib(n: int) -> str:
+    return f"{n / (1 << 20):,.1f} MiB"
+
+
+def run_ese(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.ese", {"evidence_id": ev}).output
+    x, sha = out["ese"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    names = [t["name"] for t in x["tables"]]
+    if x["kind"] != "srum":
+        r = Result("ok", f"ESE database with {len(names)} table(s), not recognised as SRUM", output={"counts": {"tables": len(names)}}, evidence_refs=[whole])
+        r.observation(f"ESE database ({x['database']['state']}): tables {', '.join(names[:40])}"[:600], basis=[whole],
+                      data={"artifact": "ese_database", "database": x["database"], "tables": names[:200]})
+        r.warnings.append("This ESE database is not a kind ARGUS interprets (only SRUM is): its tables are listed, their contents were not analysed")
+        return r
+    net, use = x.get("network_usage") or {"records": 0, "apps": [], "apps_total": 0}, x.get("app_usage") or {"records": 0, "apps": [], "apps_total": 0}
+    r = Result("partial" if x["errors"] else "ok", f"SRUM: {net['records']} network and {use['records']} resource-usage record(s), "
+               f"{len({a['app'] for a in net['apps'] + use['apps']})} application(s)", output={"counts": {"network_records": net["records"],
+               "resource_records": use["records"], "users": len(x["id_map"]["users"])}}, evidence_refs=[whole])
+    top = sorted(net["apps"], key=lambda a: -a["bytes_sent"])[:10]
+    r.observation(f"SRUM covers {net.get('first') or use.get('first')} to {net.get('last') or use.get('last')} for {len(x['id_map']['users'])} user SID(s); "
+                  "most bytes sent: " + "; ".join(f"{a['app'].rsplit(chr(92), 1)[-1]} {_mib(a['bytes_sent'])}" for a in top[:5]), basis=[whole],
+                  data={"artifact": "srum", "database": x["database"], "users": x["id_map"]["users"][:50],
+                        "top_senders": [{k: a[k] for k in ("app", "user", "bytes_sent", "bytes_received", "first", "last")} for a in top]})
+    flagged = []
+
+    dropped = [0]
+
+    def flag(a, table, rule, title, severity, conf, detail, extra=None):
+        if len(flagged) >= SRUM_MAX_FINDINGS:
+            dropped[0] += 1
+            return
+        flagged.append((a, table))
+        r.finding(title[:300], basis=[EvidenceRef(ev, sha, f"table {table}, application {a['app'][:200]}, user {a['user']}")], severity=severity,
+                  confidence=conf, detail=detail, data={"rule": rule, "app": a["app"][:400], "user": a["user"], "first": a["first"], "last": a["last"], **(extra or {})})
+
+    for a in net["apps"]:
+        moved = f"{_mib(a['bytes_sent'])} sent and {_mib(a['bytes_received'])} received in {a['records']} hourly record(s) from {a['first']} to {a['last']}"
+        b = {"bytes_sent": a["bytes_sent"], "bytes_received": a["bytes_received"]}
+        if SRUM_TRANSFER.search(a["app"]) and a["bytes_sent"] > 0:
+            flag(a, SR.NETWORK, "srum_transfer_tool", f"SRUM: file transfer or tunnelling tool used the network: {a['app']}", "medium", 0.55,
+                 f"{moved}. Tools like this are used to move data out of a network; administrators and users also use them legitimately. SRUM "
+                 "does not record the destination.", b)
+        if SRUM_SUSPECT_DIR.search(a["app"]) and (a["bytes_sent"] or a["bytes_received"]):
+            flag(a, SR.NETWORK, "srum_suspect_dir_network", f"SRUM: a program in a temporary or download folder used the network: {a['app']}", "medium", 0.5,
+                 f"{moved}. Malware is often run from these folders; installers and updaters are too.", b)
+        if a["bytes_sent"] >= SRUM_UPLOAD_MIN and a["bytes_sent"] > a["bytes_received"] and not a["app"].startswith("("):
+            flag(a, SR.NETWORK, "srum_large_upload", f"SRUM: {a['app'].rsplit(chr(92), 1)[-1]} sent more than it received ({_mib(a['bytes_sent'])})", "low", 0.35,
+                 f"{moved}. Large uploads fit data theft and also backups, cloud sync, video calls and software publishing.", b)
+    for a in use["apps"]:
+        if SRUM_SUSPECT_DIR.search(a["app"]):
+            flag(a, SR.APP_RESOURCE, "srum_suspect_dir_execution", f"SRUM: a program ran from a temporary or download folder: {a['app']}", "low", 0.4,
+                 f"Resource use recorded in {a['records']} hourly record(s) from {a['first']} to {a['last']}. Malware is often run from these "
+                 "folders; installers are too.")
+    if dropped[0]:
+        r.warnings.append(f"{dropped[0]} further SRUM finding(s) were not kept (limit {SRUM_MAX_FINDINGS}); the tool output lists the applications")
+    placed = set()
+    for a, table in flagged:
+        if (a["app"], a["user"], table) in placed:
+            continue
+        placed.add((a["app"], a["user"], table))
+        for when, which in ((a["first"], "first"), (a["last"], "last")):
+            try:
+                r.timeline_event("win.srum", f"SRUM {which} record for {a['app']} ({SR.TABLES[table]})"[:400], when, ts_kind="iso", basis=[whole],
+                                 source_field="SRUM TimeStamp (when the hourly record was written)", data={"app": a["app"][:400], "user": a["user"]})
+            except (ValidationError, TimestampError):
+                r.warnings.append(f"a SRUM time for {a['app'][:80]} could not be placed on the timeline")
+            if a["first"] == a["last"]:
+                break
+    if x["database"]["state"] != "clean_shutdown":
+        r.warnings.append(f"The database state is {x['database']['state']}: changes still in its transaction logs (not applied) are missing")
+    if x["truncated"]:
+        r.warnings.append(f"More than {SR.MAX_ROWS} records: the remainder were not read")
+    for k, s in (("network", net), ("resource-usage", use)):
+        if s["apps_total"] > len(s["apps"]):
+            r.warnings.append(f"SRUM {k}: {s['apps_total']} application/user pairs, the top {len(s['apps'])} kept in the stored output")
+    r.warnings.extend(f"SRUM: {e}" for e in x["errors"][:10])
+    r.warnings.append("SRUM records hourly totals per application and user: it shows that a program ran or moved bytes in that hour, not which "
+                      "host it contacted or which files it touched; only flagged applications are placed on the timeline, at their first and last record")
+    return r
+
+
 VBA_RISKY = ("shell", "process_creation", "download", "powershell", "api_declare", "obfuscation")
 
 
@@ -842,9 +935,9 @@ def _run_vba(ev, sha, whole, c) -> Result:
     return r
 
 
-WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "windows_scheduled_task", "ole_compound_file", "windows_custom_destinations", "windows_powershell_history"]}}, ["evidence_id", "evidence_type"])
-_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle, "windows_scheduled_task": run_task, "ole_compound_file": run_compound, "windows_custom_destinations": run_customdest, "windows_powershell_history": run_pshistory}
-_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin", "windows_scheduled_task": "windows.schtask", "ole_compound_file": "windows.compound", "windows_custom_destinations": "windows.customdest", "windows_powershell_history": "windows.pshistory"}
+WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "windows_scheduled_task", "ole_compound_file", "windows_custom_destinations", "windows_powershell_history", "ese_database"]}}, ["evidence_id", "evidence_type"])
+_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle, "windows_scheduled_task": run_task, "ole_compound_file": run_compound, "windows_custom_destinations": run_customdest, "windows_powershell_history": run_pshistory, "ese_database": run_ese}
+_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin", "windows_scheduled_task": "windows.schtask", "ole_compound_file": "windows.compound", "windows_custom_destinations": "windows.customdest", "windows_powershell_history": "windows.pshistory", "ese_database": "windows.ese"}
 
 
 class WindowsArtifactsAgent(Agent):

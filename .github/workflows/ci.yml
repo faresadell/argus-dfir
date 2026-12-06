@@ -51,6 +51,8 @@ jobs:
           python3 -I -m unittest discover -s tests/unit -p "test_customdest.py"
           python3 -I -m unittest discover -s tests/unit -p "test_pshistory.py"
           python3 -I -m unittest discover -s tests/unit -p "test_shellbags.py"
+          python3 -I -m unittest discover -s tests/unit -p "test_ese.py"
+          python3 -I -m unittest discover -s tests/unit -p "test_srum.py"
           python3 -I -m unittest discover -s tests/unit -p "test_process_list.py"
           python3 -I -m unittest discover -s tests/unit -p "test_utmp.py"
           python3 -I -m unittest discover -s tests/unit -p "test_rule_catalog.py"
@@ -203,6 +205,11 @@ jobs:
             git init -q "$RUNNER_TEMP/$1" && git -C "$RUNNER_TEMP/$1" fetch -q --depth 1 "$2" "$3" && git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
             test "$(git -C "$RUNNER_TEMP/$1" rev-parse HEAD)" = "$3"
           done
+      - name: Real SRUM database (plaso test data, Apache-2.0; checked against its pinned sha256, never committed)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/SRUDB.dat" https://raw.githubusercontent.com/log2timeline/plaso/main/test_data/SRUDB.dat
+          echo "6536ae6bb5b91f6f8f37a4af26f6cfaecc8a1f745370bfba83af7ebae6694e3e  $RUNNER_TEMP/SRUDB.dat" | sha256sum -c -
+          ARGUS_SRUM_SAMPLE="$RUNNER_TEMP/SRUDB.dat" python3 -I -m unittest discover -s tests/unit -p "test_srum.py" -v
       - name: Real-data and reference tests
         env:
           ARGUS_EVTX_DATASET: ${{ runner.temp }}/evtx
