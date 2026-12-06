@@ -192,7 +192,7 @@ CATALOG: dict = {
     "doc_time_inconsistent": R(nature="record_fact", logic="Self-declared modification time earlier than creation time.", thresholds="none",
                                benign="Clock errors, conversion tools", limits="Both values are written by the producing tool."),
     "ooxml_macro_project": R(nature="record_fact", logic="vbaProject.bin present; high severity when the package does not declare a macro-enabled type.", thresholds="none",
-                             benign="Legitimate macro workbooks", limits="Macro not extracted or run."),
+                             benign="Legitimate macro workbooks", limits="The VBA source is read (MS-OVBA) when vbaProject.bin is readable, never run; p-code is not read."),
     "ooxml_external_reference": R(nature="record_fact", logic="Relationships with TargetMode External (remote template, linked objects).", thresholds="none",
                                   benign="Corporate templates on a share", limits="Nothing was fetched; query strings removed."),
     "ooxml_embedded_objects": R(nature="record_fact", logic="ActiveX or embedded OLE parts.", thresholds="none", benign="Embedded spreadsheets, charts", limits="Not extracted."),

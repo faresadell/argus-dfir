@@ -27,7 +27,7 @@ def ooxml(kind="docx", core=None, app=None, macro=False, ct_extra="", rels=None,
         if app:
             put("docProps/app.xml", "<Properties>" + "".join(f"<{k}>{v}</{k}>" for k, v in app.items()) + "</Properties>")
         if macro:
-            put(f"{pre}/vbaProject.bin", "synthetic-not-a-real-macro")
+            put(f"{pre}/vbaProject.bin", macro if isinstance(macro, bytes) else "synthetic-not-a-real-macro")
         if rels:
             put(f"{pre}/_rels/document.xml.rels", '<Relationships>' + "".join(f'<Relationship Id="r{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{t}" Target="{tg}" TargetMode="External"/>' for i, (t, tg) in enumerate(rels)) + "</Relationships>")
         for e in embeddings:

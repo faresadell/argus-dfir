@@ -133,6 +133,7 @@ def vba_compress(data: bytes) -> bytes:
 def vba_project(modules, *, prefix="Macros", codepage=1252, cache=b"\xcc" * 50):
     """[(module_name, source)] -> streams for a VBA storage at <prefix>/VBA: a dir stream and one stream per module (cache bytes + source)."""
     rec = lambda rid, val: struct.pack("<HI", rid, len(val)) + val                       # noqa: E731
+    base = f"{prefix}/VBA" if prefix else "VBA"                                          # OOXML vbaProject.bin keeps VBA at its root
     d = rec(0x0001, struct.pack("<I", 1)) + rec(0x0003, struct.pack("<H", codepage)) + rec(0x0004, b"Project")
     d += struct.pack("<HIIH", 0x0009, 4, 1, 1)                                         # PROJECTVERSION: Size field 4, 6 bytes of data
     d += rec(0x000F, struct.pack("<H", len(modules))) + rec(0x0013, b"\xff\xff")
@@ -140,6 +141,6 @@ def vba_project(modules, *, prefix="Macros", codepage=1252, cache=b"\xcc" * 50):
     for name, src in modules:
         n = name.encode(f"cp{codepage}")
         d += rec(0x0019, n) + rec(0x001A, n) + rec(0x0032, name.encode("utf-16-le")) + rec(0x0031, struct.pack("<I", len(cache))) + rec(0x002B, b"")
-        streams.append((f"{prefix}/VBA/{name}", cache + vba_compress(src.encode(f"cp{codepage}"))))
+        streams.append((f"{base}/{name}", cache + vba_compress(src.encode(f"cp{codepage}"))))
     d += rec(0x0010, b"")
-    return [(f"{prefix}/VBA/dir", vba_compress(d)), (f"{prefix}/VBA/_VBA_PROJECT", b"\xcc\x61\xff\xff\x00\x00\x00")] + streams
+    return [(f"{base}/dir", vba_compress(d)), (f"{base}/_VBA_PROJECT", b"\xcc\x61\xff\xff\x00\x00\x00")] + streams
