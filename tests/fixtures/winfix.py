@@ -333,3 +333,58 @@ def build_evtx(events, *, corrupt_chunk_crc=False, embedded_eventdata=False):
     struct.pack_into("<QQQIHHHH", hdr, 8, 0, 0, last_id + 1, 128, 1, 3, 4096, 1)
     struct.pack_into("<I", hdr, 0x7C, zlib.crc32(bytes(hdr[:120])) & 0xFFFFFFFF)
     return bytes(hdr) + bytes(ch.b)
+
+
+# ---- NTFS $MFT (SYNTHETIC records built from the documented FILE record / attribute layouts) ---------------------------------------------------------
+def _mft_attr(typ, content=b"", name="", nonres_size=None, attr_id=0):
+    nm = name.encode("utf-16-le")
+    if nonres_size is not None:                                    # non-resident $DATA: header with sizes and an empty run list
+        hdr = struct.pack("<IIBBHHH", typ, 0, 1, len(name), 0x40, 0, attr_id) + struct.pack("<QQHHI", 0, 0, 0x40 + len(nm), 0, 0)
+        hdr += struct.pack("<QQQ", nonres_size, nonres_size, nonres_size)
+        body = _pad(hdr + nm + b"\x00")
+    else:
+        coff = (0x18 + len(nm) + 7) & ~7
+        hdr = struct.pack("<IIBBHHHIHBB", typ, 0, 0, len(name), 0x18, 0, attr_id, len(content), coff, 0, 0)
+        body = _pad(hdr + nm.ljust(coff - 0x18, b"\0") + content)
+    return body[:4] + struct.pack("<I", len(body)) + body[8:]
+
+
+def mft_record(num, *, name=None, parent=5, parent_seq=None, seq=1, in_use=True, is_dir=False, si=None, fn=None, size=None, streams=(), dos_name=None,
+               base=0, torn=False):
+    """One 1024-byte FILE record with fixups applied. si/fn: four FILETIMEs (created, modified, mft_modified, accessed). streams: (name, bytes) resident
+    or (name, int) non-resident size."""
+    attrs = b""
+    si = si or (0, 0, 0, 0)
+    attrs += _mft_attr(0x10, struct.pack("<4Q", *si) + b"\0" * 40)
+    for nm, ns in ([(dos_name, 2)] if dos_name else []) + ([(name, 1)] if name is not None else []):
+        f = fn or si
+        attrs += _mft_attr(0x30, struct.pack("<Q4QQQII", parent | ((parent_seq if parent_seq is not None else (5 if parent == 5 else 1)) << 48), *f, 0, size or 0, 0, 0)
+                           + bytes([len(nm), ns]) + nm.encode("utf-16-le"))
+    if not is_dir:
+        attrs += _mft_attr(0x80, nonres_size=size or 0) if size and size > 600 else _mft_attr(0x80, b"\0" * (size or 0))
+    for sn, sv in streams:
+        attrs += _mft_attr(0x80, nonres_size=sv, name=sn) if isinstance(sv, int) else _mft_attr(0x80, sv, name=sn)
+    first = 0x38
+    used = first + len(attrs) + 8
+    rec = bytearray(1024)
+    flags = (1 if in_use else 0) | (2 if is_dir else 0)
+    struct.pack_into("<4sHHQHHHHIIQHHI", rec, 0, b"FILE", 0x30, 3, 0, seq, 1, first, flags, used, 1024, base, 0, 0, num)
+    rec[first:first + len(attrs)] = attrs
+    rec[first + len(attrs):first + len(attrs) + 4] = b"\xff\xff\xff\xff"
+    usn = b"\x07\x00"
+    rec[0x30:0x32] = usn
+    for i in (1, 2):
+        end = i * 512
+        rec[0x30 + 2 * i:0x32 + 2 * i] = rec[end - 2:end]
+        rec[end - 2:end] = usn if not (torn and i == 2) else b"\x99\x99"
+    return bytes(rec)
+
+
+def build_mft(records: dict, total=None) -> bytes:
+    """records: {number: bytes of mft_record}. Slots 0 ($MFT) and 5 (root) are filled in when absent; others stay zeroed (never used)."""
+    t0 = ft(2022, 1, 10, 9, 0, 0, 123456)
+    recs = dict(records)
+    recs.setdefault(0, mft_record(0, name="$MFT", parent=5, si=(t0,) * 4))
+    recs.setdefault(5, mft_record(5, name=".", parent=5, is_dir=True, seq=5, parent_seq=5, si=(t0,) * 4))
+    n = total or max(recs) + 1
+    return b"".join(recs.get(i, b"\0" * 1024) for i in range(n))

@@ -153,6 +153,7 @@ export const EVIDENCE_TYPE_LABEL: Record<string, string> = {
   evtx: "Windows event log (EVTX)",
   registry_hive: "Windows registry hive",
   windows_prefetch: "Windows Prefetch",
+  ntfs_mft: "NTFS $MFT",
   windows_lnk: "Windows shortcut (LNK)",
   memory_image: "Memory image",
   sqlite_db: "SQLite database",

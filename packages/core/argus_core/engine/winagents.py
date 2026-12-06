@@ -13,6 +13,7 @@ from .contracts import ExecutionContext, Task, TaskRejected, ToolFailed
 from .forensics import _ANY, _IN, SUM_OUT
 from .parsers import evtx as EV
 from .parsers import lnk as LK
+from .parsers import mft as MF
 from .parsers import prefetch as PF
 from .parsers import regf as RG
 from .results import EvidenceRef, Result
@@ -22,6 +23,7 @@ from .tools import AVAILABLE, DEGRADED, ToolRegistry, ToolSpec
 MAX_EVTX = 64 * 1024 * 1024
 MAX_HIVE = 64 * 1024 * 1024
 MAX_SMALL = 4 * 1024 * 1024
+MAX_MFT = 64 * 1024 * 1024
 _BASE = {"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"type": "boolean"}}
 
 
@@ -72,7 +74,9 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
              "windows.registry.analyze", True),
             ("windows.lnk", "Parses a .lnk shortcut: target times/size, volume, local path, arguments, tracker machine id.", "lnk", MAX_SMALL, LK.parse, "windows.lnk.analyze", True),
             ("windows.prefetch", "Parses an uncompressed (v17/23/26) Prefetch file: executable, run count, last run times, referenced files, volumes.", "prefetch", MAX_SMALL, PF.parse,
-             "windows.prefetch.analyze", True)):
+             "windows.prefetch.analyze", True),
+            ("windows.mft", "Parses an extracted NTFS $MFT: in-use/deleted file records, $STANDARD_INFORMATION vs $FILE_NAME times, alternate data streams, "
+             "Zone.Identifier. Read-only; the first 64 MiB (65,536 records of 1 KiB) at most.", "mft", MAX_MFT, lambda d: MF.summarize(MF.parse(d)), "windows.mft.analyze", False)):
         tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
                                 permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
 
@@ -329,14 +333,94 @@ def run_prefetch(self, ctx: ExecutionContext) -> Result:
     return r
 
 
-WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch"]}}, ["evidence_id", "evidence_type"])
-_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch}
-_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch"}
+def _mft_loc(f: dict) -> str:
+    return f"$MFT record {f['record']} (sequence {f['seq']})"
+
+
+def run_mft(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.mft", {"evidence_id": ev}).output
+    m, sha = out["mft"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    sel, cnt = m["selected"], m["counts"]
+    partial = bool(out["input_truncated"] or m["truncated"] or m["torn"] or m["malformed"])
+    r = Result("partial" if partial else "ok", f"$MFT: {m['files']} file record(s), {m['deleted_files']} deleted, {cnt['timestomp']} $SI-before-$FN, "
+               f"{cnt['zone']} with Zone.Identifier", output={"counts": {"records": m["records"], "files": m["files"], "directories": m["directories"],
+                                                                         "deleted_files": m["deleted_files"], **cnt}}, evidence_refs=[whole])
+    r.observation(f"$MFT with {m['records']} record slot(s) of {m['record_size']} bytes: {m['parsed']} parsed, {m['unused']} unused, {m['torn']} torn "
+                  f"(update sequence mismatch), {m['malformed']} malformed; {m['files']} files and {m['directories']} directories named",
+                  basis=[whole], data={"artifact": "mft", **{k: m[k] for k in ("record_size", "records", "records_total", "parsed", "unused", "torn", "malformed",
+                                                                                 "files", "directories", "deleted_files")}})
+    n_tl = 0
+
+    def tl(kind, desc, ts, f, field):
+        nonlocal n_tl
+        if ts and n_tl < 500:
+            try:
+                r.timeline_event(kind, desc[:400], ts, ts_kind="iso", basis=[EvidenceRef(ev, sha, _mft_loc(f))], source_field=field,
+                                 data={"path": f["path"], "record": f["record"], "file": f["name"]})
+                n_tl += 1
+            except (ValidationError, TimestampError):
+                pass
+
+    for f in sel["timestomp"]:
+        r.finding(f"$STANDARD_INFORMATION creation time is earlier than $FILE_NAME creation time: {f['path']}", basis=[EvidenceRef(ev, sha, _mft_loc(f))],
+                  severity="medium", confidence=0.5,
+                  detail=f"$SI created {f['si_created']}, $FN created {f['fn_created']}. User-mode tools can rewrite $SI times but not $FN times, so a $SI "
+                         "time older than $FN is a common sign of timestomping. It also occurs legitimately when an installer, archive tool or copy "
+                         "utility restores original times on a newly created file.",
+                  data={"rule": "mft_timestomp_si_before_fn", "path": f["path"], "record": f["record"], "si_created": f["si_created"], "fn_created": f["fn_created"],
+                        "file": f["name"]})
+        tl("win.mft_fn_created", f"file name created (per $FILE_NAME): {f['path']}", f["fn_created"], f, "$FILE_NAME creation time")
+    for f in sel["subsecond"]:
+        r.finding(f"All $STANDARD_INFORMATION times have zero sub-second parts while $FILE_NAME times do not: {f['path']}",
+                  basis=[EvidenceRef(ev, sha, _mft_loc(f))], severity="low", confidence=0.4,
+                  detail="NTFS keeps 100 ns precision; times set by tools with one-second resolution end in .0000000. Files copied from FAT/exFAT or "
+                         "extracted from some archives look the same.",
+                  data={"rule": "mft_si_zero_subsecond", "path": f["path"], "record": f["record"], "si_created": f["si_created"], "file": f["name"]})
+    for f in sel["deleted"]:
+        if MF.is_executable(f["name"]) and USER_WRITABLE.search(f["path"] + "\\"):
+            r.finding(f"Deleted executable or script in a user-writable location: {f['path']}", basis=[EvidenceRef(ev, sha, _mft_loc(f))], severity="low",
+                      confidence=0.5,
+                      detail="The $MFT record is no longer in use but still holds the name and times. Deleting tools after use is common for intruders; "
+                             "so is ordinary cleanup of installers and temporary files. Its content is not in an extracted $MFT unless it was resident.",
+                      data={"rule": "mft_deleted_user_writable_executable", "path": f["path"], "record": f["record"], "size": f["size"],
+                            "si_modified": f["si_modified"], "file": f["name"]})
+            tl("win.mft_deleted_file", f"deleted file last modified (per $SI): {f['path']}", f["si_modified"], f, "$STANDARD_INFORMATION modification time")
+    for f in sel["zone"]:
+        z = f["zone"]
+        if (z.get("zone_id") or 0) >= 3 and MF.is_executable(f["name"]):
+            src = z.get("host_url") or z.get("referrer_url") or "no URL recorded"
+            r.finding(f"Executable or script marked as downloaded from the internet: {f['path']}", basis=[EvidenceRef(ev, sha, _mft_loc(f) + ", stream Zone.Identifier")],
+                      severity="low", confidence=0.6,
+                      detail=f"Its Zone.Identifier stream says ZoneId={z['zone_id']} (3 = Internet, 4 = Restricted); source: {src}. Browsers and mail clients "
+                             "write this mark; users download legitimate software the same way. Query strings are removed from URLs.",
+                      data={"rule": "mft_internet_zone_executable", "path": f["path"], "record": f["record"], "zone_id": z["zone_id"], "host_url": z.get("host_url"),
+                            "referrer_url": z.get("referrer_url"), "file": f["name"], "in_use": f["in_use"]})
+        tl("win.mft_downloaded_file", f"file created (per $FILE_NAME), carries Zone.Identifier: {f['path']}", f["fn_created"], f, "$FILE_NAME creation time")
+    for f in sel["streams"]:
+        names = ", ".join(f"{s['name']} ({s['size']} bytes)" for s in f["streams"])
+        r.observation(f"Alternate data stream(s) on {f['path']}: {names}"[:400], basis=[EvidenceRef(ev, sha, _mft_loc(f))],
+                      data={"artifact": "mft_ads", "path": f["path"], "record": f["record"], "streams": f["streams"]})
+    if out["input_truncated"] or m["truncated"]:
+        r.warnings.append(f"only the first {m['records']} of {m['records_total']} record(s) were read; later records are not analysed")
+    if m["torn"]:
+        r.warnings.append(f"{m['torn']} record(s) fail the update-sequence check (torn or corrupt) and are skipped, not interpreted")
+    if m["capped"]:
+        r.warnings.append(f"lists capped, only the first records reported for: {', '.join(m['capped'])} (full counts are in the output)")
+    r.warnings.append("NOT examined: attribute lists in extension records, non-resident content, $UsnJrnl/$LogFile, $I30 slack. A deleted record keeps its last "
+                      "names and times, not the deletion time")
+    return r
+
+
+WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft"]}}, ["evidence_id", "evidence_type"])
+_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft}
+_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft"}
 
 
 class WindowsArtifactsAgent(Agent):
     spec = AgentSpec("windows.artifacts.agent", "Windows Artifacts Agent", "1.0.0",
-                     "Analyses Windows EVTX logs, registry hives (autoruns, Amcache), LNK shortcuts and Prefetch files with deterministic, hedged rules; read-only, nothing is executed.",
+                     "Analyses Windows EVTX logs, registry hives (autoruns, Amcache, ShimCache), LNK shortcuts, Prefetch files and extracted $MFT files with deterministic, hedged rules; read-only, nothing is executed.",
                      (CapabilitySpec("windows.artifacts.analyze", "Normalised observations, timeline and rule-based findings from one Windows artifact", WIN_IN, SUM_OUT, timeout_s=600),),
                      frozenset({f"tool.invoke:{t}" for t in _TOOL.values()} | {"tool.invoke:windows.sigma", "evidence.open_for_analysis"}))
 

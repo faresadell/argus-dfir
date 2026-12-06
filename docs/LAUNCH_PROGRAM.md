@@ -39,7 +39,8 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B w
 | Linux auth/syslog | I | `parsers/authlog.py`, `linuxagents.py` | Real-data corpus validation |
 | Registry (regf), Amcache, ShimCache (AppCompatCache), Prefetch, LNK | I | `parsers/regf.py`, `shimcache.py`, `prefetch.py`, `lnk.py`, `winagents.py` | Real-data validation; ShimCache XP/Vista layouts not supported |
 | Browser history | I | `parsers/browser.py` | — |
-| Disk images: partitions, fls, deleted files (TSK) | V | `analysis/sleuthkit.py`, `mmls.py`, `engine/recovery.py` | NTFS `$MFT` parsing beyond TSK listing is missing |
+| Disk images: partitions, fls, deleted files (TSK) | V | `analysis/sleuthkit.py`, `mmls.py`, `engine/recovery.py` | Extracted `$MFT` files are parsed (row below); `$MFT` inside a disk image is still listed through TSK only |
+| NTFS `$MFT` (extracted file): deleted records, `$SI`/`$FN` timestomping, ADS, Zone.Identifier | I | `parsers/mft.py`, `winagents.py` (`windows.mft`) | Synthetic fixtures only (MFTECmd oracle comparison pending); attribute lists, `$UsnJrnl`, `$LogFile`, `$I30` slack not read |
 | Memory (Volatility 3, operator-installed) | I | `engine/memanalysis.py` | Volatility licence is LR; never bundled |
 | PCAP (native + tshark) | I | `parsers/pcap.py`, `netanalysis.py` | tshark (GPL) redistribution is LR |
 | Executables: PE/ELF, capa, FLOSS, YARA, ATT&CK mapping | V | `parsers/executable.py`, `engine/flare.py`, `malware.py` | No malware corpus, so false negatives are unmeasured |

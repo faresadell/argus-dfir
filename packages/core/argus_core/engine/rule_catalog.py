@@ -49,6 +49,22 @@ CATALOG: dict = {
                              limits="Authorisation is not visible in the event."),
     "autorun_user_writable": R(nature="record_fact", logic="A Run/RunOnce value whose command points to a user-writable location.", thresholds="none",
                                benign="Per-user software installs", limits="The command is quoted, not resolved or executed."),
+    "mft_timestomp_si_before_fn": R(nature="pattern", logic="An $MFT file record whose $STANDARD_INFORMATION creation time is more than one second earlier "
+                                    "than its $FILE_NAME creation time.", thresholds="> 1 s difference",
+                                    benign="Installers, archive tools and copy utilities that restore original times on new files",
+                                    limits="$FN times change on rename/move; the comparison uses the preferred (Win32) name only; not proof of tampering."),
+    "mft_si_zero_subsecond": R(nature="pattern", logic="All four $STANDARD_INFORMATION times of a file have no sub-second part while its $FILE_NAME times do.",
+                               thresholds="all four $SI times end in .0000000", benign="Files copied from FAT/exFAT; some archive extractors",
+                               limits="One coincidental zero is ignored; only the full set triggers. Weak on its own."),
+    "mft_deleted_user_writable_executable": R(nature="record_fact", logic="A no-longer-in-use $MFT record whose name has an executable or script extension "
+                                              "and whose rebuilt path is in a user-writable location.", thresholds="none",
+                                              benign="Removed installers, updater leftovers, cleaned temporary files",
+                                              limits="The record keeps its last state until reused; the deletion time is not recorded; the path is rebuilt "
+                                                     "from parent references and is marked <orphan> when a parent was reused."),
+    "mft_internet_zone_executable": R(nature="record_fact", logic="A file with an executable or script extension whose resident Zone.Identifier stream "
+                                      "says ZoneId 3 (Internet) or 4 (Restricted).", thresholds="ZoneId ≥ 3", benign="Software the user downloaded on purpose",
+                                      limits="Only resident Zone.Identifier streams are read; some tools strip or never write the mark; URLs lose their "
+                                             "query strings."),
     "shimcache_user_writable": R(nature="record_fact", logic="An AppCompatCache (ShimCache) entry of the current control set whose path is in a user-writable "
                                  "location (Downloads, AppData, Desktop, Documents, Temp, ProgramData, Public, Recycle Bin).", thresholds="none",
                                  benign="Per-user installers and updaters", limits="Presence only: not proof of execution; the time is the file's "

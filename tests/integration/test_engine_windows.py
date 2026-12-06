@@ -121,6 +121,34 @@ class Windows(_ti.Investigate):
         self.assertEqual(len(tl), min(402, 500))
         self.assertEqual(tl[0]["when_utc"][:19], "2024-03-04T22:15:00")
 
+    def test_mft_deleted_timestomp_and_downloaded_files(self):
+        t, old = W.ft(2024, 5, 2, 10, 0, 0, 4321), W.ft(2018, 6, 1, 12, 0, 0)
+        zone = b"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://dl.example/kit.exe?k=1\r\n"
+        recs = {30: W.mft_record(30, name="Users", is_dir=True, seq=2, si=(t,) * 4),
+                31: W.mft_record(31, name="bob", is_dir=True, parent=30, parent_seq=2, si=(t,) * 4),
+                32: W.mft_record(32, name="AppData", is_dir=True, parent=31, si=(t,) * 4),
+                40: W.mft_record(40, name="svc.dll", parent=32, si=(old,) * 4, fn=(t,) * 4, size=4096),
+                41: W.mft_record(41, name="kit.exe", parent=32, si=(t,) * 4, size=900, streams=[("Zone.Identifier", zone)]),
+                42: W.mft_record(42, name="dropper.ps1", parent=32, in_use=False, si=(t,) * 4, size=300),
+                43: W.mft_record(43, name="notes.txt", parent=32, in_use=False, si=(t,) * 4, size=30)}
+        ts, rep = self._go(W.build_mft(recs))
+        self.assertEqual(ts["e0.windows"]["state"], "completed")
+        by = {}
+        for x in rep["findings"]:
+            by.setdefault(x["rule"], []).append(x)
+        self.assertEqual([x["title"].rsplit(": ", 1)[1] for x in by["mft_timestomp_si_before_fn"]], ["\\Users\\bob\\AppData\\svc.dll"])
+        self.assertEqual(by["mft_timestomp_si_before_fn"][0]["basis"][0]["locator"], "$MFT record 40 (sequence 1)")
+        self.assertIn("legitimately", by["mft_timestomp_si_before_fn"][0]["detail"])
+        self.assertEqual(len(by["mft_si_zero_subsecond"]), 1)
+        self.assertEqual([x["title"].rsplit("\\", 1)[1] for x in by["mft_deleted_user_writable_executable"]], ["dropper.ps1"])   # notes.txt is not executable
+        self.assertIn("source: https://dl.example/kit.exe. ", by["mft_internet_zone_executable"][0]["detail"])
+        self.assertNotIn("k=1", repr(rep))
+        for rule in by:
+            if rule.startswith("mft_"):
+                self.assertTrue(by[rule][0]["explanation"]["catalogued"], rule)
+        kinds = {e["kind"] for e in rep["timeline"]}
+        self.assertTrue({"win.mft_fn_created", "win.mft_deleted_file", "win.mft_downloaded_file"} <= kinds)
+
     def test_mam_compressed_prefetch_is_reported_unsupported_not_guessed(self):
         self.start()
         ev = self.upload(b"MAM\x04" + struct.pack("<I", 4000) + os.urandom(200), "w10.pf")

@@ -5,15 +5,17 @@ from __future__ import annotations
 
 import re
 
+from .parsers.mft import detect as _mft_detect
+
 HEAD_BYTES = 2048
 SECTOR = 512
 _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"), (3, 8, b"MSWIN4.1"), (82, 8, b"FAT32   "), (54, 8, b"FAT16   "),
                   (54, 8, b"FAT12   "))
 EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
                   "windows_lnk", "windows_prefetch", "memory_image", "office_document", "linux_passwd", "linux_crontab", "linux_shell_history", "cloud_audit_log",
-                  "email_message", "email_mbox", "network_log", "unknown")
+                  "email_message", "email_mbox", "network_log", "ntfs_mft", "unknown")
 
-WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch")
+WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft")
 LINUX_TYPES = ("linux_auth_log", "linux_passwd", "linux_crontab", "linux_shell_history")
 DOCUMENT_TYPES = ("pdf", "office_document", "image")
 CLOUD_TYPES = ("cloud_audit_log",)
@@ -48,6 +50,8 @@ def _sig(head: bytes, size: int):
         return "memory_image", "memory_dump_header", "LiME ('EMiL') or Windows crash-dump ('PAGEDU64/PAGEDUMP') header; raw memory dumps without a header cannot be recognised by signature"
     if head[:8] == b"ElfFile\x00":
         return "evtx", "evtx_file_header", "'ElfFile' header (Windows event log)"
+    if _mft_detect(head[:1024]):
+        return "ntfs_mft", "mft_file_record", "NTFS 'FILE' record header with a consistent update-sequence array at offset 0 (an extracted $MFT)"
     if head[:4] == b"regf":
         return "registry_hive", "regf_header", "'regf' header (Windows registry hive)"
     if head[:16] == b"SQLite format 3\x00":
