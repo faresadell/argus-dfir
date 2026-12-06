@@ -149,6 +149,22 @@ class Windows(_ti.Investigate):
         kinds = {e["kind"] for e in rep["timeline"]}
         self.assertTrue({"win.mft_fn_created", "win.mft_deleted_file", "win.mft_downloaded_file"} <= kinds)
 
+    def test_usn_journal_deletions_and_ransomware_like_renames(self):
+        t, close = W.ft(2024, 6, 1, 3, 0, 0, 500), 0x80000000
+        recs = [W.usn_record(10, t, 0x100, "payload.exe", record=70), W.usn_record(11, t + 600_000_000, 0x200 | close, "payload.exe", record=70)]
+        recs += [W.usn_record(1000 + i, t + i * 10_000_000, 0x2000, f"q{i}.xlsx.crypt9") for i in range(110)]
+        recs += [W.usn_record(2000 + i, t, 0x200 | close, f"cache{i}.bin") for i in range(20)]
+        ts, rep = self._go(W.build_usn(recs))
+        self.assertEqual(ts["e0.windows"]["state"], "completed")
+        rules = sorted(f["rule"] for f in rep["findings"] if f["rule"])
+        self.assertEqual(rules, ["usn_executable_deleted", "usn_mass_rename_extension"])
+        ren = next(f for f in rep["findings"] if f["rule"] == "usn_mass_rename_extension")
+        self.assertIn("'.crypt9'", ren["title"])
+        self.assertEqual(ren["basis"][0]["locator"], "from USN 1000")
+        self.assertTrue(all(f["explanation"]["catalogued"] for f in rep["findings"] if f["rule"]))
+        kinds = {e["kind"] for e in rep["timeline"]}
+        self.assertTrue({"win.usn_create", "win.usn_delete"} <= kinds)
+
     def test_mam_compressed_prefetch_is_reported_unsupported_not_guessed(self):
         self.start()
         ev = self.upload(b"MAM\x04" + struct.pack("<I", 4000) + os.urandom(200), "w10.pf")

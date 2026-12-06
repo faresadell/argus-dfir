@@ -388,3 +388,27 @@ def build_mft(records: dict, total=None) -> bytes:
     recs.setdefault(5, mft_record(5, name=".", parent=5, is_dir=True, seq=5, parent_seq=5, si=(t0,) * 4))
     n = total or max(recs) + 1
     return b"".join(recs.get(i, b"\0" * 1024) for i in range(n))
+
+
+# ---- NTFS $UsnJrnl:$J (SYNTHETIC USN_RECORD_V2/V3 built from the documented layouts) -----------------------------------------------------
+def usn_record(usn, ts, reason, name, record=1000, parent=500, version=2, attrs=0x20):
+    nm = name.encode("utf-16-le")
+    if version == 2:
+        body = struct.pack("<IHHQQqqIIIIHH", 0, 2, 0, record | (1 << 48), parent | (1 << 48), usn, ts, reason, 0, 0, attrs, len(nm), 60) + nm
+    else:
+        body = struct.pack("<IHH", 0, 3, 0) + (record | (1 << 48)).to_bytes(16, "little") + (parent | (1 << 48)).to_bytes(16, "little") \
+            + struct.pack("<qqIIIIHH", usn, ts, reason, 0, 0, attrs, len(nm), 76) + nm
+    body = _pad(body)
+    return struct.pack("<I", len(body)) + body[4:]
+
+
+def build_usn(records, sparse=0, pad_pages=True):
+    """records: list of usn_record bytes. Optional leading zeros (the sparse region); records are packed into 4096-byte pages like NTFS."""
+    out, page = bytearray(b"\0" * sparse), bytearray()
+    for r in records:
+        if pad_pages and len(page) + len(r) > 4096:
+            out += page.ljust(4096, b"\0")
+            page = bytearray()
+        page += r
+    out += page
+    return bytes(out)

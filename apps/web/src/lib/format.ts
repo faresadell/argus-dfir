@@ -154,6 +154,7 @@ export const EVIDENCE_TYPE_LABEL: Record<string, string> = {
   registry_hive: "Windows registry hive",
   windows_prefetch: "Windows Prefetch",
   ntfs_mft: "NTFS $MFT",
+  ntfs_usnjrnl: "NTFS change journal ($UsnJrnl)",
   windows_lnk: "Windows shortcut (LNK)",
   memory_image: "Memory image",
   sqlite_db: "SQLite database",

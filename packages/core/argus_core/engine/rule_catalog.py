@@ -67,6 +67,16 @@ CATALOG: dict = {
                                   "service process.", thresholds="none", benign="Applications that run helper scripts through a shell", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
     "proc_suspicious_cmdline": R(nature="pattern", logic="A process command line matching the shell-history pattern classes (reverse shell, download and "
                                  "execute, encoded payload, anti-forensics, ...).", thresholds="none", benign="Administrators and deployment scripts", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
+    "usn_executable_deleted": R(nature="record_fact", logic="A $UsnJrnl record with the FILE_DELETE reason for a name with an executable or script extension.",
+                                thresholds="none", benign="Installers, updaters and cleanup of temporary files",
+                                limits="Names and directory record numbers only (no full path without the $MFT); the journal is circular."),
+    "usn_mass_rename_extension": R(nature="pattern", logic="Within one 5-minute window, RENAME_NEW_NAME records whose new names share one extension that is "
+                                   "not in a common-extension list.", thresholds="≥ 100 renames in a fixed 5-minute window",
+                                   benign="Sync, backup and media tools renaming in bulk", limits="Fixed windows can split a burst; only the part of the "
+                                   "journal that was read and not yet purged is seen."),
+    "usn_mass_deletion": R(nature="pattern", logic="Within one 5-minute window, FILE_DELETE records counted once each (on their CLOSE record).",
+                           thresholds="≥ 500 deletions in a fixed 5-minute window", benign="Windows updates, cache cleaners, builds",
+                           limits="Fixed windows can split a burst; weak on its own."),
     "mft_timestomp_si_before_fn": R(nature="pattern", logic="An $MFT file record whose $STANDARD_INFORMATION creation time is more than one second earlier "
                                     "than its $FILE_NAME creation time.", thresholds="> 1 s difference",
                                     benign="Installers, archive tools and copy utilities that restore original times on new files",

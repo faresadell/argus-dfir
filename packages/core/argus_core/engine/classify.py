@@ -8,6 +8,7 @@ import re
 from .parsers.mft import detect as _mft_detect
 from .parsers.netconns import detect as _netconns_detect
 from .parsers.proclist import detect as _proclist_detect
+from .parsers.usnjrnl import detect as _usn_detect
 
 HEAD_BYTES = 2048
 SECTOR = 512
@@ -15,9 +16,9 @@ _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"),
                   (54, 8, b"FAT12   "))
 EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
                   "windows_lnk", "windows_prefetch", "memory_image", "office_document", "linux_passwd", "linux_crontab", "linux_shell_history", "process_list", "network_connections", "cloud_audit_log",
-                  "email_message", "email_mbox", "network_log", "ntfs_mft", "unknown")
+                  "email_message", "email_mbox", "network_log", "ntfs_mft", "ntfs_usnjrnl", "unknown")
 
-WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft")
+WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl")
 LINUX_TYPES = ("linux_auth_log", "linux_passwd", "linux_crontab", "linux_shell_history", "process_list", "network_connections")
 DOCUMENT_TYPES = ("pdf", "office_document", "image")
 CLOUD_TYPES = ("cloud_audit_log",)
@@ -56,6 +57,8 @@ def _sig(head: bytes, size: int):
         return "network_connections", "argus_network_connections", "ARGUS network-connections snapshot ('argus.network_connections/1' JSON written by the endpoint agent from /proc/net)"
     if _proclist_detect(head):
         return "process_list", "argus_process_list", "ARGUS process-list snapshot ('argus.process_list/1' JSON written by the endpoint agent from /proc)"
+    if _usn_detect(head):
+        return "ntfs_usnjrnl", "usn_record", "USN_RECORD_V2/V3 at offset 0 (an extracted NTFS change journal $UsnJrnl:$J without its sparse region)"
     if _mft_detect(head[:1024]):
         return "ntfs_mft", "mft_file_record", "NTFS 'FILE' record header with a consistent update-sequence array at offset 0 (an extracted $MFT)"
     if head[:4] == b"regf":

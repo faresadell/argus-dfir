@@ -41,6 +41,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B w
 | Browser history | I | `parsers/browser.py` | — |
 | Disk images: partitions, fls, deleted files (TSK) | V | `analysis/sleuthkit.py`, `mmls.py`, `engine/recovery.py` | Extracted `$MFT` files are parsed (row below); `$MFT` inside a disk image is still listed through TSK only |
 | NTFS `$MFT` (extracted file): deleted records, `$SI`/`$FN` timestomping, ADS, Zone.Identifier | I | `parsers/mft.py`, `winagents.py` (`windows.mft`) | Synthetic fixtures only (MFTECmd oracle comparison pending); attribute lists, `$UsnJrnl`, `$LogFile`, `$I30` slack not read |
+| NTFS change journal `$UsnJrnl:$J` (extracted, non-sparse): creations, deletions, renames, mass-rename and mass-deletion bursts | I | `parsers/usnjrnl.py`, `winagents.py` (`windows.usnjrnl`) | Synthetic fixtures only; names and directory record numbers, not full paths (no join with `$MFT` yet); a `$J` that keeps its sparse head is not recognised by signature |
 | Memory (Volatility 3, operator-installed) | I | `engine/memanalysis.py` | Volatility licence is LR; never bundled |
 | PCAP (native + tshark) | I | `parsers/pcap.py`, `netanalysis.py` | tshark (GPL) redistribution is LR |
 | Executables: PE/ELF, capa, FLOSS, YARA, ATT&CK mapping | V | `parsers/executable.py`, `engine/flare.py`, `malware.py` | No malware corpus, so false negatives are unmeasured |

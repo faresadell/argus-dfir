@@ -14,6 +14,7 @@ from .forensics import _ANY, _IN, SUM_OUT
 from .parsers import evtx as EV
 from .parsers import lnk as LK
 from .parsers import mft as MF
+from .parsers import usnjrnl as UJ
 from .parsers import prefetch as PF
 from .parsers import regf as RG
 from .results import EvidenceRef, Result
@@ -76,7 +77,9 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
             ("windows.prefetch", "Parses an uncompressed (v17/23/26) Prefetch file: executable, run count, last run times, referenced files, volumes.", "prefetch", MAX_SMALL, PF.parse,
              "windows.prefetch.analyze", True),
             ("windows.mft", "Parses an extracted NTFS $MFT: in-use/deleted file records, $STANDARD_INFORMATION vs $FILE_NAME times, alternate data streams, "
-             "Zone.Identifier. Read-only; the first 64 MiB (65,536 records of 1 KiB) at most.", "mft", MAX_MFT, lambda d: MF.summarize(MF.parse(d)), "windows.mft.analyze", False)):
+             "Zone.Identifier. Read-only; the first 64 MiB (65,536 records of 1 KiB) at most.", "mft", MAX_MFT, lambda d: MF.summarize(MF.parse(d)), "windows.mft.analyze", False),
+            ("windows.usnjrnl", "Parses an extracted NTFS change journal ($UsnJrnl:$J, V2/V3 records): creations, deletions, renames with times and reasons. "
+             "Read-only; the first 64 MiB at most.", "usn", MAX_MFT, lambda d: UJ.summarize(UJ.parse(d)), "windows.usnjrnl.analyze", False)):
         tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
                                 permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
 
@@ -413,14 +416,72 @@ def run_mft(self, ctx: ExecutionContext) -> Result:
     return r
 
 
-WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft"]}}, ["evidence_id", "evidence_type"])
-_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft}
-_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft"}
+def run_usn(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.usnjrnl", {"evidence_id": ev}).output
+    u, sha = out["usn"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    sel, cnt = u["selected"], u["counts"]
+    partial = bool(out["input_truncated"] or u["truncated"] or u["unparsed_8byte_units"])
+    r = Result("partial" if partial else "ok", f"$UsnJrnl: {u['records']} record(s) from {u['first_time']} to {u['last_time']}, {len(u['bursts'])} burst(s)",
+               output={"counts": {"records": u["records"], **cnt, "bursts": len(u["bursts"])}}, evidence_refs=[whole])
+    r.observation(f"Change journal with {u['records']} record(s), USN {u['first_usn']} to {u['last_usn']}, {u['first_time']} to {u['last_time']}",
+                  basis=[whole], data={"artifact": "usnjrnl", "records": u["records"], "first_time": u["first_time"], "last_time": u["last_time"],
+                                       "by_reason": u["by_reason"], "v4_records": u["v4_records"]})
+    loc = lambda x: [EvidenceRef(ev, sha, f"USN {x['usn']}")]                                                  # noqa: E731
+    n_tl = 0
+
+    def tl(kind, desc, x):
+        nonlocal n_tl
+        if n_tl < 500:
+            try:
+                r.timeline_event(kind, desc[:400], x["time"], ts_kind="iso", basis=loc(x), source_field="USN_RECORD TimeStamp",
+                                 data={"file": x["name"], "usn": x["usn"], "record": x["record"], "parent": x["parent"], "reasons": x["reasons"]})
+                n_tl += 1
+            except (ValidationError, TimestampError):
+                pass
+
+    for x in sel["executable_deleted"][:100]:
+        r.finding(f"Executable or script deleted: {x['name']} (file record {x['record']}, directory record {x['parent']})", basis=loc(x), severity="low",
+                  confidence=0.5, detail=f"The change journal records its deletion at {x['time']}. Removing tools after use is common for intruders, "
+                                         "and so is ordinary cleanup by installers and updaters. The directory is identified by its $MFT record "
+                                         "number; the full path needs the $MFT of the same volume.",
+                  data={"rule": "usn_executable_deleted", "file": x["name"], "usn": x["usn"], "record": x["record"], "parent": x["parent"], "when": x["time"]})
+        tl("win.usn_delete", f"deleted (per $UsnJrnl): {x['name']}", x)
+    for x in sel["executable_created"][:200]:
+        tl("win.usn_create", f"created (per $UsnJrnl): {x['name']}", x)
+    for x in sel["renamed_to_executable"][:200]:
+        tl("win.usn_rename", f"renamed to (per $UsnJrnl): {x['name']}", x)
+    for b in u["bursts"]:
+        if b["kind"] == "rename":
+            r.finding(f"{b['count']} files renamed to the extension '.{b['extension']}' within {UJ.BURST_WINDOW_S // 60} minutes ({b['first']} to {b['last']})",
+                      basis=[EvidenceRef(ev, sha, f"from USN {b['first_usn']}")], severity="high", confidence=0.55,
+                      detail="Mass renaming to one new, uncommon extension is how most ransomware marks encrypted files. Bulk renames by sync, "
+                             "backup or media tools look the same. Examples: " + ", ".join(b["examples"]),
+                      data={"rule": "usn_mass_rename_extension", "extension": b["extension"], "count": b["count"], "first": b["first"], "last": b["last"]})
+        else:
+            r.finding(f"{b['count']} files deleted within {UJ.BURST_WINDOW_S // 60} minutes ({b['first']} to {b['last']})",
+                      basis=[EvidenceRef(ev, sha, f"from USN {b['first_usn']}")], severity="medium", confidence=0.4,
+                      detail="Mass deletion can be anti-forensic wiping or ransomware removing originals; Windows updates, cache cleaners and builds "
+                             "also delete thousands of files. Examples: " + ", ".join(b["examples"]),
+                      data={"rule": "usn_mass_deletion", "count": b["count"], "first": b["first"], "last": b["last"]})
+    if out["input_truncated"] or u["truncated"]:
+        r.warnings.append("only the first part of the journal was read (64 MiB analysis limit); later records are not analysed")
+    if u["unparsed_8byte_units"]:
+        r.warnings.append(f"{u['unparsed_8byte_units']} 8-byte unit(s) were not valid records and were skipped, not interpreted")
+    r.warnings.append("The journal is circular (older changes are purged) and gives names and directory record numbers, not full paths; "
+                      "V4 range records are counted, not interpreted")
+    return r
+
+
+WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl"]}}, ["evidence_id", "evidence_type"])
+_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn}
+_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl"}
 
 
 class WindowsArtifactsAgent(Agent):
     spec = AgentSpec("windows.artifacts.agent", "Windows Artifacts Agent", "1.0.0",
-                     "Analyses Windows EVTX logs, registry hives (autoruns, Amcache, ShimCache), LNK shortcuts, Prefetch files and extracted $MFT files with deterministic, hedged rules; read-only, nothing is executed.",
+                     "Analyses Windows EVTX logs, registry hives (autoruns, Amcache, ShimCache), LNK shortcuts, Prefetch files and extracted $MFT and $UsnJrnl files with deterministic, hedged rules; read-only, nothing is executed.",
                      (CapabilitySpec("windows.artifacts.analyze", "Normalised observations, timeline and rule-based findings from one Windows artifact", WIN_IN, SUM_OUT, timeout_s=600),),
                      frozenset({f"tool.invoke:{t}" for t in _TOOL.values()} | {"tool.invoke:windows.sigma", "evidence.open_for_analysis"}))
 
