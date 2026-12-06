@@ -55,6 +55,16 @@ CATALOG: dict = {
     "net_suspicious_executable_socket": R(nature="pattern", logic="A socket with an external peer, or a listener on all interfaces, owned by a process whose "
                                           "executable is deleted, memfd-backed or under /tmp, /var/tmp, /dev/shm or /run/shm.", thresholds="none",
                                           benign="Services whose package was upgraded while running; test builds", limits="Point-in-time /proc/net snapshot of one network namespace: short connections are missed; unowned sockets (no root) are not judged; a kernel rootkit can hide sockets."),
+    "utmp_failed_login_burst": R(nature="pattern", logic="Five or more LOGIN_PROCESS records with the same remote source (the records the login stack writes "
+                                 "to btmp for failed logins).", thresholds="5 records per source, whole file",
+                                 benign="A user mistyping a password repeatedly; monitoring probes", limits="btmp keeps what PAM/sshd chose to log; rotation drops older records; no time window is applied."),
+    "utmp_root_remote_login": R(nature="record_fact", logic="A USER_PROCESS record for root with a remote address or host name.", thresholds="none",
+                                benign="Administrators who log in as root by policy", limits="Host names are what the login stack recorded, not resolved."),
+    "utmp_zeroed_records": R(nature="pattern", logic="All-zero 384-byte records between the first and last valid record.", thresholds="1 record",
+                             benign="A crash while a record was being written", limits="Zeros at the end (preallocation) are not reported; a careful wiper that removes records and compacts the file leaves no gap."),
+    "utmp_time_reversal": R(nature="pattern", logic="A record more than an hour older than the record before it, outside recorded clock changes (NEW_TIME/OLD_TIME).",
+                            thresholds="3600 s", benign="Clock corrections not recorded as NEW_TIME/OLD_TIME (NTP stepping at boot, VM restore)",
+                            limits="Edits that keep time order are not detected."),
     "proc_memfd_executable": R(nature="record_fact", logic="A process whose /proc exe link points to an anonymous memory file ('/memfd:').", thresholds="none",
                                benign="Container runtimes (runc) and some packers", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
     "proc_deleted_executable": R(nature="record_fact", logic="A process whose /proc exe link ends in ' (deleted)'.", thresholds="none",

@@ -19,7 +19,7 @@ from .rule_catalog import NATURE_MEANING, lookup
 
 BASE_CAPS = ("evidence.verify_integrity", "evidence.describe", "evidence.classify")
 NOT_APPLICABLE = ("condition_not_met", "dependency_skipped")
-LINUX = ("linux_auth_log", "linux_passwd", "linux_crontab", "linux_shell_history")
+LINUX = ("linux_auth_log", "linux_passwd", "linux_crontab", "linux_shell_history", "linux_utmp")
 WINDOWS = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl")
 SIGNIN_LINUX = ("ssh_success_after_failures",)
 SIGNIN_WIN = ("win_logon_after_failures",)

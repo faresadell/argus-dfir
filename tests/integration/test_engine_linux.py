@@ -61,6 +61,32 @@ class Linux(_td.Documents):
         self.assertNotIn("TOPSECRET1", repr(rep))
         self.assertEqual(len([e for e in rep["timeline"] if e["kind"] == "proc.start"]), 4)
 
+    def test_login_records_utmp(self):
+        import calendar
+        import time
+
+        def t(x):
+            return calendar.timegm(time.strptime(x, "%Y-%m-%dT%H:%M:%S"))
+        recs = [F.utmp_record(2, t("2026-11-30T08:00:00"), line="~", user="reboot", host="6.8.0-49-generic"),
+                F.utmp_record(7, t("2026-11-30T09:15:30"), pid=1234, line="pts/0", user="alice", host="203.0.113.7", ip="203.0.113.7"),
+                F.utmp_record(8, t("2026-11-30T10:00:00"), pid=1234, line="pts/0"),
+                F.utmp_record(7, t("2026-11-30T11:00:00"), pid=2222, line="pts/1", user="root", host="198.51.100.20", ip="198.51.100.20")]
+        recs += [F.utmp_record(6, t("2026-11-30T12:00:00") + i, pid=3000 + i, line="ssh:notty", user=u, host="198.51.100.9", ip="198.51.100.9")
+                 for i, u in enumerate(["admin", "admin", "oracle", "test", "root", "ubuntu"])]
+        recs += [b"\0" * 384 * 2, F.utmp_record(7, t("2026-11-29T07:00:00"), pid=4444, line="pts/2", user="bob", host=":0")]
+        ts, rep = self._go(b"".join(recs))
+        self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "linux_utmp")
+        rules = sorted(f["rule"] for f in rep["findings"] if f["rule"])
+        self.assertEqual(rules, ["utmp_failed_login_burst", "utmp_root_remote_login", "utmp_time_reversal", "utmp_zeroed_records"])
+        burst = next(f for f in rep["findings"] if f["rule"] == "utmp_failed_login_burst")
+        self.assertTrue(burst["title"].startswith("6 failed login record(s) from 198.51.100.9"))
+        self.assertEqual(burst["basis"][0]["locator"], "record 4")
+        z = next(f for f in rep["findings"] if f["rule"] == "utmp_zeroed_records")
+        self.assertEqual(z["basis"][0]["locator"], "record 10")
+        self.assertTrue(all(f["explanation"]["catalogued"] for f in rep["findings"] if f["rule"]))
+        kinds = [e["kind"] for e in rep["timeline"]]
+        self.assertEqual((kinds.count("linux.boot"), kinds.count("linux.login"), kinds.count("linux.failed_login")), (1, 3, 6))
+
     def test_network_connections_snapshot(self):
         import json
 
