@@ -19,6 +19,7 @@ from .parsers import customdest as CD
 from .parsers import pshistory as PS
 from .parsers import esekind as EK
 from .parsers import srum as SR
+from .parsers import useract as UA
 from .parsers import webcache as WC
 from .parsers import jumplist as JL
 from .parsers import ovba as OV
@@ -300,6 +301,7 @@ def run_registry(self, ctx: ExecutionContext) -> Result:
                       data={"rule": "amcache_user_writable", "path": e["path"], "sha1": e["sha1"], "key_last_written": e["key_last_written"]})
     _shimcache(r, h.get("shimcache"), ev, sha, whole)
     _shellbags(r, h.get("shellbags"), ev, sha, whole)
+    _useract(r, h.get("user_activity"), ev, sha, whole)
     if h["dirty"]:
         r.warnings.append("hive sequence numbers differ: it was not cleanly flushed and its .LOG transaction logs are not applied here, so the newest changes may be missing")
     if not h["checksum_ok"]:
@@ -308,6 +310,98 @@ def run_registry(self, ctx: ExecutionContext) -> Result:
         r.warnings.append(f"structural problem: {h['errors'][0]}")
     r.warnings.append("NOT examined: deleted/unallocated keys and values, big-data values, other hive contents (SAM/SECURITY secrets are never extracted)")
     return r
+
+
+DUAL_USE = re.compile(r"(^|[\\/%])(psexec(64)?|paexec|psexesvc|mimikatz|procdump(64)?|rclone|adfind|sharphound|rubeus|lazagne|nirsoft|"
+                      r"netscan|advanced_ip_scanner|anydesk|atera\w*|screenconnect\.\w+|splashtop\w*|ngrok|plink|7za|winrar|megasync)\.exe$", re.I)
+SERVICE_SCRIPT = re.compile(r"(^|\\|\")(cmd|powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32)(\.exe)?(\"|\s|$)", re.I)
+USERACT_MAX = 30
+
+
+def _uw(path: str) -> bool:
+    return path.startswith(UA.USER_FOLDERS) or bool(USER_WRITABLE.search(path.replace("/", "\\")))
+
+
+def _useract(r: Result, ua, ev: str, sha: str, whole) -> None:
+    """UserAssist, RunMRU, TypedPaths (NTUSER.DAT); BAM/DAM and services (SYSTEM). See parsers/useract.py for what each records."""
+    if not ua:
+        return
+    t = ua["totals"]
+    r.observation(f"User activity in the hive: {t['userassist']} UserAssist, {t['run_mru']} RunMRU, {t['typed_paths']} TypedPaths, {t['bam']} BAM/DAM, "
+                  f"{t['services']} service entr(y/ies)", basis=[whole],
+                  data={"artifact": "user_activity", "totals": t, "control_set": ua["control_set"],
+                        "run_mru": [redact(m["command"], 300) for m in ua["run_mru"][:26]], "typed_paths": [p["path"] for p in ua["typed_paths"][:25]]})
+    n = [0]
+    dropped = [0]
+
+    def find(title, loc, severity, conf, detail, data):
+        if n[0] >= USERACT_MAX:
+            dropped[0] += 1
+            return
+        n[0] += 1
+        r.finding(title[:300], basis=[EvidenceRef(ev, sha, loc[:400])], severity=severity, confidence=conf, detail=detail, data=data)
+
+    for u in ua["userassist"]:
+        loc = f"UserAssist\\{u['guid']}\\Count\\{u['name'][:200]}"
+        when = f"run {u['run_count']} time(s), last {u['last_run'] or 'not recorded'}"
+        if DUAL_USE.search(u["name"]):
+            find(f"UserAssist: dual-use tool started from the shell: {u['name']}", loc, "medium", 0.5,
+                 f"{when}. Remote-access, credential and transfer tools like this are used by intruders and by administrators.",
+                 {"rule": "useract_dual_use_tool", "artifact": "userassist", "path": u["name"], "last_run": u["last_run"]})
+        elif u["kind"].startswith("executable") and _uw(u["name"]) and MF.is_executable(u["name"]):
+            find(f"UserAssist: program started from a user-writable folder: {u['name']}", loc, "low", 0.4,
+                 f"{when}. Malware is often run from these folders; so are installers and portable tools.",
+                 {"rule": "useract_user_writable_program", "artifact": "userassist", "path": u["name"], "last_run": u["last_run"]})
+    for b in ua["bam"]:
+        loc = f"{ua['control_set']}\\Services\\{b['source']}\\UserSettings\\{b['sid']}\\{b['path'][:200]}"
+        when = f"last run {b['last_run'] or 'not recorded'} by {b['sid']}"
+        if DUAL_USE.search(b["path"]):
+            find(f"BAM: dual-use tool executed: {b['path']}", loc, "medium", 0.5,
+                 f"{when}. Remote-access, credential and transfer tools like this are used by intruders and by administrators.",
+                 {"rule": "useract_dual_use_tool", "artifact": "bam", "path": b["path"], "sid": b["sid"], "last_run": b["last_run"]})
+        elif _uw(b["path"]) and MF.is_executable(b["path"]):
+            find(f"BAM: program executed from a user-writable folder: {b['path']}", loc, "low", 0.4,
+                 f"{when}. Malware is often run from these folders; so are installers and portable tools.",
+                 {"rule": "useract_user_writable_program", "artifact": "bam", "path": b["path"], "sid": b["sid"], "last_run": b["last_run"]})
+    for m in ua["run_mru"]:
+        cmd = m["command"]
+        if TASK_SUSPICIOUS_ARGS.search(cmd) or (re.match(r"^\s*(powershell|pwsh|mshta|cmd|rundll32|regsvr32|certutil|bitsadmin)\b", cmd, re.I) and len(cmd.split()) > 1):
+            find(f"Run dialog command with a script host or suspicious arguments: {redact(cmd, 160)}", f"RunMRU\\{m['value']}", "medium", 0.55,
+                 f"Typed in Win+R (MRU position {m['position']}). Commands typed into the Run dialog are a common hands-on-keyboard and "
+                 "social-engineering ('paste this into Run') step; administrators type such commands too. Command redacted.",
+                 {"rule": "useract_runmru_suspicious", "command": redact(cmd, 600), "ips": ips_in(cmd), "position": m["position"]})
+    for s in ua["services"]:
+        img = s["image_path"]
+        loc = f"{ua['control_set']}\\Services\\{s['name']}\\ImagePath"
+        if SERVICE_SCRIPT.search(img) or TASK_SUSPICIOUS_ARGS.search(img):
+            find(f"Service runs a script host or command interpreter: {s['name']}", loc, "high", 0.65,
+                 f"ImagePath (redacted): {redact(img, 300)}; start {s['start']}; key last written {s['key_last_written']}. Services that start "
+                 "cmd/PowerShell/mshta are a frequent persistence and lateral-movement trace (e.g. remote service creation).",
+                 {"rule": "useract_service_script_host", "service": s["name"], "image_path": redact(img, 600), "ips": ips_in(img)})
+        elif _uw(img):
+            find(f"Service binary in a user-writable folder: {s['name']}", loc, "medium", 0.55,
+                 f"ImagePath (redacted): {redact(img, 300)}; start {s['start']}; key last written {s['key_last_written']}. Legitimate services "
+                 "rarely run from these folders; some updaters do.", {"rule": "useract_service_user_writable", "service": s["name"], "image_path": redact(img, 600)})
+    if dropped[0]:
+        r.warnings.append(f"{dropped[0]} further user-activity finding(s) were not kept (limit {USERACT_MAX})")
+    events = 0
+    for kind, items, field, label, src in (("win.userassist_run", ua["userassist"], "name", "UserAssist last run", "UserAssist last run FILETIME"),
+                                           ("win.bam_run", ua["bam"], "path", "BAM last execution", "BAM value FILETIME")):
+        for it in sorted((i for i in items if i["last_run"]), key=lambda i: i["last_run"], reverse=True):
+            if events >= 500:
+                break
+            try:
+                r.timeline_event(kind, f"{label}: {it[field]}"[:400], it["last_run"], ts_kind="iso", basis=[whole], source_field=src,
+                                 data={"path": it[field][:400], **({"sid": it["sid"]} if "sid" in it else {"run_count": it.get("run_count")})})
+                events += 1
+            except (ValidationError, TimestampError):
+                pass
+    for k, v in ua["totals"].items():
+        kept = len(ua[k]) if k != "run_mru" else v
+        if v > kept:
+            r.warnings.append(f"{k}: {v} entries, {kept} kept in the stored output")
+    r.warnings.append("UserAssist counts programs started from the Explorer shell only; BAM keeps about a week of executions and is written at "
+                      "shutdown; RunMRU and TypedPaths times are the key's last write (the newest entry), so only UserAssist and BAM times are placed on the timeline")
 
 
 def _shellbags(r: Result, sb, ev: str, sha: str, whole) -> None:

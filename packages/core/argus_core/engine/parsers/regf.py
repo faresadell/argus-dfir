@@ -200,7 +200,7 @@ def parse(data: bytes) -> dict:
     h = Hive(data)
     root = h.root()
     out: dict = {"hive_name": h.name, "version": h.version, "last_written": h.last_written, "checksum_ok": h.checksum_ok, "dirty": h.dirty, "root_key": root["name"],
-                 "root_subkeys": [c["name"] for c in h.children(root)][:200], "amcache": None, "autoruns": [], "shimcache": None, "shellbags": None, "errors": []}
+                 "root_subkeys": [c["name"] for c in h.children(root)][:200], "amcache": None, "autoruns": [], "shimcache": None, "shellbags": None, "user_activity": None, "errors": []}
     try:
         for rel in RUN_KEYS:
             k = h.find(rel)
@@ -236,5 +236,13 @@ def parse(data: bytes) -> dict:
                                              "mft_entry": e["item"].get("mft_entry")} for e in keep]}
     except ValueError as e:
         out["errors"].append(f"ShellBags: {str(e)[:120]}")
+    try:
+        from . import useract
+        ua = useract.from_hive(h)
+        if ua is not None:
+            out["user_activity"] = {**ua, "userassist": ua["userassist"][:1000], "bam": ua["bam"][:1000], "services": ua["services"][:1500],
+                                    "totals": {k: len(ua[k]) for k in ("userassist", "run_mru", "typed_paths", "bam", "services")}}
+    except ValueError as e:
+        out["errors"].append(f"User activity: {str(e)[:120]}")
     out["autoruns"] = out["autoruns"][:500]
     return out

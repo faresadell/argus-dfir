@@ -54,6 +54,7 @@ jobs:
           python3 -I -m unittest discover -s tests/unit -p "test_ese.py"
           python3 -I -m unittest discover -s tests/unit -p "test_srum.py"
           python3 -I -m unittest discover -s tests/unit -p "test_webcache.py"
+          python3 -I -m unittest discover -s tests/unit -p "test_useract.py"
           python3 -I -m unittest discover -s tests/unit -p "test_process_list.py"
           python3 -I -m unittest discover -s tests/unit -p "test_utmp.py"
           python3 -I -m unittest discover -s tests/unit -p "test_rule_catalog.py"
