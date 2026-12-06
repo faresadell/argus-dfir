@@ -43,6 +43,7 @@ class ApiSettings:
     rate_login_ip_per_min: int = 10
     rate_login_user_per_min: int = 5
     rate_sensitive_per_min: int = 30
+    rate_agent_per_min: int = 600
     rate_global_ip_per_min: int = 600
     max_json_bytes: int = 1024 * 1024
     job_queue_max: int = 50
@@ -92,6 +93,7 @@ class ApiSettings:
                 rate_login_ip_per_min=num("ARGUS_RATE_LOGIN_IP_PER_MIN", d.rate_login_ip_per_min, 1, 10000),
                 rate_login_user_per_min=num("ARGUS_RATE_LOGIN_USER_PER_MIN", d.rate_login_user_per_min, 1, 10000),
                 rate_sensitive_per_min=num("ARGUS_RATE_SENSITIVE_PER_MIN", d.rate_sensitive_per_min, 1, 100000),
+                rate_agent_per_min=num("ARGUS_RATE_AGENT_PER_MIN", d.rate_agent_per_min, 1, 100000),
                 rate_global_ip_per_min=num("ARGUS_RATE_GLOBAL_IP_PER_MIN", d.rate_global_ip_per_min, 1, 1000000),
                 max_json_bytes=num("ARGUS_API_MAX_JSON_BYTES", d.max_json_bytes, 1024, 16 * 1024 * 1024),
                 job_queue_max=num("ARGUS_API_JOB_QUEUE_MAX", d.job_queue_max, 1, 10000),
@@ -123,6 +125,12 @@ class ApiSettings:
         for o in self.cors_origins:
             if not (o.startswith("https://") or o.startswith("http://")) or o.endswith("/"):
                 raise ConfigError(f"CORS origin must look like https://host[:port] without a path: {o!r}")
+        if env == "workstation":
+            if self.host not in LOOPBACK or self.tls_terminated_upstream or self.trusted_proxies:
+                raise ConfigError("ARGUS_ENV=workstation serves this machine only: bind the API to a loopback address, "
+                                  "without proxies")
+            if any(not (o.startswith("http://127.0.0.1:") or o.startswith("http://localhost:")) for o in self.cors_origins):
+                raise ConfigError("workstation CORS origins must be loopback")
         if env == "production":
             if not self.secure_transport:
                 raise ConfigError("production requires TLS: ARGUS_API_TLS_CERT_FILE/KEY_FILE, or "

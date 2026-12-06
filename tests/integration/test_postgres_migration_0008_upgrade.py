@@ -10,6 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support_pg import MIGRATIONS, get_cluster  # noqa: E402
+ALL_SHIPPED = ",".join(str(int(p.name[:4])) for p in sorted(MIGRATIONS.glob("[0-9][0-9][0-9][0-9]_*.sql")))  # every migration this build ships
+
 import support  # noqa: E402,F401
 
 A, B = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -92,7 +94,7 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.sql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations").stdout.strip(), "1,2,3,4,5,6,7")
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.sql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations").stdout.strip(), "1,2,3,4,5,6,7,8,9,10,11")
+        self.assertEqual(self.sql("SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations").stdout.strip(), ALL_SHIPPED)
         self.assertEqual(digest(self.pg, self.db), self.before)                    # not one pre-existing row changed (jobs, runs, artifacts, graph runs)
         self.assertEqual(self.sql("SELECT count(*) FROM analysis_job_inputs").stdout.strip(), "0")   # old jobs are whole-evidence jobs: no input row
         self.assertEqual(self.pg.migrate(self.db).returncode, 0)

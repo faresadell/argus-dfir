@@ -1,0 +1,19 @@
+id: mail_forwarding_rule
+version: "1"
+title: Mailbox forwarding or redirect configured
+hypothesis: A mailbox was set to forward or redirect mail outside the organisation after a compromise.
+attack: [T1114.003]
+requires:
+  - {source: event, type: cloud.mail_forwarding}
+query:
+  source: event
+  type: cloud.mail_forwarding
+  all:
+    - {field: kind, op: eq, value: cloud.mail_forwarding}
+false_positives: Users forwarding to a personal or delegate mailbox with permission; help-desk configured forwarding.
+next_steps: Check the destination domain, who created the rule and from where, and whether the rule also deletes or hides messages.
+validation:
+  positive:
+    - {fields: {kind: cloud.mail_forwarding, data: {action: New-InboxRule, actor: judy@contoso.test}}}
+  negative:
+    - {type: cloud.signin, fields: {kind: cloud.signin}}

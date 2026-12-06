@@ -30,8 +30,8 @@ def register_document_tools(tools: ToolRegistry, svc: Any) -> None:
         return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": False, "document": d}
 
     tools.register(ToolSpec("document.metadata", "Document metadata reader", "1.0.0",
-                            "Reads PDF (header, literal Info strings, risky-name counts), OOXML (core/app properties, macro project, external relationships, embedded objects) and "
-                            "JPEG EXIF (camera, software, times, GPS) from bytes held in memory (<=64 MiB). No rendering, no macro execution, no external fetch, no stream decompression.",
+                            "Reads PDF (header, literal Info strings, risky-name counts), OOXML (core/app properties, macro project and its VBA source, external relationships, embedded objects) and "
+                            "JPEG EXIF (camera, software, times, GPS) from bytes held in memory (<=64 MiB). No rendering, no macro execution, no external fetch, no PDF stream decompression (VBA source is decompressed per MS-OVBA, bounded).",
                             _IN, OUT, frozenset({"document.metadata.analyze"}), _guard(doc_tool), permissions=frozenset({"evidence.open_for_analysis"}),
                             evidence_params=("evidence_id",), timeout_s=120, restrictions={"reads_content": True, "network": "none", "shell": False, "max_bytes": MAX_DOC}))
 
@@ -111,9 +111,28 @@ class DocumentAgent(Agent):
                 self._claimed(r, f"doc.ooxml_{k}_claimed", f"{d['kind']} metadata claims it was {label}", p[k], ref, f"docProps/core.xml:{k}")
         if d["macro_project"]:
             r.finding("Document contains a VBA macro project (vbaProject.bin)", basis=[ref], severity="medium" if d["macro_enabled_type"] else "high", confidence=0.9,
-                      detail="The macro was not extracted or run. " + ("The package declares a macro-enabled type." if d["macro_enabled_type"] else
+                      detail=("The macro source was read, never run. " if (d.get("vba") or {}).get("read") else "The macro source could not be read; nothing was run. ")
+                             + ("The package declares a macro-enabled type." if d["macro_enabled_type"] else
                                                                        "The package does NOT declare a macro-enabled content type, which is unusual for a legitimate file."),
                       data={"rule": "ooxml_macro_project", "macro_enabled_type": d["macro_enabled_type"], "kind": d["kind"]})
+            vba = d.get("vba") or {"modules": [], "errors": []}
+            for m in vba["modules"]:
+                if m["code_lines"] <= 0:
+                    continue
+                loc = [EvidenceRef(ev, sha, f"vbaProject.bin module {m['name']}")]
+                risky = sorted(k for k in m["indicators"] if k in ("shell", "process_creation", "download", "powershell", "api_declare", "obfuscation"))
+                if m["autoexec"]:
+                    r.finding(f"VBA module {m['name']} runs automatically ({', '.join(m['autoexec'])})", basis=loc, severity="high" if risky else "medium",
+                              confidence=0.75 if risky else 0.6, detail="Auto-run procedures execute when the document is opened or closed if macros are allowed. "
+                              + (f"The same module also uses: {', '.join(risky)}." if risky else "No risky call was matched in the same module."),
+                              data={"rule": "ole_vba_autoexec", "module": m["name"], "procedures": m["autoexec"], "indicators": risky})
+                if risky:
+                    r.finding(f"VBA module {m['name']} uses {', '.join(risky)}", basis=loc,
+                              severity="high" if {"shell", "process_creation", "download", "powershell"} & set(risky) else "medium", confidence=0.6,
+                              detail="Matched in the decompressed source: " + "; ".join(f"{k}: {', '.join(m['indicators'][k])}" for k in risky)[:600],
+                              data={"rule": "ole_vba_suspicious_calls", "module": m["name"], "indicators": risky})
+            for e in vba["errors"][:10]:
+                r.warnings.append(e)
         ext_t = [x for x in d["external_relationships"] if x["type"] in ("attachedTemplate", "oleObject", "frame", "externalLink", "subDocument", "package")]
         if ext_t:
             r.finding(f"Document references {len(ext_t)} external resource(s) loaded by Office (" + ", ".join(sorted({x['type'] for x in ext_t})) + ")", basis=[ref],

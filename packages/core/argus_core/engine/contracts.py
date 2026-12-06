@@ -16,7 +16,7 @@ NODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")             # a task
 VERSION_RE = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
 PERMISSION_RE = re.compile(r"^[a-z][a-z0-9_.]*(:[A-Za-z0-9_.*-]{1,64})?$")   # evidence.read, tool.invoke:exiftool, tool.invoke:*
 
-MAX_TASKS_PER_REQUEST = 64
+MAX_TASKS_PER_REQUEST = 78
 SHUTDOWN_REASON = "runner shutdown"   # a cancel with this reason never cancels worker jobs: a restarted runner adopts them
 MAX_ATTEMPTS_HARD_CAP = 3          # no request, agent or tool can raise this
 MAX_TASK_TIMEOUT_HARD_CAP_S = 900.0

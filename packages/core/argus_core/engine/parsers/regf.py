@@ -1,5 +1,6 @@
 """Windows registry hive (regf) reader: base block, key tree (nk, lf/lh/li/ri subkey lists), values (vk) incl. inline data. Read-only, bounded, no write path.
-Not supported (reported, never guessed): big-data (db) values, transaction logs (.LOG1/.LOG2: a dirty hive may lack the newest changes), deleted/unallocated cell recovery."""
+Big-data (db) values are read by `raw_value` for the values that need them (AppCompatCache); `values()` still reports them as skipped.
+Not supported (reported, never guessed): transaction logs (.LOG1/.LOG2: a dirty hive may lack the newest changes), deleted/unallocated cell recovery."""
 from __future__ import annotations
 
 from typing import Iterator, Optional
@@ -122,6 +123,50 @@ class Hive:
             out.append({"name": name, "type": TYPES.get(typ, f"0x{typ:x}"), "size": size, "data": decode_value(typ, blob)})
         return out
 
+    def raw_value(self, k: dict, name: str, limit: int = 8 << 20) -> Optional[bytes]:
+        """The raw data of one value (case-insensitive name), including big-data (db) values, or None when the value does not exist.
+        Bounded by `limit`; raises ValueError on a structure that does not fit the hive."""
+        n = k["values"]
+        if not n or k["val_off"] in (0xFFFFFFFF, 0):
+            return None
+        if n > 20_000:
+            raise ValueError("implausible value count")
+        lst = self.cell(k["val_off"])
+        for i in range(n):
+            c = self.cell(u(lst, i * 4, "<I"))
+            if c[:2] != b"vk":
+                raise ValueError("cell is not a value")
+            nlen, dsize, doff, flags = u(c, 2, "<H"), u(c, 4, "<I"), u(c, 8, "<I"), u(c, 0x10, "<H")
+            vname = c[0x14:0x14 + nlen].decode("ascii" if flags & 1 else "utf-16-le", "replace")
+            if vname.lower() != name.lower():
+                continue
+            size = dsize & 0x7FFFFFFF
+            if size > limit:
+                raise ValueError("value larger than the read limit")
+            if dsize & 0x80000000:
+                return doff.to_bytes(4, "little")[:min(size, 4)]
+            if size == 0:
+                return b""
+            cd = self.cell(doff)
+            if cd[:2] == b"db" and size > 16344:
+                segs, list_off = u(cd, 2, "<H"), u(cd, 4, "<I")
+                if not 1 <= segs <= 1024:
+                    raise ValueError("implausible big-data segment count")
+                sl = self.cell(list_off)
+                out = bytearray()
+                for j in range(segs):
+                    seg = self.cell(u(sl, j * 4, "<I"))
+                    out += seg[:min(16344, size - len(out))]
+                    if len(out) >= size:
+                        break
+                if len(out) < size:
+                    raise ValueError("big-data value shorter than declared")
+                return bytes(out)
+            if len(cd) < size:
+                raise ValueError("value data past cell")
+            return cd[:size]
+        return None
+
     def walk(self, k: dict, path: str = "", depth: int = 0) -> Iterator[tuple]:
         if depth > MAX_DEPTH:
             raise ValueError("key tree too deep")
@@ -155,7 +200,7 @@ def parse(data: bytes) -> dict:
     h = Hive(data)
     root = h.root()
     out: dict = {"hive_name": h.name, "version": h.version, "last_written": h.last_written, "checksum_ok": h.checksum_ok, "dirty": h.dirty, "root_key": root["name"],
-                 "root_subkeys": [c["name"] for c in h.children(root)][:200], "amcache": None, "autoruns": [], "errors": []}
+                 "root_subkeys": [c["name"] for c in h.children(root)][:200], "amcache": None, "autoruns": [], "shimcache": None, "shellbags": None, "user_activity": None, "errors": []}
     try:
         for rel in RUN_KEYS:
             k = h.find(rel)
@@ -173,5 +218,31 @@ def parse(data: bytes) -> dict:
             out["amcache"] = {"entries": files}
     except ValueError as e:
         out["errors"].append(str(e)[:120])
+    try:
+        from . import shimcache
+        out["shimcache"] = shimcache.from_hive(h)
+    except ValueError as e:
+        out["errors"].append(f"AppCompatCache: {str(e)[:120]}")
+    try:
+        from . import shellbags
+        sb = shellbags.from_hive(h)
+        if sb is not None:
+            pick = sorted(range(len(sb["entries"])), key=lambda i: sb["entries"][i]["item"]["kind"] != "network")[:500]
+            keep = [sb["entries"][i] for i in sorted(pick)]                  # network locations first into the 500, original order kept
+            out["shellbags"] = {"root": sb["root"], "errors": sb["errors"], "truncated": sb["truncated"], "entries_total": len(sb["entries"]),
+                                "entries": [{"path": e["path"], "kind": e["item"]["kind"], "key_path": e["key_path"], "key_last_written": e["key_last_written"],
+                                             "parent_last_written": e["parent_last_written"], "modified": e["item"].get("modified"),
+                                             "created": e["item"].get("created"), "accessed": e["item"].get("accessed"),
+                                             "mft_entry": e["item"].get("mft_entry")} for e in keep]}
+    except ValueError as e:
+        out["errors"].append(f"ShellBags: {str(e)[:120]}")
+    try:
+        from . import useract
+        ua = useract.from_hive(h)
+        if ua is not None:
+            out["user_activity"] = {**ua, "userassist": ua["userassist"][:1000], "bam": ua["bam"][:1000], "services": ua["services"][:1500],
+                                    "totals": {k: len(ua[k]) for k in ("userassist", "run_mru", "typed_paths", "bam", "services")}}
+    except ValueError as e:
+        out["errors"].append(f"User activity: {str(e)[:120]}")
     out["autoruns"] = out["autoruns"][:500]
     return out

@@ -7,3 +7,4 @@ node_modules/
 *.egg-info/
 /data/
 packages/client/build/
+dist/

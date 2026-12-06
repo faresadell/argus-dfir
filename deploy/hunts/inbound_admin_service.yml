@@ -1,0 +1,19 @@
+id: inbound_admin_service
+version: "1"
+title: Administration service reachable from the internet
+hypothesis: An exposed administration service (RDP, SSH, SMB, WinRM, VNC, database) was used as an entry point.
+attack: [T1133, T1021]
+requires:
+  - {source: event, type: net.inbound_admin}
+query:
+  source: event
+  type: net.inbound_admin
+  all:
+    - {field: data.action, op: eq, value: allow}
+false_positives: Services exposed on purpose (bastion hosts, managed jump servers) and their expected client addresses.
+next_steps: Check the internal host's authentication logs for logins from the listed addresses at the same times, and whether the exposure is intended.
+validation:
+  positive:
+    - {fields: {kind: net.inbound_admin, data: {action: allow, src_ip: 198.51.100.7, dport: 3389}}}
+  negative:
+    - {fields: {kind: net.inbound_admin, data: {action: deny}}}

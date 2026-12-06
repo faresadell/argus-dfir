@@ -1,7 +1,9 @@
 """Configuration from environment variables. No credentials are ever hardcoded or defaulted.
 
 Variables (see .env.example):
-  ARGUS_ENV                 development (default) | production
+  ARGUS_ENV                 development (default) | production | workstation
+                            workstation = one examiner on their own machine: every production rule except that SQLite is allowed;
+                            accounts (ARGUS_AUTH=session) and a licence are required, and the API must bind to loopback (docs/WORKSTATION.md)
   ARGUS_DB_BACKEND          sqlite | postgres   (required in production; sqlite is refused there)
   ARGUS_DATA_DIR            evidence store + anchors (+ SQLite file in development)  [required]
   ARGUS_DATABASE_URL        postgresql://user@host:port/db?sslmode=verify-full
@@ -12,6 +14,9 @@ Variables (see .env.example):
   ARGUS_SESSION_TTL_SECONDS 60..86400 (default 28800)      ARGUS_LOGIN_MAX_FAILURES >=3 (default 5)
   ARGUS_LOGIN_LOCKOUT_SECONDS >=60 (default 900)
   ARGUS_ARGON2_MEMORY_KIB / ARGUS_ARGON2_ITERATIONS / ARGUS_ARGON2_LANES   (defaults 65536 / 3 / 4; production floor 19456 KiB, t>=2)
+
+  ARGUS_LICENSE_PUBLIC_KEYS licence verification keys (development/test builds only; a release build embeds the vendor key)
+  ARGUS_RETENTION_DAYS      days a closed case is kept before its evidence may be disposed of (1..36500). Unset: disposal is disabled.
 
 Passwords should come from PGPASSFILE / PGPASSWORD / the secret file, not from the repository.
 """
@@ -25,7 +30,12 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from .errors import ConfigError
 
-ENVS = ("development", "production")
+ENVS = ("development", "production", "workstation")
+
+
+def strict(env: str) -> bool:
+    """Production and workstation share every security rule; only development relaxes them."""
+    return env != "development"
 BACKENDS = ("sqlite", "postgres")
 SECURE_SSLMODES = ("require", "verify-ca", "verify-full")
 DEFAULT_MAX_UPLOAD = 64 * 1024**3
@@ -51,6 +61,7 @@ class AuthSettings:
     argon2_memory_kib: int = 64 * 1024
     argon2_iterations: int = 3
     argon2_lanes: int = 4
+    mfa_key_file: Optional[str] = None     # ARGUS_MFA_KEY_FILE: 64 hex chars, chmod 600; enables TOTP enrolment
 
     @classmethod
     def from_env(cls, e: Mapping[str, str], env: str) -> "AuthSettings":
@@ -58,9 +69,9 @@ class AuthSettings:
         if mode not in ("none", "session"):
             raise ConfigError("ARGUS_AUTH must be 'none' or 'session'")
         if e.get("ARGUS_DEV_AUTH") == "1":
-            if env == "production":
+            if strict(env):
                 raise ConfigError("development identity authentication (ARGUS_DEV_AUTH=1) is refused when "
-                                  "ARGUS_ENV=production")
+                                  f"ARGUS_ENV={env}")
             if mode == "session":
                 raise ConfigError("ARGUS_DEV_AUTH=1 and ARGUS_AUTH=session are mutually exclusive")
             mode = "dev"
@@ -81,8 +92,11 @@ class AuthSettings:
                   num("ARGUS_LOGIN_LOCKOUT_SECONDS", d.lockout_s, 60, 86400),
                   num("ARGUS_ARGON2_MEMORY_KIB", d.argon2_memory_kib, 64, 1024 * 1024),
                   num("ARGUS_ARGON2_ITERATIONS", d.argon2_iterations, 1, 10),
-                  num("ARGUS_ARGON2_LANES", d.argon2_lanes, 1, 16))
-        if env == "production" and (out.argon2_memory_kib < 19 * 1024 or out.argon2_iterations < 2):
+                  num("ARGUS_ARGON2_LANES", d.argon2_lanes, 1, 16),
+                  e.get("ARGUS_MFA_KEY_FILE") or None)
+        if env == "workstation" and mode != "session":
+            raise ConfigError("ARGUS_ENV=workstation requires ARGUS_AUTH=session (accounts and passwords)")
+        if strict(env) and (out.argon2_memory_kib < 19 * 1024 or out.argon2_iterations < 2):
             raise ConfigError("Argon2 parameters are below the production floor (memory >= 19456 KiB, iterations >= 2)")
         return out
 
@@ -95,6 +109,9 @@ class Config:
     database_url: Optional[str] = field(default=None, repr=False)
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD
     auth: AuthSettings = field(default_factory=AuthSettings)
+    license_keys_file: Optional[str] = None
+    retention_days: Optional[int] = None
+    export_key_file: Optional[str] = None
 
     def __repr__(self) -> str:  # never print credentials
         url = redact_url(self.database_url) if self.database_url else None
@@ -134,7 +151,16 @@ class Config:
         if backend == "postgres":
             url = cls._database_url(e)
             cls._check_url(url, env)
-        return cls(env, backend, Path(data_dir), url, max_bytes, AuthSettings.from_env(e, env))
+        return cls(env, backend, Path(data_dir), url, max_bytes, AuthSettings.from_env(e, env), e.get("ARGUS_LICENSE_PUBLIC_KEYS") or None,
+                   cls._retention_days(e.get("ARGUS_RETENTION_DAYS")), e.get("ARGUS_EXPORT_SIGNING_KEY_FILE") or None)
+
+    @staticmethod
+    def _retention_days(v: Optional[str]) -> Optional[int]:
+        if v is None or v.strip() == "":
+            return None
+        if not v.strip().isdigit() or not 1 <= int(v) <= 36500:
+            raise ConfigError("ARGUS_RETENTION_DAYS must be a whole number of days between 1 and 36500")
+        return int(v)
 
     @staticmethod
     def _database_url(e: Mapping[str, str]) -> str:
@@ -157,7 +183,7 @@ class Config:
             raise ConfigError("database URL must use the postgresql:// scheme")
         if not parts.path.strip("/"):
             raise ConfigError("database URL must name a database")
-        if env == "production":
+        if strict(env):
             q = parse_qs(parts.query)
             unix_socket = any(h.startswith("/") for h in q.get("host", [])) or (parts.hostname or "").startswith("/")
             if not unix_socket and q.get("sslmode", [""])[0] not in SECURE_SSLMODES:

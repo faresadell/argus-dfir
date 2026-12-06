@@ -1,0 +1,29 @@
+id: network_intrusion
+version: 1.0.0
+title: Network investigation
+categories: [network_intrusion, data_exfiltration]
+summary: >-
+  Reconstruct suspicious network activity from captures and network logs, attribute it to hosts and processes where evidence allows,
+  and contain the channel under approval.
+prerequisites:
+  - Packet captures or flow/proxy/DNS/firewall logs covering the window are available or can be collected.
+evidence_sources:
+  - PCAP files
+  - DNS, proxy, firewall and VPN logs
+  - Endpoint evidence of the hosts involved
+success_criteria:
+  - Each suspicious flow is described with its evidence (capture or log record).
+  - Hosts involved are identified; process attribution is stated only where endpoint evidence supports it.
+  - The channel is contained or explicitly left open with a recorded reason.
+failure_handling:
+  - "Encrypted traffic without endpoint evidence: record what can and cannot be concluded."
+report_sections: [scope, flows, hosts, timeline, containment, lessons_learned]
+steps:
+  - {id: collect, phase: triage, kind: collect, title: Collect captures and network logs, guidance: "Ingest PCAP and network logs.", success: Ingested and hashed}
+  - {id: analyse, phase: investigate, kind: investigate, title: Analyse network evidence,
+     guidance: "Run ARGUS investigations; review DNS anomalies, beacons and large transfers.", success: Suspicious flows listed with evidence}
+  - {id: correlate, phase: investigate, kind: investigate, title: Correlate flows with endpoints,
+     guidance: "Use the correlation view to link flows to executables and hosts.", success: Correlations recorded or gap stated}
+  - {id: block, phase: contain, kind: contain, action: network.block, requires_approval: true, title: Block the malicious channel,
+     guidance: "Block destinations at the firewall/proxy/DNS (customer-operated).", success: Block confirmed}
+  - {id: review, phase: post_incident, kind: review, title: Post-incident review, guidance: "Lessons learned; logging gaps.", success: Lessons recorded}

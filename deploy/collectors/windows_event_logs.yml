@@ -1,0 +1,18 @@
+id: windows_event_logs
+version: "1"
+title: Windows event logs (core channels)
+platform: windows
+description: Security, System and Application logs, plus Sysmon, PowerShell, Task Scheduler and RDP channels when present.
+requires_approval: false
+max_files: 20
+max_file_bytes: 4294967296
+max_total_bytes: 8589934592
+limitations: The event log service holds these files open on a running system; a plain file copy can fail with a sharing violation and is then reported as an error, never as an empty log. Export with wevtutil or collect from a mounted image when that happens.
+items:
+  - {glob: C:/Windows/System32/winevt/Logs/Security.evtx, description: Security}
+  - {glob: C:/Windows/System32/winevt/Logs/System.evtx, description: System}
+  - {glob: C:/Windows/System32/winevt/Logs/Application.evtx, description: Application}
+  - {glob: C:/Windows/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx, description: Sysmon}
+  - {glob: C:/Windows/System32/winevt/Logs/Microsoft-Windows-PowerShell%4Operational.evtx, description: PowerShell}
+  - {glob: C:/Windows/System32/winevt/Logs/Microsoft-Windows-TaskScheduler%4Operational.evtx, description: Task Scheduler}
+  - {glob: C:/Windows/System32/winevt/Logs/Microsoft-Windows-TerminalServices-LocalSessionManager%4Operational.evtx, description: RDP sessions}

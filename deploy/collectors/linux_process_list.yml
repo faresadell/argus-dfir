@@ -1,0 +1,20 @@
+id: linux_process_list
+version: "1"
+title: Linux process list (read-only snapshot)
+platform: linux
+description: >-
+  A snapshot of the running processes, built by the agent from /proc: PID, parent, user ID, name, state, start time, executable and working
+  directory links, and the command line. No command is run to take it, and process environments are never read.
+requires_approval: true
+privacy_note: >-
+  Command lines can contain personal data and, when software is misused, passwords or tokens. ARGUS masks common secret patterns in findings,
+  but the collected snapshot keeps the command lines as recorded.
+max_files: 1
+max_file_bytes: 8388608
+max_total_bytes: 8388608
+limitations: >-
+  A point-in-time view: processes that ended before the snapshot are absent and short-lived ones are easily missed. Without root, the
+  executable and working directory of other users' processes are unreadable and recorded as such. A kernel rootkit can hide processes from
+  /proc; this snapshot cannot detect that. Taken only on a live Linux system, never under --root.
+items: []
+snapshots: [process_list]

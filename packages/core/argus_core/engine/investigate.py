@@ -17,7 +17,7 @@ from .agents import AgentRegistry
 from .tools import ToolRegistry
 from .tools import AVAILABLE, DEGRADED
 
-MAX_EVIDENCE = 3                       # up to 22 tasks per item (tshark/memory only while usable); plan_investigation refuses explicitly when the total would exceed MAX_TASKS_PER_REQUEST (64)
+MAX_EVIDENCE = 3                       # up to 25 tasks per item (tshark/memory only while usable); plan_investigation refuses explicitly when the total would exceed MAX_TASKS_PER_REQUEST (78)
 FLS_SLOTS = 4                          # partitions listed per disk image; more partitions are reported, not silently dropped (see `output.count`)
 # type -> (capability, tool, node suffix): single-task specialists on in-process parsers; planned only when agent and tool are usable now
 SIMPLE_BRANCHES = (("pcap", "network.pcap.summarize", "pcap.summary", "pcap"), ("sqlite_db", "browser.history.analyze", "browser.history", "browser"),
@@ -101,7 +101,7 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
                 unplanned.append({"capability": cap, "reason": why})
         win_why = _usable(agents, tools, "windows.artifacts.analyze", "windows.evtx")           # ONE task per item for EVTX/registry/LNK/prefetch: keeps the request within its task limit
         if win_why is None:
-            win_tools = ["windows.evtx", "windows.registry", "windows.lnk", "windows.prefetch"] + [t for t in ("windows.sigma",) if tools.get(t) is not None and tools.status(t)["status"] in ("available", "degraded")]
+            win_tools = ["windows.evtx", "windows.registry", "windows.lnk", "windows.prefetch", "windows.mft", "windows.usnjrnl", "windows.recyclebin", "windows.schtask", "windows.compound", "windows.customdest", "windows.pshistory", "windows.ese"] + [t for t in ("windows.sigma",) if tools.get(t) is not None and tools.status(t)["status"] in ("available", "degraded")]
             tasks.append(_task(f"{p}.windows", "windows.artifacts.analyze", ev, win_tools, OPEN, depends_on=[f"{p}.classify"],
                                input_refs={"evidence_type": {"node": f"{p}.classify", "path": "/output/evidence_type"}},
                                condition={"node": f"{p}.classify", "path": "/output/family", "equals": "windows_artifact"}))
@@ -116,6 +116,22 @@ def plan_investigation(evidence_ids: list, *, agents: AgentRegistry, tools: Tool
             planned.append("linux.artifacts.analyze")
         elif i == 0:
             unplanned.append({"capability": "linux.artifacts.analyze", "reason": lx_why})
+        cl_why = _usable(agents, tools, "cloud.audit.analyze", "cloud.audit_log")             # ONE task per item for exported cloud/SaaS/identity audit logs (family == cloud_log)
+        if cl_why is None:
+            tasks.append(_task(f"{p}.cloud", "cloud.audit.analyze", ev, ["cloud.audit_log"], OPEN, depends_on=[f"{p}.classify"],
+                               condition={"node": f"{p}.classify", "path": "/output/family", "equals": "cloud_log"}))
+            planned.append("cloud.audit.analyze")
+        elif i == 0:
+            unplanned.append({"capability": "cloud.audit.analyze", "reason": cl_why})
+        for cap, tool, suffix, fam in (("email.analyze", "email.messages", "email", "email"),                # ONE task per item for .eml/mbox (family == email)
+                                       ("network.logs.analyze", "network.logs", "netlog", "network_log")):  # and for DNS/proxy/firewall/VPN logs (family == network_log)
+            why = _usable(agents, tools, cap, tool)
+            if why is None:
+                tasks.append(_task(f"{p}.{suffix}", cap, ev, [tool], OPEN, depends_on=[f"{p}.classify"],
+                                   condition={"node": f"{p}.classify", "path": "/output/family", "equals": fam}))
+                planned.append(cap)
+            elif i == 0:
+                unplanned.append({"capability": cap, "reason": why})
         doc_why = _usable(agents, tools, "document.metadata.analyze", "document.metadata")      # ONE task per item for PDF/OOXML/JPEG metadata (family == document)
         if doc_why is None:
             tasks.append(_task(f"{p}.docmeta", "document.metadata.analyze", ev, ["document.metadata"], OPEN, depends_on=[f"{p}.classify"],

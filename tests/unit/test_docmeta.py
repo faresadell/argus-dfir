@@ -114,3 +114,17 @@ class Hostile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OoxmlVba(unittest.TestCase):
+    def test_vba_project_bin_read_corrupt_and_oversize(self):
+        import cfbfix as CF
+        from argus_core.engine.parsers import docmeta as DM
+        src = 'Attribute VB_Name = "M"\r\nSub AutoOpen()\r\n  Shell "calc"\r\nEnd Sub\r\n'
+        v = DM.parse_ooxml(D.ooxml("docx", macro=CF.build(CF.vba_project([("M", src)], prefix=""))))["vba"]
+        self.assertEqual((v["read"], v["modules"][0]["autoexec"], sorted(v["modules"][0]["indicators"])), (True, ["autoopen"], ["shell"]))
+        bad = DM.parse_ooxml(D.ooxml("docx", macro=True))["vba"]
+        self.assertFalse(bad["read"])
+        self.assertIn("not read", bad["errors"][0])
+        big = DM.parse_ooxml(D.ooxml("docx", macro=b"\0" * (DM.MAX_VBA_BIN + 1)))["vba"]
+        self.assertEqual((big["read"], big["errors"]), (False, ["vbaProject.bin larger than 16 MiB, encrypted or corrupt: not read"]))

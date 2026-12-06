@@ -167,5 +167,5 @@ were read for ideas only:
 
 1. **Sigma:** done (above). Next: more log-source mappings, more ARGUS-authored rules, and a legal decision on shipping SigmaHQ rules (DRL-1.1).
 2. **Plaso** as an optional specialist service for disk-image super-timelines. Its output enters as evidence-linked timeline events.
-3. **$MFT parsing**, in-process and bounded, with MFTECmd as a ground-truth oracle in tests where .NET is available.
+3. **$MFT parsing**, in-process and bounded: done for extracted `$MFT` files (`engine/parsers/mft.py`); MFTECmd as a ground-truth oracle in tests where .NET is available is still pending.
 4. **Ghidra headless** as an optional decompilation service for analysts. It is not used for automatic findings.

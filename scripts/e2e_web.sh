@@ -33,6 +33,10 @@ cli() { python3 -m argus_core.cli "$@"; }
 secret() { (umask 077; python3 -c 'import secrets; print("E2e-" + secrets.token_urlsafe(18) + "-9!")' > "$1"); }
 
 secret "$WORK/admin.pw"; secret "$WORK/examiner.pw"
+(umask 077; python3 -c 'import secrets; print(secrets.token_hex(32))' > "$WORK/mfa.key")   # ephemeral TOTP sealing key
+export ARGUS_MFA_KEY_FILE="$WORK/mfa.key"
+(cd "$WORK" && PYTHONPATH="$ROOT/packages/core" python3 -m argus_core.export keygen --out "$WORK/export.pem" > /dev/null)   # ephemeral export signing key
+export ARGUS_EXPORT_SIGNING_KEY_FILE="$WORK/export.pem" E2E_WORK="$WORK"
 ARGUS_PASSWORD_FILE="$WORK/admin.pw" cli bootstrap-admin --username e2e-admin > /dev/null
 ARGUS_SESSION_FILE="$WORK/admin.session" ARGUS_PASSWORD_FILE="$WORK/admin.pw" cli login --username e2e-admin > /dev/null
 ARGUS_SESSION_FILE="$WORK/admin.session" ARGUS_PASSWORD_FILE="$WORK/examiner.pw" cli user-create --username e2e-examiner --role examiner > /dev/null
@@ -59,7 +63,8 @@ curl -fsS "http://127.0.0.1:$WEB_PORT/api/health" > /dev/null || { echo "e2e: st
 
 set +e
 E2E_BASE="http://127.0.0.1:$WEB_PORT" E2E_ADMIN_PW_FILE="$WORK/admin.pw" E2E_EXAMINER_PW_FILE="$WORK/examiner.pw" \
-  E2E_EVIDENCE_DIR="$WORK/evidence" E2E_SHOTS="${E2E_SHOTS:-}" node "$ROOT/apps/web/e2e/console.e2e.mjs"
+  E2E_EVIDENCE_DIR="$WORK/evidence" E2E_SHOTS="${E2E_SHOTS:-}" E2E_API_URL="http://127.0.0.1:$API_PORT" \
+  E2E_AGENT="$ROOT/apps/endpoint-agent/argus_endpoint.py" node "$ROOT/apps/web/e2e/console.e2e.mjs"
 rc=$?
 set -e
 if [ $rc -ne 0 ]; then

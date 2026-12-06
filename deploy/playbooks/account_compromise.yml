@@ -1,0 +1,36 @@
+id: account_compromise
+version: 1.0.0
+title: Account compromise and identity incident
+categories: [account_compromise, phishing]
+summary: >-
+  Confirm misuse of an identity from authentication evidence, contain the account under approval, establish what the attacker
+  accessed or changed, and close the access path.
+prerequisites:
+  - Identity-provider and mailbox audit exports (or connector access) authorised by the customer.
+  - The account owner and an approver are known.
+evidence_sources:
+  - Entra ID / Microsoft 365 sign-in and unified audit logs, or other IdP logs
+  - VPN and proxy logs
+  - Windows Security logs (4624/4625/4648/4672/4768/4769) for on-premises identities
+  - Linux auth logs for SSH accounts
+success_criteria:
+  - Malicious sign-ins are separated from legitimate ones, with evidence references.
+  - Every persistence mechanism on the identity (MFA methods, app consents, inbox rules, keys) is listed.
+  - Containment is approved, executed and verified.
+failure_handling:
+  - If the IdP logs do not cover the window, record the gap and its consequence for the conclusions.
+report_sections: [scope, timeline, access_path, actions_by_attacker, containment, lessons_learned]
+steps:
+  - {id: collect-auth, phase: triage, kind: collect, title: Collect authentication and audit logs for the window,
+     guidance: "Export sign-in and audit logs (IdP, VPN, Windows Security, Linux auth) and ingest them.", success: Logs ingested and hashed}
+  - {id: confirm-misuse, phase: investigate, kind: investigate, title: Confirm malicious authentication,
+     guidance: "Look for impossible travel, new devices, MFA fatigue, password spraying and unusual privilege use.", success: Malicious sign-ins listed with evidence}
+  - {id: revoke-sessions, phase: contain, kind: contain, action: account.revoke_sessions, requires_approval: true,
+     title: Revoke sessions and reset credentials,
+     guidance: "Revoke refresh tokens and sessions; reset the password; require MFA re-registration.", success: Revocation confirmed}
+  - {id: persistence, phase: investigate, kind: investigate, title: Enumerate identity persistence,
+     guidance: "MFA methods added, OAuth consents, mailbox rules and forwarding, API keys and SSH keys.", success: Each item listed with evidence}
+  - {id: remove-persistence, phase: eradicate, kind: eradicate, action: recommend.eradicate, title: Remove identity persistence,
+     guidance: "Remove each persistence item found; record the change.", success: Every item has a remediation record}
+  - {id: review, phase: post_incident, kind: review, title: Post-incident review,
+     guidance: "Lessons learned: conditional access, MFA method strength, phishing controls.", success: Lessons and follow-ups recorded}

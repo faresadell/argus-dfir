@@ -1,0 +1,19 @@
+id: logon_after_failures
+version: "1"
+title: Successful logon after repeated failures
+hypothesis: Password guessing or spraying succeeded.
+attack: [T1110]
+requires:
+  - {source: finding, type: win_logon_after_failures}
+query:
+  source: finding
+  type: win_logon_after_failures
+  all:
+    - {field: data.failures_before, op: gte, value: 5}
+false_positives: Users mistyping passwords, stale credentials in services or mapped drives.
+next_steps: Check the source address, the logon type and what the account did next.
+validation:
+  positive:
+    - {fields: {data: {failures_before: 12, ip: 203.0.113.7}}}
+  negative:
+    - {fields: {data: {failures_before: 2}}}

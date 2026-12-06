@@ -83,6 +83,38 @@ def _zip_text(z: zipfile.ZipFile, name: str) -> Optional[str]:
         return None                                                              # a corrupt or encrypted part is skipped, never trusted
 
 
+MAX_VBA_BIN = 16 * 1024 * 1024
+
+
+def _zip_bytes(z: zipfile.ZipFile, name: str, cap: int) -> Optional[bytes]:
+    try:
+        zi = z.getinfo(name)
+        if zi.file_size > cap:
+            return None
+        with z.open(zi) as f:
+            b = f.read(cap + 1)
+        return b if len(b) <= cap else None                                      # capped read: a lying header cannot expand past the cap
+    except (KeyError, zlib.error, zipfile.BadZipFile, EOFError, RuntimeError, OSError, NotImplementedError, ValueError):
+        return None
+
+
+def _vba_from_bin(b: Optional[bytes]) -> dict:
+    """Source-level view of an OOXML vbaProject.bin (itself a compound file): module names, auto-run entry points, indicator classes."""
+    from .cfb import CFB
+    from .ovba import find_vba, read_project
+    if b is None:
+        return {"read": False, "modules": [], "errors": ["vbaProject.bin larger than 16 MiB, encrypted or corrupt: not read"]}
+    try:
+        c = CFB(b)
+        paths = find_vba(c)
+        if not paths:
+            return {"read": False, "modules": [], "errors": ["vbaProject.bin has no VBA/dir stream"]}
+        p = read_project(c, paths[0])
+    except ValueError as e:
+        return {"read": False, "modules": [], "errors": [f"vbaProject.bin not read: {e}"[:200]]}
+    return {"read": True, "modules": [{k: m[k] for k in ("name", "code_lines", "autoexec", "indicators")} for m in p["modules"]][:100], "errors": p["errors"][:20]}
+
+
 def _tag(xml: Optional[str], tag: str) -> Optional[str]:
     if not xml:
         return None
@@ -119,10 +151,12 @@ def parse_ooxml(data: bytes) -> dict:
                         ext.append({"part": n, "type": (typ.group(1).rsplit("/", 1)[-1] if typ else ""), "target": _clean_uri(tgt.group(1).encode())})
                         if len(ext) >= MAX_URIS:
                             break
+    vba_bin = next((n for n in names if n.lower().endswith("vbaproject.bin")), None)
+    vba = _vba_from_bin(_zip_bytes(z, vba_bin, MAX_VBA_BIN)) if vba_bin else None
     declared = sum(i.file_size for i in infos)
     comp = sum(i.compress_size for i in infos) or 1
     return {"format": "ooxml", "kind": kind, "entries": len(infos), "declared_uncompressed": declared, "compression_ratio": round(declared / comp, 1), "properties": props,
-            "macro_project": any(n.lower().endswith("vbaproject.bin") for n in names), "macro_enabled_type": "macroEnabled" in ct,
+            "macro_project": vba_bin is not None, "macro_enabled_type": "macroEnabled" in ct, "vba": vba,
             "embedded_objects": [n for n in names if "/embeddings/" in n][:20], "activex": any("/activeX/" in n for n in names), "external_relationships": ext,
             "encrypted_entries": sum(1 for i in infos if i.flag_bits & 1)}
 

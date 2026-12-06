@@ -29,7 +29,7 @@ def relationship_view(repo, r) -> dict:
     return {"relationship": r, "supports": arts,
             "independent_sources": len({a.evidence_id for a in arts}),
             "source_observation_ids": sorted({o for a in arts for o in a.observation_ids}),
-            "interpretation": ASSURANCE_MEANING[r.assurance]}
+            "interpretation": ASSURANCE_MEANING[r.assurance], "epistemic": EPISTEMIC[r.assurance]}
 
 
 ASSURANCE_MEANING = {
@@ -37,3 +37,14 @@ ASSURANCE_MEANING = {
     "bounded_inference": "Matched under the documented conditions of the rule, which are not identity. Circumstantial, not proof.",
     "conflict": "The records disagree; the disagreement is recorded and not resolved.",
 }
+
+# The plain verified / inferred label every graph consumer shows next to a link. `verified`: an exact identity key matched (the same hash, the
+# same listing key), which is a fact about the records. `inferred`: the documented conditions of a rule matched, which is circumstantial.
+EPISTEMIC = {"exact_identity": "verified", "bounded_inference": "inferred", "conflict": "conflict"}
+
+
+def membership_epistemic(rule_id: str) -> str:
+    """Label of an entity membership, from the assurance its rule declares (unknown rules are never called verified)."""
+    from .rules import RULES
+    info = RULES.get(rule_id)
+    return EPISTEMIC.get(info.assurance[0], "inferred") if info and info.assurance else "inferred"

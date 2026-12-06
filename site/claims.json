@@ -1,0 +1,39 @@
+[
+  {"group": "Evidence you can defend", "items": [
+    {"title": "Hashes on intake", "text": "Evidence is hashed with SHA-256, SHA-1 and MD5 while it streams in. A hash you declare is checked against what actually arrived.", "ledger": "Secure intake, streaming SHA-256"},
+    {"title": "Originals never change", "text": "Originals are stored read-only. Tools work on private copies, and the copy is re-hashed after analysis to show the evidence was not altered.", "ledger": "Evidence integrity re-verified after analysis"},
+    {"title": "Chain of custody", "text": "Every action is written to a hash-chained audit log, and each evidence item keeps its own custody record.", "ledger": "Chain of custody, hash-chained audit log"},
+    {"title": "Signed case export", "text": "Export a case as a signed bundle that a recipient can verify with a standalone tool, without trusting ARGUS.", "ledger": "Tamper-evident audit + export"}
+  ]},
+  {"group": "Analysis that shows its work", "items": [
+    {"title": "Windows event logs and Sigma", "text": "Parses EVTX and evaluates Sigma rules. Validated on 37,364 real event records. Rules it cannot evaluate are reported as unsupported, never as clean.", "ledger": "Windows EVTX + Sigma"},
+    {"title": "Disk images", "text": "Lists partitions and files, and recovers deleted files, using The Sleuth Kit.", "ledger": "Disk images: partitions, fls, deleted files"},
+    {"title": "Executables, analysed statically", "text": "Analyses PE and ELF files with capa, FLOSS and YARA, and maps results to MITRE ATT&CK. Samples are never executed.", "ledger": "Executables: PE/ELF, capa, FLOSS, YARA"},
+    {"title": "Documents", "text": "Inspects PDF structure and metadata with qpdf and ExifTool.", "ledger": "Documents (PDF/qpdf, ExifTool)"},
+    {"title": "Confined tools", "text": "Each analysis tool runs on a read-only private copy under Landlock, seccomp, resource limits, an isolated network namespace and a timeout. The isolation profile is recorded with every result.", "ledger": "Tool confinement"},
+    {"title": "Facts kept apart from guesses", "text": "Every finding is labelled as an observation, a hypothesis or a finding, carries the evidence, tool and run that produced it, and has a written explanation.", "ledger": "Fact / observation / hypothesis / finding distinction"}
+  ]},
+  {"group": "From evidence to answers", "items": [
+    {"title": "Investigation manager", "text": "Plans an investigation from the evidence it has, shows coverage and gaps, and recommends the next evidence to collect.", "ledger": "Investigation Manager"},
+    {"title": "Timeline and correlation", "text": "Builds a deterministic timeline, keeping undated items apart, and correlates across evidence items.", "ledger": "Timeline (deterministic"},
+    {"title": "ATT&CK coverage", "text": "Shows which ATT&CK techniques a case touches, based on Sigma, capa and hunt results.", "ledger": "ATT&CK mapping and case-level coverage"}
+  ]},
+  {"group": "Incident response and hunting", "items": [
+    {"title": "Incidents and playbooks", "text": "Run incidents with severity, assignee and an append-only history, guided by reviewed playbooks.", "ledger": "Incidents on cases"},
+    {"title": "Two-person approval", "text": "Response tasks need approval and independent verification by a second person.", "ledger": "Response tasks, two-person approval"},
+    {"title": "Threat hunts", "text": "Hunt from a validated library, with a bounded query language, or with IOC lists in CSV, STIX 2.1 or MISP. Missing data is reported as missing, never as no matches.", "ledger": "Execution status, coverage and missing data"},
+    {"title": "Legal hold and disposal", "text": "Place cases on legal hold, set retention, and dispose of evidence with two-person approval and a certificate.", "ledger": "Legal hold, retention, secure disposal"}
+  ]},
+  {"group": "Endpoint collection, governed", "items": [
+    {"title": "Enrolled endpoints", "text": "Enrol endpoints with single-use, expiring tokens. Only hashes of tokens and credentials are stored.", "ledger": "Endpoint enrollment"},
+    {"title": "Reviewed collection only", "text": "Endpoints collect files only through reviewed profiles, with size limits and approval for personal data. There is no remote shell.", "ledger": "Governed collection"},
+    {"title": "Signed jobs", "text": "Collection jobs are signed. The agent refuses jobs that were altered, misaddressed or expired.", "ledger": "Signed jobs"}
+  ]},
+  {"group": "Built for organisations", "items": [
+    {"title": "Accounts and roles", "text": "Local accounts with Argon2id passwords, deny-by-default roles, separation of administrators from examiners, and case membership.", "ledger": "Deny-by-default RBAC"},
+    {"title": "Two-factor sign-in", "text": "TOTP authenticator codes with recovery codes.", "ledger": "MFA (TOTP + recovery codes)"},
+    {"title": "Tested backup and restore", "text": "A scripted drill backs up, destroys, restores and re-verifies a deployment, including evidence hashes.", "ledger": "Backup / restore"},
+    {"title": "Support without your evidence", "text": "A diagnostic bundle you can read before sending. It contains no evidence, names or hashes.", "ledger": "Support diagnostics without evidence"},
+    {"title": "Offline licences", "text": "Signed licences checked locally. Licence checks never contact us.", "ledger": "Signed offline licence"}
+  ]}
+]

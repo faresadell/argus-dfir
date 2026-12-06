@@ -11,12 +11,16 @@ There is no frontend in this repository and no sample data: every response comes
 The machine-readable contract is served at `GET /v1/openapi.json` (disable with `ARGUS_API_OPENAPI=0`).
 
 ## Authentication on the wire
-`POST /v1/auth/login` {"username","password"} returns `{"token","expires_at","user"}` once. Send it as
+`POST /v1/auth/login` {"username","password"[,"otp"]} returns `{"token","expires_at","user"}` once. Send it as
 `Authorization: Bearer <token>`. The token is an opaque server-side session (docs/spec/AUTHENTICATION.md): identity and
 roles are always loaded from the server's records; any user/role header or body field is ignored or rejected
 (`422` for unknown body fields). `POST /v1/auth/logout` revokes it. **No cookies are ever set**, so CSRF does not apply; a
 cookie-only request is simply unauthenticated. A future browser frontend must keep the token in memory (not in a cookie)
 and send the header itself.
+
+The `/v1/agent/*` routes are for enrolled endpoint agents only (docs/ENDPOINTS.md). They take an endpoint credential
+(`Authorization: Bearer aep_...`, issued once by `POST /v1/agent/enroll`), never a user session, and a user token is refused there. They are
+rate limited per endpoint (`ARGUS_RATE_AGENT_PER_MIN`, default 600).
 
 ## Endpoints (generated from the endpoint table; a test fails if this table drifts)
 | Method | Path | Auth | Summary | Notes |
@@ -30,6 +34,73 @@ and send the header itself.
 | POST | `/v1/auth/logout` | Bearer | Revoke the current session | - |
 | GET | `/v1/auth/session` | Bearer | Who am I (resolved server-side from the token) | - |
 | POST | `/v1/auth/password` | Bearer | Change own password; revokes all own sessions | rate:sensitive |
+| GET | `/v1/auth/mfa` | Bearer | Own second-factor status | - |
+| POST | `/v1/auth/mfa/enroll` | Bearer | Start TOTP enrolment (needs the password); returns the secret once | rate:sensitive |
+| POST | `/v1/auth/mfa/activate` | Bearer | Confirm enrolment with a code; returns recovery codes once and ends all sessions | rate:sensitive |
+| POST | `/v1/auth/mfa/disable` | Bearer | Remove own second factor (password and a code); ends all sessions | rate:sensitive |
+| GET | `/v1/auth/oidc/config` | none | Whether single sign-on is configured, and the provider's display name | - |
+| POST | `/v1/auth/oidc/start` | none | Start an OpenID Connect sign-in; returns the provider URL to open | rate:login |
+| POST | `/v1/auth/oidc/callback` | none | Finish an OpenID Connect sign-in with the provider's code and state | rate:login |
+| GET | `/v1/license` | Bearer | Licence state, plan, entitlements and usage (verified offline; never phones home) | - |
+| POST | `/v1/license` | Bearer | Install a vendor-signed licence (admin); the signature is verified before it is recorded | - |
+| GET | `/v1/export/status` | Bearer | Whether signed case export is configured, and the signing key's fingerprint | - |
+| POST | `/v1/cases/{case_id}/export` | Bearer | Signed export bundle of a case's records (members; ZIP, no evidence bytes; audited) | - |
+| POST | `/v1/support-bundle` | Bearer | Diagnostics for the vendor without evidence, case content or secrets (admin; audited) | - |
+| GET | `/v1/playbooks` | Bearer | Incident playbooks with steps, approval requirements and file SHA-256 (examiners) | - |
+| GET | `/v1/incidents` | Bearer | Incidents in the caller's cases | - |
+| POST | `/v1/cases/{case_id}/incidents` | Bearer | Open an incident in a case (member; `incident.write`) | - |
+| GET | `/v1/cases/{case_id}/incidents` | Bearer | Incidents of one case (member) | - |
+| GET | `/v1/incidents/{incident_id}` | Bearer | Incident state derived from its append-only events, with tasks | - |
+| POST | `/v1/incidents/{incident_id}/update` | Bearer | Status, severity, priority, assignee, summary; closing needs finished tasks and a lesson | - |
+| POST | `/v1/incidents/{incident_id}/playbooks` | Bearer | Apply a playbook: creates its tasks atomically (once per playbook) | - |
+| POST | `/v1/incidents/{incident_id}/tasks` | Bearer | Add a manual task (never carries a system action) | - |
+| POST | `/v1/incidents/{incident_id}/lessons` | Bearer | Record a lesson, follow-up or review note | - |
+| GET | `/v1/incidents/{incident_id}/timeline` | Bearer | Ordered incident and task events | - |
+| GET | `/v1/incidents/{incident_id}/report` | Bearer | Incident report from recorded data (`format=json` or `html`; `X-Report-SHA256`) | - |
+| POST | `/v1/incident-tasks/{task_id}/events` | Bearer | Task status, note, link (same case only), approval request, execution, verification | - |
+| POST | `/v1/incident-tasks/{task_id}/decision` | Bearer | Approve or reject (with reason) a requested action; never the requester (`incident.approve`) | - |
+| GET | `/v1/hunt-library` | Bearer | Hunt library of this build: validated hunts with ATT&CK ids, required data and SHA-256 | - |
+| POST | `/v1/cases/{case_id}/ioc-sets` | Bearer | Import an IOC set (CSV, STIX 2.1 indicators, MISP event); unusable entries are listed with reasons | - |
+| GET | `/v1/cases/{case_id}/ioc-sets` | Bearer | IOC sets of a case | - |
+| GET | `/v1/ioc-sets/{set_id}` | Bearer | An IOC set with its indicators and unsupported entries | - |
+| POST | `/v1/cases/{case_id}/hunts` | Bearer | Create a hunt from the library, a query or an IOC set; the definition is fixed at creation | - |
+| GET | `/v1/cases/{case_id}/hunts` | Bearer | Hunts of a case | - |
+| GET | `/v1/hunts` | Bearer | Hunts of every case the caller is a member of | - |
+| GET | `/v1/hunts/{hunt_id}` | Bearer | A hunt: definition, state, notes and last run | - |
+| POST | `/v1/hunts/{hunt_id}/runs` | Bearer | Run over the case's recorded data; `no_data` when the needed data is absent | - |
+| GET | `/v1/hunts/{hunt_id}/runs` | Bearer | Runs of a hunt (summaries without matches) | - |
+| GET | `/v1/hunt-runs/{run_id}` | Bearer | A run with its matches, coverage and the data it examined | - |
+| POST | `/v1/hunts/{hunt_id}/notes` | Bearer | Add a note | - |
+| POST | `/v1/hunts/{hunt_id}/conclude` | Bearer | Conclude (confirmed, refuted, inconclusive) with a rationale; needs a recorded run | - |
+| POST | `/v1/hunts/{hunt_id}/reopen` | Bearer | Reopen a concluded hunt, with a reason | - |
+| POST | `/v1/hunts/{hunt_id}/escalate` | Bearer | Open an incident (category `hunt`) in the same case and link it | - |
+| GET | `/v1/cases/{case_id}/attack-coverage` | Bearer | ATT&CK techniques hunted or detected in a case (absence is not evidence) | - |
+| GET | `/v1/collection-profiles` | Bearer | Reviewed collection profiles of this build (file globs only, SHA-256 per file) | - |
+| POST | `/v1/endpoint-enrollment-tokens` | Bearer | Create a single-use, expiring enrollment token, shown once, with the job public key (admin) | - |
+| GET | `/v1/endpoint-enrollment-tokens` | Bearer | Enrollment tokens and their state; never the token (admin) | - |
+| POST | `/v1/endpoint-enrollment-tokens/{token_id}/revoke` | Bearer | Revoke an enrollment token (admin) | - |
+| GET | `/v1/endpoints` | Bearer | Enrolled endpoints, last heartbeat, status online/offline/revoked | - |
+| GET | `/v1/endpoints/{endpoint_id}` | Bearer | One endpoint | - |
+| POST | `/v1/endpoints/{endpoint_id}/revoke` | Bearer | Revoke an endpoint with a reason; its credential stops working at once (admin) | - |
+| POST | `/v1/cases/{case_id}/collections` | Bearer | Request a signed collection of one reviewed profile from an endpoint into the case | - |
+| GET | `/v1/cases/{case_id}/collections` | Bearer | Collections of a case | - |
+| GET | `/v1/collections` | Bearer | Collections of every case the caller is a member of | - |
+| GET | `/v1/collections/{job_id}` | Bearer | A collection: state, files received as evidence, manifest, events | - |
+| POST | `/v1/collections/{job_id}/decision` | Bearer | Approve or reject a collection that needs approval; never the requester; a rejection needs a note | - |
+| POST | `/v1/collections/{job_id}/cancel` | Bearer | Cancel an unfinished collection, with a note | - |
+| POST | `/v1/agent/enroll` | none (token in body) | Endpoint agent: enroll with a single-use token; returns the endpoint credential once | rate:login |
+| POST | `/v1/agent/heartbeat` | Endpoint credential | Endpoint agent: heartbeat | rate:agent |
+| GET | `/v1/agent/jobs` | Endpoint credential | Endpoint agent: signed jobs ready for this endpoint (marks them delivered) | rate:agent |
+| POST | `/v1/agent/jobs/{job_id}/artifacts` | Endpoint credential | Endpoint agent: upload one file (octet-stream; `path`, `declared_sha256`, `mtime`); the path must belong to the profile | rate:agent |
+| POST | `/v1/agent/jobs/{job_id}/complete` | Endpoint credential | Endpoint agent: finish with a manifest; a mismatch with the files received fails the job | rate:agent |
+| GET | `/v1/retention` | Bearer | Retention policy and every case's retention status, metadata only (admin) | - |
+| GET | `/v1/cases/{case_id}/legal-hold` | Bearer | Legal hold state and append-only history (members; admins) | - |
+| POST | `/v1/cases/{case_id}/legal-hold` | Bearer | Place or release a legal hold with a reason (admin) | - |
+| POST | `/v1/cases/{case_id}/disposals` | Bearer | Request disposal of an eligible closed case's evidence bytes (admin) | - |
+| GET | `/v1/disposals` | Bearer | Disposal requests and their state (admin) | - |
+| GET | `/v1/disposals/{request_id}` | Bearer | A disposal request, its events and, once executed, its certificate (admin) | - |
+| POST | `/v1/disposals/{request_id}/decision` | Bearer | Approve or reject (with reason); never the requester (admin) | - |
+| POST | `/v1/disposals/{request_id}/execute` | Bearer | Record every item with its hash, then remove the bytes; re-run removes leftovers (admin) | - |
 | GET | `/v1/users` | Bearer | List accounts (admin) | - |
 | POST | `/v1/users` | Bearer | Create an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/role` | Bearer | Set the single role of an account (admin) | rate:sensitive |
@@ -37,6 +108,10 @@ and send the header itself.
 | POST | `/v1/users/{subject_id}/enable` | Bearer | Re-enable an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/revoke-sessions` | Bearer | Revoke every session of an account (admin) | rate:sensitive |
 | POST | `/v1/users/{subject_id}/reset-password` | Bearer | Set a new password for an account (admin) | rate:sensitive |
+| POST | `/v1/users/{subject_id}/mfa/reset` | Bearer | Remove an account's second factor (lost device) and end its sessions (admin) | rate:sensitive |
+| GET | `/v1/users/{subject_id}/identities` | Bearer | Single sign-on identities linked to an account (admin) | - |
+| POST | `/v1/users/{subject_id}/identities` | Bearer | Link a provider identity (issuer, sub) to an account (admin) | rate:sensitive |
+| POST | `/v1/identities/{identity_id}/unlink` | Bearer | Unlink a single sign-on identity (admin) | rate:sensitive |
 | GET | `/v1/cases` | Bearer | Cases the caller is a member of, with their current status | - |
 | POST | `/v1/cases` | Bearer | Create a case (the creator becomes its first member) | - |
 | GET | `/v1/cases/{case_id}` | Bearer | Get a case: current state and its full append-only change history | - |
@@ -190,3 +265,16 @@ New endpoints under tag `engine` (all require a session; `engine.read` / `engine
 - **Dashboard.** `GET /v1/dashboard` (`case.read`): counts over the caller's own cases only (case status, evidence count/bytes/quarantined,
   investigations by status, the 10 most recent investigations, and findings by severity/unreviewed taken from the latest completed
   investigation of each case). Nothing is estimated; an admin who is a member of no case gets zeros.
+
+
+## Licensing (migration 0012)
+
+- `GET /v1/license` (any signed-in user): `state` (`active`, `expired`, `clock_rollback`, `unlicensed`, `invalid`, `development`), `writable`,
+  the plan's `features`, the verified licence fields, and `usage` (seats in use, cases). The document itself and the signature are not returned.
+- `POST /v1/license` `{"document": "<signed JSON>"}` (permission `license.manage`, admins). The signature and structure are verified against
+  the build's trusted vendor keys before anything is recorded. Licences that are expired or not yet valid are refused (`422`).
+  Installations are append-only (`license_installs`) and audited (`license_installed`).
+- Enforcement is in the service (so the CLI and the API agree). In a read-only state, write operations fail with `403` and code
+  `license_<state>`. A plan that lacks a feature, a full seat count or a reached case limit fails with `402` and code `license_feature`,
+  `license_seats` or `license_cases`. Reading, integrity verification, audit, custody, account administration and licence
+  installation are never blocked. Refusals are audited (`license_denied`). Details: docs/LICENSING.md.

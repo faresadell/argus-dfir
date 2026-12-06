@@ -1,0 +1,21 @@
+id: linux_persistence
+version: "1"
+title: Linux accounts and persistence locations
+platform: linux
+description: Account and group lists, cron tables and systemd unit files, used to look for added accounts and scheduled or service persistence.
+requires_approval: false
+max_files: 2000
+max_file_bytes: 1048576
+max_total_bytes: 104857600
+limitations: /etc/shadow (password hashes) is deliberately NOT collected. Persistence in shell profiles, ld.so.preload, PAM modules or kernel modules is outside this profile.
+items:
+  - {glob: /etc/passwd, description: local accounts}
+  - {glob: /etc/group, description: local groups}
+  - {glob: /etc/sudoers, description: sudo policy}
+  - {glob: /etc/sudoers.d/*, description: sudo policy fragments}
+  - {glob: /etc/crontab, description: system crontab}
+  - {glob: /etc/cron.d/*, description: cron fragments}
+  - {glob: /var/spool/cron/crontabs/*, description: user crontabs (Debian/Ubuntu)}
+  - {glob: /var/spool/cron/*, description: user crontabs (RHEL/Fedora)}
+  - {glob: /etc/systemd/system/*.service, description: locally installed system services}
+  - {glob: /etc/systemd/system/*.timer, description: locally installed timers}

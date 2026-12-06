@@ -16,8 +16,8 @@ from .errors import AuthenticationError, ConfigError
 
 class DevIdentityAuthenticator:
     def __init__(self, users: list[dict], env: str = "development") -> None:
-        if env == "production":
-            raise ConfigError("the development identity authenticator is refused when ARGUS_ENV=production")
+        if env != "development":
+            raise ConfigError(f"the development identity authenticator is refused when ARGUS_ENV={env}")
         self._users: dict[str, dict] = {}
         for u in users:
             name = u["username"]

@@ -157,6 +157,45 @@ class CliAuth(unittest.TestCase):
                               "--role", "examiner", session=root)
         self.assertEqual(rc, 5)  # no self-demotion/escalation
 
+    def test_support_bundle_admin_only_and_without_secrets(self):
+        self.setup_users()
+        rc, out, err = self.cli("support-bundle", session=self.sess("alice"))
+        self.assertEqual(rc, 5, err)                      # examiners are refused (authorization error)
+        self.assertIn("support.bundle", err)
+        rc, out, err = self.cli("support-bundle", session=self.sess("root.admin"))
+        self.assertEqual(rc, 0, err)
+        doc = json.loads(out)
+        self.assertEqual(doc["bundle"]["format"], "argus-support-bundle/1")
+        self.assertEqual(doc["bundle"]["usage"]["accounts"]["by_role"], {"admin": 1, "examiner": 2})
+        token = self.sess("root.admin").read_text().strip()
+        for value in ("alice", "bob", "root.admin", PW, token, str(self.tmp)):
+            self.assertNotIn(value, out)
+
+    def test_case_export_writes_a_verifiable_bundle(self):
+        from argus_core import export as X
+        self.setup_users()
+        key = self.tmp / "export.pem"
+        fp = X.keygen(str(key))
+        rc, out, err = self.cli("case-create", "--name", "exported", session=self.sess("alice"))
+        self.assertEqual(rc, 0, err)
+        case = json.loads(out)["id"]
+        rc, out, err = self.cli("case-export", "--case", case, "--out", str(self.tmp / "b.zip"), session=self.sess("alice"))
+        self.assertNotEqual(rc, 0)                         # no key configured: refused, nothing written
+        self.assertFalse((self.tmp / "b.zip").exists())
+        env = {"ARGUS_EXPORT_SIGNING_KEY_FILE": str(key)}
+        rc, out, err = self.cli("case-export", "--case", case, "--out", str(self.tmp / "b.zip"), session=self.sess("alice"), env=env)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["fingerprint_sha256"], fp)
+        self.assertEqual(stat.S_IMODE(os.stat(self.tmp / "b.zip").st_mode), 0o600)
+        self.assertTrue(X.verify((self.tmp / "b.zip").read_bytes(), expected_fingerprint=fp)["ok"])
+        rc, out, err = self.cli("case-export", "--case", case, "--out", str(self.tmp / "b.zip"), session=self.sess("alice"), env=env)
+        self.assertNotEqual(rc, 0)                         # never overwrites
+        rc, out, err = self.cli("case-export", "--case", case, "--out", str(self.tmp / "c.zip"), session=self.sess("bob"), env=env)
+        self.assertNotEqual(rc, 0)                         # not a member
+        p = subprocess.run([sys.executable, "-P", "-m", "argus_core.export", "verify", str(self.tmp / "b.zip"), "--fingerprint", fp],
+                           capture_output=True, text=True, env={**self.base})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_passwd_flow(self):
         self.setup_users()
         a = self.sess("alice")
@@ -225,3 +264,36 @@ class CliAuth(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CliSecondFactor(unittest.TestCase):
+    setUp, cli, sess, bootstrap, login = CliAuth.setUp, CliAuth.cli, CliAuth.sess, CliAuth.bootstrap, CliAuth.login
+
+    def test_login_with_a_second_factor(self):
+        key = self.tmp / "mfa.key"
+        key.write_text(os.urandom(32).hex() + "\n")
+        os.chmod(key, 0o600)
+        self.base["ARGUS_MFA_KEY_FILE"] = str(key)
+        info = self.bootstrap()
+        sys.path.insert(0, str(CORE))
+        from datetime import datetime, timezone
+        from argus_core import mfa as M
+        from argus_core.service import EvidenceService
+        from argus_core.session_auth import PasswordSessionAuthenticator
+        from argus_core.passwords import Argon2idHasher, Argon2Params
+        box = M.SecretBox.from_file(str(key))
+        hasher = Argon2idHasher(Argon2Params(64, 1, 1), production=False)
+        svc = EvidenceService.open(self.data, lambda r: PasswordSessionAuthenticator(r, hasher=hasher, mfa_box=box), inprocess_analysis=False)
+        auth = svc.authenticator
+        p = auth.login("root.admin", PW).principal
+        secret = auth.mfa_enroll(p, PW)["secret"]
+        auth.mfa_activate(p, M.totp(secret, datetime.now(timezone.utc).timestamp()))
+        rc, out, err = self.login("root.admin", PW)                      # stdin is a pipe, no ARGUS_OTP
+        self.assertNotEqual(rc, 0)
+        self.assertIn("second factor", err + out)
+        later = datetime.now(timezone.utc).timestamp() + 30                 # the activation step is spent
+        rc, out, err = self.cli("login", "--username", "root.admin", stdin=PW + "\n", session=self.sess("root.admin"),
+                                env={"ARGUS_OTP": M.totp(secret, later)})
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["username"], "root.admin")
+        self.assertEqual(info["username"], "root.admin")

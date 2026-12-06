@@ -1,0 +1,19 @@
+id: cloud_privilege_grant
+version: "1"
+title: Cloud privilege, credential or role grant
+hypothesis: An attacker granted themselves or a new identity privileges or long-lived credentials for persistence.
+attack: [T1098]
+requires:
+  - {source: event, type: cloud.privilege_change}
+query:
+  source: event
+  type: cloud.privilege_change
+  all:
+    - {field: data.outcome, op: ne, value: failure}
+false_positives: Normal identity administration and provisioning automation. Compare against change tickets and the expected administrators.
+next_steps: Review who made the change, from which address, what the new identity or credential then did, and whether the grant is still in place.
+validation:
+  positive:
+    - {fields: {kind: cloud.privilege_change, data: {action: AttachUserPolicy, outcome: success, target: backup-svc}}}
+  negative:
+    - {fields: {kind: cloud.privilege_change, data: {action: AttachUserPolicy, outcome: failure}}}

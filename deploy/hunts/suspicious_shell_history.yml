@@ -1,0 +1,19 @@
+id: suspicious_shell_history
+version: "1"
+title: Suspicious commands in shell history
+hypothesis: An actor ran download, reconnaissance or clean-up commands from an interactive shell.
+attack: [T1059.004]
+requires:
+  - {source: finding, type: "history_*"}
+query:
+  source: finding
+  type: "history_*"
+  all:
+    - {field: severity, op: in, value: [high, medium]}
+false_positives: Administrators and developers use the same tools; history can be edited.
+next_steps: Read the cited lines, correlate with logons and network activity at the same time.
+validation:
+  positive:
+    - {type: history_download, fields: {severity: high}}
+  negative:
+    - {type: history_listing, fields: {severity: low}}

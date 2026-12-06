@@ -17,8 +17,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import licensing
+from .authz_gate import requires  # noqa: F401  (re-exported: service.requires)
+from .service_incident import IncidentServiceMixin
+from .service_retention import RetentionServiceMixin
+from .service_hunt import HuntServiceMixin
+from .service_fleet import FleetServiceMixin
+from .service_identity import IdentityServiceMixin
+from .service_support import SupportServiceMixin
+from .service_export import ExportServiceMixin
 from .anchors import AnchorLog, analyze as analyze_anchors
-from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
+from .auth import NON_SEAT_ROLES, Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
 from .analysis import AdapterRegistry, default_registry, identify, run_isolated
 from .analysis.filetype import KIND_EXT
@@ -43,22 +52,6 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
-def requires(permission: Permission, target_kind: Optional[str] = None, target_arg: Optional[str] = None):
-    """Deny-by-default gate. The wrapped method's first argument after self MUST be the Principal.
-    Authentication state and permission are checked before the body runs; denials by an authenticated
-    principal are written to the audit chain."""
-    def deco(fn):
-        sig = inspect.signature(fn)
-
-        @functools.wraps(fn)
-        def wrapper(self, principal, *args, **kwargs):
-            bound = sig.bind(self, principal, *args, **kwargs)
-            target = bound.arguments.get(target_arg) if target_arg else None
-            self._authorize(principal, permission, target_kind, target)
-            return fn(self, principal, *args, **kwargs)
-        wrapper.__required_permission__ = permission
-        return wrapper
-    return deco
 
 
 log = logging.getLogger("argus.service")
@@ -74,14 +67,16 @@ def sanitize_filename(name: str) -> str:
 _DERIVED_LOCK = threading.Lock()
 
 
-class EvidenceService:
+class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMixin, FleetServiceMixin, IdentityServiceMixin,
+                      SupportServiceMixin, ExportServiceMixin):
     def __init__(self, repo: EvidenceRepository, store: EvidenceStore, anchors: AnchorLog,
                  authenticator: Authenticator, *, clock: Callable[[], str] = utc_now, chunk_size: int = CHUNK,
                  max_bytes: int = DEFAULT_MAX_BYTES, registry: Optional[AdapterRegistry] = None,
                  work_dir: Optional[str] = None, inprocess_analysis: bool = True, max_queued_jobs: int = 50,
                  job_max_attempts: int = 3, worker_report_ttl_s: int = 180,
                  max_pending_graph: int = 20, engine_agents=None, engine_tools=None, max_pending_engine: int = 50,
-                 engine_adapter_mode: Optional[str] = None) -> None:
+                 engine_adapter_mode: Optional[str] = None, license_keys: Optional[dict] = None,
+                 license_required: bool = False, retention_days: Optional[int] = None) -> None:
         if not isinstance(authenticator, Authenticator):
             raise AuthenticationError("an Authenticator is required (there is no anonymous mode)")
         self.repo, self.store, self.anchors, self.authenticator = repo, store, anchors, authenticator
@@ -92,6 +87,12 @@ class EvidenceService:
         self.job_max_attempts, self.worker_report_ttl_s = job_max_attempts, worker_report_ttl_s
         self.max_pending_graph = max_pending_graph
         self.max_pending_engine = max_pending_engine
+        # Licensing (licensing.py): verifying keys and whether a licence is mandatory (production). Enforced in _authorize.
+        self.license_keys = dict(license_keys or {})
+        self.license_required = bool(license_required)
+        if retention_days is not None and (isinstance(retention_days, bool) or not isinstance(retention_days, int) or not 1 <= retention_days <= 36500):
+            raise ValidationError("retention_days must be 1..36500 or None")
+        self.retention_days = retention_days      # None: disposal is disabled (service_retention.py)
         if engine_adapter_mode not in (None, "worker", "inprocess", "disabled"):
             raise ValidationError("engine_adapter_mode must be worker, inprocess or disabled")
         # How engine analysis tools execute: through the durable worker queue (API deployments), in this process (CLI/dev) or not at all (policy).
@@ -119,10 +120,17 @@ class EvidenceService:
             from .repository_pg import PostgresRepository  # lazy: needs psycopg
             repo = PostgresRepository(cfg.database_url)
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
-        return cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
+        kw.setdefault("license_keys", licensing.trusted_keys(cfg.license_keys_file))
+        kw.setdefault("license_required", cfg.env != "development")
+        kw.setdefault("retention_days", cfg.retention_days)
+        svc = cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
+        if cfg.export_key_file:
+            from .export import ExportSigner
+            svc.export_signer = ExportSigner.from_file(cfg.export_key_file)   # ConfigError (fail closed) if unreadable or too open
+        return svc
 
     _SCOPED = ("case", "evidence", "run", "finding", "report", "job", "graph_request", "artifact", "entity", "relationship",
-               "engine_request", "engine_task")
+               "engine_request", "engine_task", "incident", "incident_task", "hunt", "ioc_set", "hunt_run", "collection")
 
     def _case_of(self, kind: str, target: str) -> str:
         r = self.repo
@@ -150,6 +158,18 @@ class EvidenceService:
             return r.get_entity(target).case_id
         if kind == "relationship":
             return r.get_relationship(target).case_id
+        if kind == "incident":
+            return r.get_incident_row(target)["case_id"]
+        if kind == "incident_task":
+            return r.get_incident_row(r.get_incident_task_row(target)["incident_id"])["case_id"]
+        if kind == "hunt":
+            return r.get_hunt_row(target)["case_id"]
+        if kind == "ioc_set":
+            return r.get_ioc_set_row(target)["case_id"]
+        if kind == "hunt_run":
+            return r.get_hunt_run_row(target)["case_id"]
+        if kind == "collection":
+            return r.get_collection_job_row(target)["case_id"]
         raise ValidationError(f"unknown target kind {kind!r}")
 
     def _deny(self, principal, permission: Permission, target_kind, target, reason: str) -> None:
@@ -179,6 +199,70 @@ class EvidenceService:
                 self._deny(principal, permission, target_kind, target, "unknown_or_no_access")
             if not self.repo.has_case_access(case_id, principal.actor_id):
                 self._deny(principal, permission, target_kind, target, "unknown_or_no_access")
+        self._license_gate(principal, permission, target_kind, target)
+
+    # ---- licensing (licensing.py; docs/LICENSING.md) ---------------------------------------------------------------
+    def license_state(self) -> dict:
+        """Current licence state from the newest installed document. A stored document that no longer verifies (key removed, tampered row)
+        yields state `invalid`, which is read-only: it never falls back to development mode."""
+        row = self.repo.latest_license()
+        lic, err = None, None
+        if row is not None:
+            try:
+                lic = licensing.verify(row["document"], self.license_keys)
+            except ValidationError as e:
+                err = f"installed licence does not verify: {e}"
+        st = licensing.evaluate(lic, now=self.clock(), newest_audit_at=self.repo.newest_audit_at(), production=self.license_required,
+                                error=err)
+        if row is not None:
+            st["installed_at"], st["installed_by"], st["document_sha256"] = row["installed_at"], row["installed_by"], row["document_sha256"]
+        return st
+
+    def _license_gate(self, principal, permission: Permission, target_kind, target) -> None:
+        if permission.value not in licensing.WRITE_PERMISSIONS:
+            return
+        st = self.license_state()
+        try:
+            licensing.check(st, permission.value)
+        except licensing.LicenseError as e:
+            self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "license_denied", target_kind or "-", target or "-",
+                                                {"permission": permission.value, "state": st["state"], "code": e.code}))
+            raise
+
+    def _seats_in_use(self) -> int:
+        return sum(1 for u in self.repo.list_users() if not u.disabled and any(r not in NON_SEAT_ROLES for r in u.roles))
+
+    def _check_seat(self, extra: int = 1) -> None:
+        st = self.license_state()
+        lic = st.get("license")
+        if st["state"] == "development" or not lic or lic.get("seats") is None:
+            return
+        if self._seats_in_use() + extra > lic["seats"]:
+            raise licensing.LicenseError(f"seat limit reached ({lic['seats']} examiner seat(s) licensed); existing accounts are unaffected",
+                                         code="license_seats")
+
+    @requires(Permission.SELF_SERVICE)
+    def license_status(self, principal: Principal) -> dict:
+        st = self.license_state()
+        lic = st.get("license") or {}
+        st["usage"] = {"seats_used": self._seats_in_use(), "seats_licensed": lic.get("seats"), "cases": self.repo.count_cases(),
+                       "max_cases": lic.get("max_cases")}
+        return st
+
+    @requires(Permission.LICENSE_MANAGE)
+    def install_license(self, principal: Principal, document: str) -> dict:
+        """Verify and record a licence. An expired or not-yet-valid licence is refused here (installing it could only reduce access);
+        a valid one becomes current at once."""
+        if not isinstance(document, str):
+            raise ValidationError("licence document must be text")
+        lic = licensing.verify(document, self.license_keys)
+        st = licensing.evaluate(lic, now=self.clock(), newest_audit_at=self.repo.newest_audit_at(), production=True)
+        if st["state"] != "active":
+            raise ValidationError(f"licence not installed: {st['reason']}")
+        self._anchor(self.repo.record_license_install(license_id=lic.license_id, document=document, actor=principal.actor_id, at=self.clock(),
+                                                      details={"plan": lic.plan, "customer": lic.customer, "not_after": lic.not_after.isoformat(),
+                                                               "key_id": lic.key_id}))
+        return self.license_status(principal)
 
     def _anchor(self, appended: Appended) -> None:
         """Write the external anchor lines for entries that are ALREADY committed. Phase 18: an OSError here (full disk, permissions, anchor medium
@@ -216,6 +300,9 @@ class EvidenceService:
         actor = principal.actor_id
         if not isinstance(name, str) or not name.strip():
             raise ValidationError("case name required")
+        lic = self.license_state().get("license")
+        if lic and lic.get("max_cases") is not None and self.repo.count_cases() >= lic["max_cases"]:
+            raise licensing.LicenseError(f"case limit reached ({lic['max_cases']} cases licensed)", code="license_cases")
         case = Case(str(uuid.uuid4()), name.strip(), description, actor, self.clock())
         self._anchor(self.repo.create_case(case))
         return case
@@ -261,6 +348,8 @@ class EvidenceService:
                    declared_sha256: Optional[str] = None, declared_size: Optional[int] = None,
                    max_bytes: Optional[int] = None) -> EvidenceRecord:
         self.repo.get_case(case_id)  # NotFoundError if unknown
+        if case_id in self.repo.disposed_case_ids():
+            raise ValidationError("the evidence of this case was disposed of under the retention policy; no new evidence is accepted")
         if original_filename is None:
             original_filename = os.path.basename(os.fspath(source)) if not hasattr(source, "read") else "unnamed"
         filename = sanitize_filename(original_filename)
@@ -354,6 +443,7 @@ class EvidenceService:
         if context not in CONTEXTS:
             raise ValidationError(f"context must be one of {CONTEXTS}")
         rec = self.repo.get_evidence(evidence_id)
+        self._refuse_if_disposed(actor, evidence_id)       # disposed bytes are gone by design: not an integrity failure, never a quarantine
         computed, detail = None, ""
         try:
             path = self.store.path_for(rec.storage_relpath)
@@ -366,7 +456,8 @@ class EvidenceService:
                     result = "match"
                 else:
                     result = "mismatch"
-                    detail = f"size {digests.size} vs recorded {rec.size_bytes}"
+                    detail = ("SHA-256 differs from the recorded hash; size unchanged" if digests.size == rec.size_bytes
+                              else f"size {digests.size} vs recorded {rec.size_bytes}")
         except (OSError, ValidationError) as e:
             result, detail = "error", f"{type(e).__name__}: {e}"
         quarantine = result in ("mismatch", "missing")
@@ -387,6 +478,7 @@ class EvidenceService:
         else:
             actor_user = actor
         self._actor_may(actor_user, Permission.EVIDENCE_OPEN, rec.case_id)
+        self._refuse_if_disposed(actor, evidence_id)
         if rec.state != "available":
             raise EvidenceIntegrityError(f"evidence is {rec.state}; it is not read")
         path = self.store.path_for(rec.storage_relpath)
@@ -610,6 +702,13 @@ class EvidenceService:
             self._deny(principal, Permission.CASE_ACCESS_MANAGE, "case", case_id, "not_case_owner")
         if action == "revoke" and subject == case.created_by:
             raise ValidationError("the case creator's access cannot be revoked")
+        if action == "grant":
+            try:
+                target_user = self.repo.get_user(_ident_subject(subject_id))
+            except NotFoundError:   # ids outside the account store (development identities) carry no stored role
+                target_user = None
+            if target_user is not None and "service" in target_user.roles:
+                raise ValidationError("a service account cannot be given case access")
         self._anchor(self.repo.record_case_access(case_id=case_id, subject=subject, action=action,
                                                   by_actor=principal.actor_id, at=self.clock()))
 
@@ -1339,18 +1438,21 @@ class EvidenceService:
         return a
 
     @staticmethod
-    def _public_user(u) -> dict:  # the credential verifier never leaves the repository
+    def _public_user(u, mfa: str = "none") -> dict:  # the credential verifier never leaves the repository
         return {"subject_id": u.subject_id, "username": u.username, "roles": list(u.roles),
-                "disabled": u.disabled, "created_at": u.created_at}
+                "disabled": u.disabled, "created_at": u.created_at, "mfa": mfa}
 
     @requires(Permission.USER_MANAGE, "user")
     def create_user(self, principal: Principal, username: str, password: str, role: str) -> dict:
+        if role not in NON_SEAT_ROLES:
+            self._check_seat()
         return self._public_user(self._accounts().create_user(principal.actor_id, username, password, [role]))
 
     @requires(Permission.USER_MANAGE, "user")
     def list_users(self, principal: Principal) -> list[dict]:
         self._accounts()
-        return [self._public_user(u) for u in self.repo.list_users()]
+        mfa = self.repo.mfa_statuses()
+        return [self._public_user(u, mfa.get(u.subject_id, "none")) for u in self.repo.list_users()]
 
     def _not_self(self, principal: Principal, subject_id: str, why: str) -> None:
         if subject_id == principal.subject_id:
@@ -1359,11 +1461,18 @@ class EvidenceService:
     @requires(Permission.USER_MANAGE, "user", "subject_id")
     def set_user_role(self, principal: Principal, subject_id: str, role: str) -> None:
         self._not_self(principal, subject_id, "cannot_change_own_role")
+        u = self.repo.get_user(subject_id)
+        if role not in NON_SEAT_ROLES and not u.disabled and all(r in NON_SEAT_ROLES for r in u.roles):
+            self._check_seat()
         self._accounts().set_roles(principal.actor_id, subject_id, [role])
 
     @requires(Permission.USER_MANAGE, "user", "subject_id")
     def set_user_disabled(self, principal: Principal, subject_id: str, disabled: bool) -> None:
         self._not_self(principal, subject_id, "cannot_disable_self")
+        if not disabled:
+            u = self.repo.get_user(subject_id)
+            if u.disabled and any(r not in NON_SEAT_ROLES for r in u.roles):
+                self._check_seat()
         self._accounts().set_disabled(principal.actor_id, subject_id, bool(disabled))
 
     @requires(Permission.USER_MANAGE, "user", "subject_id")

@@ -1,0 +1,22 @@
+id: cloud_signin_no_mfa
+version: "1"
+title: Cloud or identity-provider sign-in without MFA
+hypothesis: An account signed in with a single factor, which a stolen password alone would allow.
+attack: [T1078.004]
+requires:
+  - {source: event, type: cloud.signin}
+query:
+  source: event
+  type: cloud.signin
+  all:
+    - {field: data.outcome, op: eq, value: success}
+    - {field: data.mfa, op: eq, value: false}
+false_positives: Accounts exempt from MFA by policy (break-glass, service accounts), trusted-location exemptions, and sign-ins where MFA was satisfied earlier in the session.
+next_steps: Check whether the account should require MFA, where the sign-in came from, and what the session did next.
+validation:
+  positive:
+    - {fields: {kind: cloud.signin, data: {outcome: success, mfa: false, actor: dave@contoso.test}}}
+  negative:
+    - {fields: {kind: cloud.signin, data: {outcome: success, mfa: true}}}
+    - {fields: {kind: cloud.signin, data: {outcome: failure, mfa: false}}}
+    - {fields: {kind: cloud.signin, data: {outcome: success}}}

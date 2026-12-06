@@ -1,0 +1,16 @@
+id: linux_shell_history
+version: "1"
+title: Linux shell history
+platform: linux
+description: Bash and zsh history of root and of users under /home.
+requires_approval: true
+privacy_note: Shell history can contain personal data and secrets typed on the command line. A second examiner must approve each collection.
+max_files: 500
+max_file_bytes: 16777216
+max_total_bytes: 268435456
+limitations: History is written when a shell exits and can be disabled or edited by the user; absence of a command is not evidence it was not run.
+items:
+  - {glob: /root/.bash_history, description: root bash history}
+  - {glob: /root/.zsh_history, description: root zsh history}
+  - {glob: /home/*/.bash_history, description: user bash history}
+  - {glob: /home/*/.zsh_history, description: user zsh history}

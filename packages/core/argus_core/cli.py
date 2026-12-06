@@ -67,10 +67,14 @@ def _auth_factory(settings: AuthSettings, env: str):
     """Returns factory(repo) -> Authenticator for the configured mode (fail closed when nothing is configured)."""
     if settings.mode == "session":
         hasher = Argon2idHasher(Argon2Params(settings.argon2_memory_kib, settings.argon2_iterations,
-                                             settings.argon2_lanes), production=(env == "production"))
+                                             settings.argon2_lanes), production=(env != "development"))
+        box = None
+        if settings.mfa_key_file:
+            from .mfa import SecretBox
+            box = SecretBox.from_file(settings.mfa_key_file)     # ConfigError (fail closed) if unreadable, too open or malformed
         return lambda repo: PasswordSessionAuthenticator(repo, hasher=hasher, session_ttl_s=settings.session_ttl_s,
                                                          max_failures=settings.max_failures,
-                                                         lockout_s=settings.lockout_s)
+                                                         lockout_s=settings.lockout_s, mfa_box=box)
     if settings.mode == "dev":
         path = os.environ.get("ARGUS_DEV_IDENTITIES_FILE")
         if not path:
@@ -180,9 +184,9 @@ def main(argv=None) -> int:
     sub.add_parser("logout", parents=[common]); sub.add_parser("whoami", parents=[common])
     sub.add_parser("passwd", parents=[common]); sub.add_parser("users", parents=[common])
     uc = sub.add_parser("user-create", parents=[common]); uc.add_argument("--username", required=True)
-    uc.add_argument("--role", required=True, choices=["examiner", "admin"])
+    uc.add_argument("--role", required=True, choices=["examiner", "admin", "service"])
     ur = sub.add_parser("user-role", parents=[common]); ur.add_argument("--subject", required=True)
-    ur.add_argument("--role", required=True, choices=["examiner", "admin"])
+    ur.add_argument("--role", required=True, choices=["examiner", "admin", "service"])
     for name in ("user-disable", "user-enable", "user-revoke-sessions", "user-reset-password"):
         x = sub.add_parser(name, parents=[common]); x.add_argument("--subject", required=True)
     c = sub.add_parser("case-create", parents=[common]); c.add_argument("--name", required=True)
@@ -218,6 +222,9 @@ def main(argv=None) -> int:
     rp = sub.add_parser("report", parents=[common]); rp.add_argument("--case", required=True)
     rp.add_argument("--out", required=True, help="directory to write the report file(s) into")
     rp.add_argument("--format", choices=["json", "pdf", "both"], default="both")
+    ce = sub.add_parser("case-export", parents=[common], help="signed export bundle of a case's records (ZIP; no evidence bytes)")
+    ce.add_argument("--case", required=True); ce.add_argument("--out", required=True, help="file to create (never overwritten)")
+    sub.add_parser("support-bundle", parents=[common], help="diagnostics without evidence, case content or secrets (admin); JSON on stdout")
     # `engine-submit` / `engine-status` are HTTP-API clients that live in the standalone `argus-client` package (argus_core has no network stack);
     # they are handed over BEFORE the database or the service is touched. Install it with `pip install packages/client` (docs/spec/ENGINE.md).
     a = p.parse_args(argv)
@@ -238,6 +245,9 @@ def main(argv=None) -> int:
             principal = auth0.authenticate({"username": getattr(a, "as_user", None) or ""})
             factory = lambda repo: auth0  # noqa: E731
         svc = EvidenceService.open(a.data_dir, factory) if cfg is None else EvidenceService.from_config(cfg, factory)
+        if cfg is None and os.environ.get("ARGUS_EXPORT_SIGNING_KEY_FILE"):   # --data-dir mode: from_config is not used
+            from .export import ExportSigner
+            svc.export_signer = ExportSigner.from_file(os.environ["ARGUS_EXPORT_SIGNING_KEY_FILE"])
         auth = svc.authenticator
         if a.cmd in ACCOUNT_CMDS and not isinstance(auth, PasswordSessionAuthenticator) \
                 and a.cmd not in ("whoami",):
@@ -247,7 +257,14 @@ def main(argv=None) -> int:
             _out({"subject_id": u.subject_id, "username": u.username, "roles": list(u.roles)})
             return 0
         if a.cmd == "login":
-            r = auth.login(a.username, _secret("password"))
+            from .session_auth import SecondFactorRequired
+            pw = _secret("password")
+            try:   # second factor: ARGUS_OTP (a code or recovery code), or a no-echo prompt on a terminal
+                r = auth.login(a.username, pw, os.environ.get("ARGUS_OTP") or None)
+            except SecondFactorRequired:
+                if not sys.stdin.isatty():
+                    raise AuthenticationError("this account needs a second factor: set ARGUS_OTP or run on a terminal") from None
+                r = auth.login(a.username, pw, getpass.getpass("authenticator code: ").strip())
             _out({"session_file": _write_token(r.token), "expires_at": r.expires_at,
                   "username": r.principal.username, "roles": sorted(x.value for x in r.principal.roles)})
             return 0
@@ -343,6 +360,14 @@ def main(argv=None) -> int:
         elif a.cmd == "findings":
             _out([{"finding": dataclasses.asdict(x["finding"]), "status": x["status"],
                    "reviews": [dataclasses.asdict(r) for r in x["reviews"]]} for x in svc.list_findings(principal, a.case)])
+        elif a.cmd == "case-export":
+            res = svc.export_case(principal, a.case)
+            fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(res["bundle"])
+            _out({"file": os.path.abspath(a.out), "manifest_sha256": res["manifest_sha256"], "fingerprint_sha256": res["fingerprint_sha256"]})
+        elif a.cmd == "support-bundle":
+            _out(svc.support_bundle(principal))
         elif a.cmd == "report":
             rec = svc.generate_report(principal, a.case)
             out_dir = os.path.abspath(a.out)

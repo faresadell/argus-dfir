@@ -3,6 +3,7 @@ through an allowlist model. No authorization decision is made here: the service 
 integrity gates, audit). The table also drives routing, rate-limit classes and the OpenAPI document."""
 from __future__ import annotations
 
+import hashlib as _hashlib
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -10,6 +11,7 @@ from typing import Any, Callable, Optional
 from starlette.responses import Response
 
 from argus_core.auth import Permission
+from argus_core.graph.view import EPISTEMIC, membership_epistemic
 from argus_core.errors import AuthenticationError, AuthorizationError, ValidationError
 
 from . import schemas as S
@@ -30,6 +32,7 @@ class Ctx:
     body: Any = None              # validated request model
     upload_path: Optional[str] = None
     client_ip: str = "unknown"
+    endpoint: Any = None          # the authenticated endpoint (agent routes only)
 
     @property
     def svc(self):
@@ -55,6 +58,7 @@ class Endpoint:
     precheck: Optional[tuple] = None           # (Permission, kind, path-param) checked BEFORE reading a body/queueing
     description: str = ""
     download: Optional[dict] = None
+    agent: bool = False                        # authenticated by an endpoint credential (aep_...), never by a user session
 
 
 def _list(model, items):
@@ -63,6 +67,189 @@ def _list(model, items):
 
 def _one(model, item):
     return model.model_validate(item).model_dump(mode="json")
+
+
+# ---- threat hunting -------------------------------------------------------------------------------------------------------------
+def h_hunt_library(c: Ctx):
+    return _list(S.LibraryHuntOut, c.svc.hunt_library(c.principal))
+
+
+def h_ioc_set_import(c: Ctx):
+    b = c.body
+    return _one(S.IocSetOut, c.svc.import_ioc_set(c.principal, c.params["case_id"], b.name, b.format, b.content))
+
+
+def h_ioc_sets(c: Ctx):
+    return _list(S.IocSetOut, c.svc.list_ioc_sets(c.principal, c.params["case_id"]))
+
+
+def h_ioc_set_get(c: Ctx):
+    return _one(S.IocSetOut, c.svc.get_ioc_set(c.principal, c.params["set_id"]))
+
+
+def h_hunt_create(c: Ctx):
+    b = c.body
+    return _one(S.HuntOut, c.svc.create_hunt(c.principal, c.params["case_id"], b.title, b.kind, b.hypothesis, library_id=b.library_id,
+                                             query=b.query, ioc_set_id=b.ioc_set_id, attack=b.attack))
+
+
+def h_hunts_case(c: Ctx):
+    return _list(S.HuntOut, c.svc.list_case_hunts(c.principal, c.params["case_id"]))
+
+
+def h_hunts_mine(c: Ctx):
+    return _list(S.HuntOut, c.svc.list_my_hunts(c.principal))
+
+
+def h_hunt_get(c: Ctx):
+    return _one(S.HuntOut, c.svc.get_hunt(c.principal, c.params["hunt_id"]))
+
+
+def h_hunt_run(c: Ctx):
+    return _one(S.HuntRunOut, c.svc.run_hunt(c.principal, c.params["hunt_id"]))
+
+
+def h_hunt_runs(c: Ctx):
+    return _list(S.HuntRunOut, c.svc.list_hunt_runs(c.principal, c.params["hunt_id"]))
+
+
+def h_hunt_run_get(c: Ctx):
+    return _one(S.HuntRunOut, c.svc.get_hunt_run(c.principal, c.params["run_id"]))
+
+
+def h_hunt_note(c: Ctx):
+    return _one(S.HuntOut, c.svc.add_hunt_note(c.principal, c.params["hunt_id"], c.body.text))
+
+
+def h_hunt_conclude(c: Ctx):
+    return _one(S.HuntOut, c.svc.conclude_hunt(c.principal, c.params["hunt_id"], c.body.conclusion, c.body.note))
+
+
+def h_hunt_reopen(c: Ctx):
+    return _one(S.HuntOut, c.svc.reopen_hunt(c.principal, c.params["hunt_id"], c.body.note))
+
+
+def h_hunt_escalate(c: Ctx):
+    b = c.body
+    return _one(S.HuntOut, c.svc.escalate_hunt(c.principal, c.params["hunt_id"], b.severity, b.priority, b.summary))
+
+
+def h_attack_coverage(c: Ctx):
+    return _one(S.AttackCoverageOut, c.svc.attack_coverage(c.principal, c.params["case_id"]))
+
+
+# ---- endpoints and governed collection ---------------------------------------------------------------------------------------------
+def h_collection_profiles(c: Ctx):
+    return _list(S.CollectionProfileOut, c.svc.collection_profiles(c.principal))
+
+
+def h_enroll_token_create(c: Ctx):
+    return _one(S.EnrollmentTokenOut, c.svc.create_enrollment_token(c.principal, c.body.label, c.body.ttl_hours))
+
+
+def h_enroll_tokens(c: Ctx):
+    return _list(S.EnrollmentTokenOut, c.svc.list_enrollment_tokens(c.principal))
+
+
+def h_enroll_token_revoke(c: Ctx):
+    return _one(S.EnrollmentTokenOut, c.svc.revoke_enrollment_token(c.principal, c.params["token_id"]))
+
+
+def h_endpoints(c: Ctx):
+    return _list(S.EndpointOut, c.svc.list_endpoints(c.principal))
+
+
+def h_endpoint_get(c: Ctx):
+    return _one(S.EndpointOut, c.svc.get_endpoint(c.principal, c.params["endpoint_id"]))
+
+
+def h_endpoint_revoke(c: Ctx):
+    return _one(S.EndpointOut, c.svc.revoke_endpoint(c.principal, c.params["endpoint_id"], c.body.reason))
+
+
+def h_collection_request(c: Ctx):
+    b = c.body
+    return _one(S.CollectionOut, c.svc.request_collection(c.principal, c.params["case_id"], b.endpoint_id, b.profile_id, b.reason))
+
+
+def h_collections_case(c: Ctx):
+    return _list(S.CollectionOut, c.svc.list_case_collections(c.principal, c.params["case_id"]))
+
+
+def h_collections_mine(c: Ctx):
+    return _list(S.CollectionOut, c.svc.list_my_collections(c.principal))
+
+
+def h_collection_get(c: Ctx):
+    return _one(S.CollectionOut, c.svc.get_collection(c.principal, c.params["job_id"]))
+
+
+def h_collection_decision(c: Ctx):
+    return _one(S.CollectionOut, c.svc.decide_collection(c.principal, c.params["job_id"], c.body.decision, c.body.note))
+
+
+def h_collection_cancel(c: Ctx):
+    return _one(S.CollectionOut, c.svc.cancel_collection(c.principal, c.params["job_id"], c.body.note))
+
+
+def h_agent_enroll(c: Ctx):
+    b = c.body
+    return _one(S.AgentEnrollOut, c.svc.enroll_endpoint(b.token, b.hostname, b.os, b.arch, b.agent_version))
+
+
+def h_agent_heartbeat(c: Ctx):
+    return _one(S.AgentHeartbeatOut, c.svc.endpoint_heartbeat(c.endpoint, c.body.agent_version, c.body.info))
+
+
+def h_agent_jobs(c: Ctx):
+    return _list(S.AgentJobOut, c.svc.endpoint_jobs(c.endpoint))
+
+
+def h_agent_upload(c: Ctx):
+    q = c.query
+    if not q.get("path"):
+        raise ApiError(422, "validation_error", "path is required")
+    return _one(S.AgentUploadOut, c.svc.endpoint_upload(c.endpoint, c.params["job_id"], q["path"], q.get("declared_sha256"), c.upload_path,
+                                                        mtime=q.get("mtime")))
+
+
+def h_agent_complete(c: Ctx):
+    m = c.body.model_dump(exclude_none=True)
+    return _one(S.AgentCompleteOut, c.svc.endpoint_complete(c.endpoint, c.params["job_id"], m))
+
+
+# ---- legal hold, retention, disposal ------------------------------------------------------------------------------------------------
+def h_retention(c: Ctx):
+    return _one(S.RetentionOverviewOut, c.svc.retention_overview(c.principal))
+
+
+def h_legal_hold_get(c: Ctx):
+    return _one(S.LegalHoldOut, c.svc.legal_hold(c.principal, c.params["case_id"]))
+
+
+def h_legal_hold_set(c: Ctx):
+    b = c.body
+    return _one(S.LegalHoldOut, c.svc.set_legal_hold(c.principal, c.params["case_id"], b.action, b.reason, b.matter_ref))
+
+
+def h_disposal_request(c: Ctx):
+    return _one(S.DisposalOut, c.svc.request_disposal(c.principal, c.params["case_id"], c.body.reason))
+
+
+def h_disposals(c: Ctx):
+    return _list(S.DisposalOut, c.svc.list_disposals(c.principal))
+
+
+def h_disposal_get(c: Ctx):
+    return _one(S.DisposalOut, c.svc.get_disposal(c.principal, c.params["request_id"]))
+
+
+def h_disposal_decision(c: Ctx):
+    return _one(S.DisposalOut, c.svc.decide_disposal(c.principal, c.params["request_id"], c.body.decision, c.body.note))
+
+
+def h_disposal_execute(c: Ctx):
+    return _one(S.DisposalOut, c.svc.execute_disposal(c.principal, c.params["request_id"]))
 
 
 # ---- health / meta ---------------------------------------------------------------------------------------------------
@@ -110,15 +297,78 @@ def h_login(c: Ctx):
         raise ApiError(429, "rate_limited", "too many attempts, slow down", {"Retry-After": str(retry)})
     if not c.api.login_slots.acquire(timeout=2):
         raise ApiError(503, "busy", "the server is busy, retry shortly", {"Retry-After": "2"})
+    from argus_core.session_auth import SecondFactorRequired
     try:
-        res = c.svc.authenticator.login(c.body.username, c.body.password)
+        res = c.svc.authenticator.login(c.body.username, c.body.password, c.body.otp)
+    except SecondFactorRequired:
+        raise ApiError(401, "mfa_required", "enter the code from your authenticator app or a recovery code")
     except (AuthenticationError, ValidationError):
         raise ApiError(401, "invalid_credentials", "invalid credentials")
     finally:
         c.api.login_slots.release()
+    return _login_out(res)
+
+
+def _login_out(res):
     return S.LoginOut(token=res.token, expires_at=res.expires_at,
                       user=S.UserOut(subject_id=res.principal.subject_id, username=res.principal.username,
                                      roles=sorted(r.value for r in res.principal.roles))).model_dump(mode="json")
+
+
+# ---- second factor and single sign-on (docs/MFA_SSO.md) ----------------------------------------------------------------------------
+def h_mfa_status(c: Ctx):
+    return _one(S.MfaStatusOut, c.svc.mfa_status(c.principal))
+
+
+def h_mfa_enroll(c: Ctx):
+    return S.MfaEnrollOut(**c.svc.mfa_enroll(c.principal, c.body.password)).model_dump(mode="json")
+
+
+def h_mfa_activate(c: Ctx):
+    return S.MfaActivateOut(**c.svc.mfa_activate(c.principal, c.body.code)).model_dump(mode="json")
+
+
+def h_mfa_disable(c: Ctx):
+    c.svc.mfa_disable(c.principal, c.body.password, c.body.code)
+
+
+def h_user_mfa_reset(c: Ctx):
+    c.svc.admin_mfa_reset(c.principal, c.params["subject_id"])
+
+
+def h_identities(c: Ctx):
+    return _list(S.ExternalIdentityOut, c.svc.list_external_identities(c.principal, c.params["subject_id"]))
+
+
+def h_identity_link(c: Ctx):
+    return _one(S.ExternalIdentityOut, c.svc.link_external_identity(c.principal, c.params["subject_id"], c.body.external_subject, c.body.issuer))
+
+
+def h_identity_unlink(c: Ctx):
+    c.svc.unlink_external_identity(c.principal, c.params["identity_id"])
+
+
+def h_oidc_config(c: Ctx):
+    return _one(S.OidcConfigOut, c.svc.oidc_public_config())
+
+
+def h_oidc_start(c: Ctx):
+    try:
+        return S.OidcStartOut(**c.svc.oidc_start()).model_dump(mode="json")
+    except AuthenticationError as e:
+        raise ApiError(502, "sso_unavailable", str(e))
+
+
+def h_oidc_callback(c: Ctx):
+    if not c.api.login_slots.acquire(timeout=2):
+        raise ApiError(503, "busy", "the server is busy, retry shortly", {"Retry-After": "2"})
+    try:
+        res = c.svc.oidc_finish(c.body.code, c.body.state)
+    except AuthenticationError as e:
+        raise ApiError(401, "sso_failed", str(e))
+    finally:
+        c.api.login_slots.release()
+    return _login_out(res)
 
 
 def h_logout(c: Ctx):
@@ -163,6 +413,98 @@ def h_user_reset(c: Ctx):
 
 
 # ---- cases ---------------------------------------------------------------------------------------------------------------
+def h_license(c: Ctx):
+    return _one(S.LicenseStatusOut, c.svc.license_status(c.principal))
+
+
+def h_license_install(c: Ctx):
+    return _one(S.LicenseStatusOut, c.svc.install_license(c.principal, c.body.document))
+
+
+def h_export_status(c: Ctx):
+    return _one(S.ExportStatusOut, c.svc.export_status())
+
+
+def h_case_export(c: Ctx):
+    out = c.svc.export_case(c.principal, c.params["case_id"])
+    return Response(content=out["bundle"], media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{out["filename"]}"',
+        "X-Manifest-SHA256": out["manifest_sha256"], "X-Signing-Key-Fingerprint": out["fingerprint_sha256"]})
+
+
+def h_support_bundle(c: Ctx):
+    return _one(S.SupportBundleOut, c.svc.support_bundle(c.principal))
+
+
+def h_playbooks(c: Ctx):
+    return _list(S.PlaybookOut, c.svc.list_playbooks(c.principal))
+
+
+def h_incidents_mine(c: Ctx):
+    return _list(S.IncidentOut, c.svc.list_my_incidents(c.principal))
+
+
+def h_incidents_case(c: Ctx):
+    return _list(S.IncidentOut, c.svc.list_case_incidents(c.principal, c.params["case_id"]))
+
+
+def h_incident_create(c: Ctx):
+    b = c.body
+    return _one(S.IncidentOut, c.svc.create_incident(c.principal, c.params["case_id"], b.title, b.category, b.severity, b.priority, b.summary,
+                                                     b.detected_at))
+
+
+def h_incident_get(c: Ctx):
+    return _one(S.IncidentOut, c.svc.get_incident(c.principal, c.params["incident_id"]))
+
+
+def h_incident_update(c: Ctx):
+    b = c.body
+    return _one(S.IncidentOut, c.svc.update_incident(c.principal, c.params["incident_id"], status=b.status, severity=b.severity,
+                                                     priority=b.priority, assignee=b.assignee, note=b.note))
+
+
+def h_incident_playbook(c: Ctx):
+    return _one(S.IncidentOut, c.svc.apply_playbook(c.principal, c.params["incident_id"], c.body.playbook_id))
+
+
+def h_incident_task_add(c: Ctx):
+    b = c.body
+    return _one(S.IncidentOut, c.svc.add_incident_task(c.principal, c.params["incident_id"], b.title, b.phase, b.kind, b.guidance))
+
+
+def h_incident_lesson(c: Ctx):
+    return _one(S.IncidentOut, c.svc.add_lesson(c.principal, c.params["incident_id"], c.body.kind, c.body.text))
+
+
+def h_incident_timeline(c: Ctx):
+    return _list(S.IncidentTimelineItemOut, c.svc.incident_timeline(c.principal, c.params["incident_id"]))
+
+
+def h_incident_report(c: Ctx):
+    fmt = c.query.get("format", "json")
+    if fmt not in ("json", "html"):
+        raise ValidationError("format must be json or html")
+    rep = c.svc.incident_report(c.principal, c.params["incident_id"])
+    if fmt == "json":
+        return rep
+    from argus_core.incidents import report_html
+    body = report_html(rep).encode("utf-8")
+    return Response(content=body, media_type="text/html; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="argus-incident-{c.params["incident_id"]}.html"',
+        "X-Report-SHA256": _hashlib.sha256(body).hexdigest()})
+
+
+def h_task_event(c: Ctx):
+    b = c.body
+    return _one(S.IncidentTaskOut, c.svc.update_incident_task(c.principal, c.params["task_id"], b.kind, status=b.status, note=b.note,
+                                                              link_kind=b.link_kind, link_id=b.link_id))
+
+
+def h_task_decision(c: Ctx):
+    return _one(S.IncidentTaskOut, c.svc.decide_incident_task(c.principal, c.params["task_id"], c.body.decision, c.body.note))
+
+
 def h_cases(c: Ctx):
     return _list(S.CaseStateOut, c.svc.list_case_states(c.principal))
 
@@ -458,12 +800,14 @@ def h_artifact_provenance(c: Ctx):
 
 def _mem_out(fr, m):
     d = S.MembershipOut.model_validate(m).model_dump(mode="json")
+    d["epistemic"] = membership_epistemic(m.rule_id)
     d["freshness"] = fr.membership(m)
     return d
 
 
 def _rel_out(fr, r):
     d = S.RelationshipOut.model_validate(r).model_dump(mode="json")
+    d["epistemic"] = EPISTEMIC[r.assurance]
     d["freshness"] = fr.relationship(r)
     return d
 
@@ -503,7 +847,7 @@ def h_relationship_get(c: Ctx):
     fr = _fr(c, r.case_id)
     return {"relationship": _rel_out(fr, r), "supports": [_art_out(fr, a) for a in d["supports"]],
             "independent_sources": d["independent_sources"], "source_observation_ids": d["source_observation_ids"],
-            "interpretation": d["interpretation"]}
+            "interpretation": d["interpretation"], "epistemic": d["epistemic"]}
 
 
 def _int_q(q: dict, name: str, default: int) -> int:
@@ -610,12 +954,146 @@ ENDPOINTS: list[Endpoint] = [
     # authentication
     E("POST", "/v1/auth/login", "login", "Log in; returns a bearer token (shown once)", "auth", h_login, auth=False,
       body=S.LoginIn, response=S.LoginOut, rate="login"),
+    E("GET", "/v1/auth/oidc/config", "oidc_config", "Whether single sign-on is configured, and the provider's display name", "auth", h_oidc_config,
+      auth=False, response=S.OidcConfigOut),
+    E("POST", "/v1/auth/oidc/start", "oidc_start", "Start an OpenID Connect sign-in; returns the provider URL to open", "auth", h_oidc_start,
+      auth=False, response=S.OidcStartOut, rate="login"),
+    E("POST", "/v1/auth/oidc/callback", "oidc_callback", "Finish an OpenID Connect sign-in with the provider's code and state", "auth",
+      h_oidc_callback, auth=False, body=S.OidcCallbackIn, response=S.LoginOut, rate="login"),
+    E("GET", "/v1/auth/mfa", "mfa_status", "Own second-factor status", "auth", h_mfa_status, response=S.MfaStatusOut),
+    E("POST", "/v1/auth/mfa/enroll", "mfa_enroll", "Start TOTP enrolment (needs the password); returns the secret once", "auth", h_mfa_enroll,
+      body=S.MfaEnrollIn, response=S.MfaEnrollOut, rate="sensitive"),
+    E("POST", "/v1/auth/mfa/activate", "mfa_activate", "Confirm enrolment with a code; returns recovery codes once and ends all sessions",
+      "auth", h_mfa_activate, body=S.MfaCodeIn, response=S.MfaActivateOut, rate="sensitive"),
+    E("POST", "/v1/auth/mfa/disable", "mfa_disable", "Remove own second factor (password and a code); ends all sessions", "auth",
+      h_mfa_disable, body=S.MfaDisableIn, status=204, rate="sensitive"),
     E("POST", "/v1/auth/logout", "logout", "Revoke the current session", "auth", h_logout, status=204),
     E("GET", "/v1/auth/session", "session", "Who am I (resolved server-side from the token)", "auth", h_session,
       response=S.UserOut),
     E("POST", "/v1/auth/password", "change_password", "Change own password; revokes all own sessions", "auth",
       h_password, body=S.PasswordChangeIn, status=204, rate="sensitive"),
     # accounts
+    E("GET", "/v1/license", "license_status", "Licence state, plan, entitlements and usage (verified offline; never phones home)", "license",
+      h_license, response=S.LicenseStatusOut),
+    E("POST", "/v1/license", "license_install", "Install a vendor-signed licence (admin); the signature is verified before it is recorded",
+      "license", h_license_install, body=S.LicenseInstallIn, response=S.LicenseStatusOut),
+    E("GET", "/v1/export/status", "export_status", "Whether signed case export is configured, and the signing key's fingerprint", "reports",
+      h_export_status, response=S.ExportStatusOut),
+    E("POST", "/v1/cases/{case_id}/export", "case_export", "Signed export bundle of a case's records (members; ZIP, no evidence bytes; audited)",
+      "reports", h_case_export, rate="sensitive", download={"application/zip": "Signed case export"}),
+    E("POST", "/v1/support-bundle", "support_bundle", "Diagnostics for the vendor without evidence, case content or secrets (admin; audited)",
+      "license", h_support_bundle, response=S.SupportBundleOut),
+    E("GET", "/v1/playbooks", "playbooks", "Incident response playbooks shipped with this build (reviewed data, with SHA-256)", "incidents", h_playbooks,
+      response=S.PlaybookOut, is_list=True),
+    E("GET", "/v1/incidents", "incidents_mine", "Incidents of every case the caller is a member of (response queue)", "incidents", h_incidents_mine,
+      response=S.IncidentOut, is_list=True),
+    E("POST", "/v1/cases/{case_id}/incidents", "incident_create", "Open an incident in a case", "incidents", h_incident_create,
+      body=S.IncidentCreateIn, status=201, response=S.IncidentOut),
+    E("GET", "/v1/cases/{case_id}/incidents", "incidents_case", "Incidents of a case", "incidents", h_incidents_case, response=S.IncidentOut, is_list=True),
+    E("GET", "/v1/incidents/{incident_id}", "incident_get", "An incident: current state, tasks, approvals, lessons and its append-only history",
+      "incidents", h_incident_get, response=S.IncidentOut),
+    E("POST", "/v1/incidents/{incident_id}/update", "incident_update", "Change status, severity, priority or assignee (appended; closing needs the review)",
+      "incidents", h_incident_update, body=S.IncidentUpdateIn, response=S.IncidentOut, rate="sensitive"),
+    E("POST", "/v1/incidents/{incident_id}/playbooks", "incident_playbook", "Apply a playbook: creates its response tasks in one transaction",
+      "incidents", h_incident_playbook, body=S.PlaybookApplyIn, response=S.IncidentOut),
+    E("POST", "/v1/incidents/{incident_id}/tasks", "incident_task_add", "Add a hand-made task (never an action on customer systems)",
+      "incidents", h_incident_task_add, body=S.IncidentTaskIn, response=S.IncidentOut),
+    E("POST", "/v1/incidents/{incident_id}/lessons", "incident_lesson", "Record a lesson learned or a follow-up (post-incident review)",
+      "incidents", h_incident_lesson, body=S.LessonIn, response=S.IncidentOut),
+    E("GET", "/v1/incidents/{incident_id}/timeline", "incident_timeline", "Response timeline in recording order (recorded times, not causation)",
+      "incidents", h_incident_timeline, response=S.IncidentTimelineItemOut, is_list=True),
+    E("GET", "/v1/incidents/{incident_id}/report", "incident_report", "Incident report built from recorded data (json or html)", "incidents",
+      h_incident_report, query=(("format", "json (default) or html"),), rate="sensitive"),
+    E("POST", "/v1/incident-tasks/{task_id}/events", "incident_task_event",
+      "Task progress: status, note, link (same-case records only), approval request, execution, verification", "incidents", h_task_event,
+      body=S.TaskEventIn, response=S.IncidentTaskOut, rate="sensitive"),
+    E("POST", "/v1/incident-tasks/{task_id}/decision", "incident_task_decision",
+      "Approve or reject an action (two-person rule: never the requester)", "incidents", h_task_decision, body=S.TaskDecisionIn,
+      response=S.IncidentTaskOut, rate="sensitive"),
+    E("GET", "/v1/hunt-library", "hunt_library", "Hunt library shipped with this build (validated hunts with ATT&CK ids and SHA-256)", "hunting",
+      h_hunt_library, response=S.LibraryHuntOut, is_list=True),
+    E("POST", "/v1/cases/{case_id}/ioc-sets", "ioc_set_import", "Import an IOC set (CSV, STIX 2.1 indicators, MISP event); unusable entries are listed",
+      "hunting", h_ioc_set_import, body=S.IocSetIn, status=201, response=S.IocSetOut, rate="sensitive"),
+    E("GET", "/v1/cases/{case_id}/ioc-sets", "ioc_sets", "IOC sets of a case", "hunting", h_ioc_sets, response=S.IocSetOut, is_list=True),
+    E("GET", "/v1/ioc-sets/{set_id}", "ioc_set_get", "An IOC set with its indicators and unsupported entries", "hunting", h_ioc_set_get,
+      response=S.IocSetOut),
+    E("POST", "/v1/cases/{case_id}/hunts", "hunt_create", "Create a hunt from the library, a query or an IOC set (definition fixed at creation)",
+      "hunting", h_hunt_create, body=S.HuntCreateIn, status=201, response=S.HuntOut),
+    E("GET", "/v1/cases/{case_id}/hunts", "hunts_case", "Hunts of a case", "hunting", h_hunts_case, response=S.HuntOut, is_list=True),
+    E("GET", "/v1/hunts", "hunts_mine", "Hunts of every case the caller is a member of", "hunting", h_hunts_mine, response=S.HuntOut, is_list=True),
+    E("GET", "/v1/hunts/{hunt_id}", "hunt_get", "A hunt: definition, state, notes and last run", "hunting", h_hunt_get, response=S.HuntOut),
+    E("POST", "/v1/hunts/{hunt_id}/runs", "hunt_run", "Run a hunt over the case's recorded data (no_data when the needed data is absent)",
+      "hunting", h_hunt_run, status=201, response=S.HuntRunOut, rate="sensitive"),
+    E("GET", "/v1/hunts/{hunt_id}/runs", "hunt_runs", "Runs of a hunt (summaries without matches)", "hunting", h_hunt_runs, response=S.HuntRunOut,
+      is_list=True),
+    E("GET", "/v1/hunt-runs/{run_id}", "hunt_run_get", "A hunt run with its matches, coverage and the data it examined", "hunting", h_hunt_run_get,
+      response=S.HuntRunOut),
+    E("POST", "/v1/hunts/{hunt_id}/notes", "hunt_note", "Add a note to a hunt", "hunting", h_hunt_note, body=S.HuntNoteIn, response=S.HuntOut),
+    E("POST", "/v1/hunts/{hunt_id}/conclude", "hunt_conclude", "Conclude a hunt (confirmed, refuted, inconclusive) with a rationale; needs a run",
+      "hunting", h_hunt_conclude, body=S.HuntConcludeIn, response=S.HuntOut),
+    E("POST", "/v1/hunts/{hunt_id}/reopen", "hunt_reopen", "Reopen a concluded hunt, with a reason", "hunting", h_hunt_reopen, body=S.HuntReopenIn,
+      response=S.HuntOut),
+    E("POST", "/v1/hunts/{hunt_id}/escalate", "hunt_escalate", "Open an incident (category hunt) from a hunt and link it", "hunting",
+      h_hunt_escalate, body=S.HuntEscalateIn, response=S.HuntOut, rate="sensitive"),
+    E("GET", "/v1/cases/{case_id}/attack-coverage", "attack_coverage", "ATT&CK techniques hunted or detected in a case (absence is not evidence)",
+      "hunting", h_attack_coverage, response=S.AttackCoverageOut),
+    E("GET", "/v1/collection-profiles", "collection_profiles", "Reviewed collection profiles shipped with this build (file globs only; SHA-256 per file)",
+      "endpoints", h_collection_profiles, response=S.CollectionProfileOut, is_list=True),
+    E("POST", "/v1/endpoint-enrollment-tokens", "enrollment_token_create", "Create a single-use, expiring enrollment token (shown once; admin)",
+      "endpoints", h_enroll_token_create, body=S.EnrollmentTokenIn, status=201, response=S.EnrollmentTokenOut, rate="sensitive"),
+    E("GET", "/v1/endpoint-enrollment-tokens", "enrollment_tokens", "Enrollment tokens and their state (never the token; admin)", "endpoints",
+      h_enroll_tokens, response=S.EnrollmentTokenOut, is_list=True),
+    E("POST", "/v1/endpoint-enrollment-tokens/{token_id}/revoke", "enrollment_token_revoke", "Revoke an unused enrollment token (admin)", "endpoints",
+      h_enroll_token_revoke, response=S.EnrollmentTokenOut, rate="sensitive"),
+    E("GET", "/v1/endpoints", "endpoints_list", "Enrolled endpoints with their last heartbeat and status", "endpoints", h_endpoints,
+      response=S.EndpointOut, is_list=True),
+    E("GET", "/v1/endpoints/{endpoint_id}", "endpoints_get", "One endpoint", "endpoints", h_endpoint_get, response=S.EndpointOut),
+    E("POST", "/v1/endpoints/{endpoint_id}/revoke", "endpoints_revoke", "Revoke an endpoint: its credential stops working at once (admin)",
+      "endpoints", h_endpoint_revoke, body=S.EndpointRevokeIn, response=S.EndpointOut, rate="sensitive"),
+    E("POST", "/v1/cases/{case_id}/collections", "collection_request",
+      "Request a signed collection of one reviewed profile from an endpoint into a case (no commands, no free paths)", "endpoints",
+      h_collection_request, body=S.CollectionRequestIn, status=201, response=S.CollectionOut, rate="sensitive"),
+    E("GET", "/v1/cases/{case_id}/collections", "collections_case", "Collections of a case", "endpoints", h_collections_case,
+      response=S.CollectionOut, is_list=True),
+    E("GET", "/v1/collections", "collections_mine", "Collections of every case the caller is a member of", "endpoints", h_collections_mine,
+      response=S.CollectionOut, is_list=True),
+    E("GET", "/v1/collections/{job_id}", "collection_get", "A collection: state, files received (as evidence), manifest and events", "endpoints",
+      h_collection_get, response=S.CollectionOut),
+    E("POST", "/v1/collections/{job_id}/decision", "collection_decision",
+      "Approve or reject a collection that needs approval (two-person rule; a rejection needs a note)", "endpoints", h_collection_decision,
+      body=S.CollectionDecisionIn, response=S.CollectionOut, rate="sensitive"),
+    E("POST", "/v1/collections/{job_id}/cancel", "collection_cancel", "Cancel a collection that has not finished, with a note", "endpoints",
+      h_collection_cancel, body=S.CollectionCancelIn, response=S.CollectionOut, rate="sensitive"),
+    E("POST", "/v1/agent/enroll", "agent_enroll", "Endpoint agent: enroll with a single-use token; returns the endpoint credential once",
+      "agent", h_agent_enroll, auth=False, body=S.AgentEnrollIn, status=201, response=S.AgentEnrollOut, rate="login"),
+    E("POST", "/v1/agent/heartbeat", "agent_heartbeat", "Endpoint agent: heartbeat", "agent", h_agent_heartbeat, auth=False, agent=True,
+      body=S.AgentHeartbeatIn, response=S.AgentHeartbeatOut),
+    E("GET", "/v1/agent/jobs", "agent_jobs", "Endpoint agent: signed collection jobs ready for this endpoint", "agent", h_agent_jobs, auth=False,
+      agent=True, response=S.AgentJobOut, is_list=True),
+    E("POST", "/v1/agent/jobs/{job_id}/artifacts", "agent_upload",
+      "Endpoint agent: upload one collected file (octet-stream; the path must belong to the job's profile)", "agent", h_agent_upload, auth=False,
+      agent=True, upload=True, status=201, response=S.AgentUploadOut,
+      query=(("path", "logical path on the endpoint, forward slashes"), ("declared_sha256", "required; checked against the server's hash"),
+             ("mtime", "source modification time (ISO 8601), recorded as reported"))),
+    E("POST", "/v1/agent/jobs/{job_id}/complete", "agent_complete",
+      "Endpoint agent: finish a job with its manifest (compared with the files received; a mismatch fails the job)", "agent", h_agent_complete,
+      auth=False, agent=True, body=S.AgentCompleteIn, response=S.AgentCompleteOut),
+    E("GET", "/v1/retention", "retention", "Retention policy and the retention status of every case (metadata only; admin)", "retention",
+      h_retention, response=S.RetentionOverviewOut),
+    E("GET", "/v1/cases/{case_id}/legal-hold", "legal_hold_get", "Legal hold state and its append-only history", "retention", h_legal_hold_get,
+      response=S.LegalHoldOut),
+    E("POST", "/v1/cases/{case_id}/legal-hold", "legal_hold_set", "Place or release a legal hold, with a reason (admin)", "retention",
+      h_legal_hold_set, body=S.LegalHoldIn, response=S.LegalHoldOut, rate="sensitive"),
+    E("POST", "/v1/cases/{case_id}/disposals", "disposal_request", "Request disposal of a case's evidence bytes under the retention policy (admin)",
+      "retention", h_disposal_request, body=S.DisposalRequestIn, status=201, response=S.DisposalOut, rate="sensitive"),
+    E("GET", "/v1/disposals", "disposals", "Disposal requests with their state (admin)", "retention", h_disposals, response=S.DisposalOut, is_list=True),
+    E("GET", "/v1/disposals/{request_id}", "disposal_get", "A disposal request, its events and, once executed, its certificate", "retention",
+      h_disposal_get, response=S.DisposalOut),
+    E("POST", "/v1/disposals/{request_id}/decision", "disposal_decision", "Approve or reject a disposal request (never the requester)", "retention",
+      h_disposal_decision, body=S.DisposalDecisionIn, response=S.DisposalOut, rate="sensitive"),
+    E("POST", "/v1/disposals/{request_id}/execute", "disposal_execute",
+      "Execute an approved disposal: record every item with its hash, then remove the bytes (re-run removes what is left)", "retention",
+      h_disposal_execute, response=S.DisposalOut, rate="sensitive"),
     E("GET", "/v1/users", "users_list", "List accounts (admin)", "accounts", h_users, response=S.UserOut, is_list=True),
     E("POST", "/v1/users", "users_create", "Create an account (admin)", "accounts", h_user_create, body=S.UserCreateIn,
       status=201, response=S.UserOut, rate="sensitive"),
@@ -627,6 +1105,14 @@ ENDPOINTS: list[Endpoint] = [
       h_user_enable, status=204, rate="sensitive"),
     E("POST", "/v1/users/{subject_id}/revoke-sessions", "users_revoke", "Revoke every session of an account (admin)",
       "accounts", h_user_revoke, status=204, rate="sensitive"),
+    E("POST", "/v1/users/{subject_id}/mfa/reset", "users_mfa_reset", "Remove an account's second factor (lost device) and end its sessions "
+      "(admin)", "accounts", h_user_mfa_reset, status=204, rate="sensitive"),
+    E("GET", "/v1/users/{subject_id}/identities", "users_identities", "Single sign-on identities linked to an account (admin)", "accounts",
+      h_identities, response=S.ExternalIdentityOut, is_list=True),
+    E("POST", "/v1/users/{subject_id}/identities", "users_identity_link", "Link a provider identity (issuer, sub) to an account (admin)",
+      "accounts", h_identity_link, body=S.ExternalIdentityIn, response=S.ExternalIdentityOut, status=201, rate="sensitive"),
+    E("POST", "/v1/identities/{identity_id}/unlink", "identity_unlink", "Unlink a single sign-on identity (admin)", "accounts",
+      h_identity_unlink, status=204, rate="sensitive"),
     E("POST", "/v1/users/{subject_id}/reset-password", "users_reset", "Set a new password for an account (admin)",
       "accounts", h_user_reset, body=S.ResetPasswordIn, status=204, rate="sensitive"),
     # cases

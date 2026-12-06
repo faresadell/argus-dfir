@@ -178,3 +178,10 @@ Schema version 6 adds artifact type `filesystem_entry` (identity: path, inode, a
 - Paging: keyset cursor over (utc, artifact id) for dated entries and (evidence id, interpretation, artifact id) for undated ones; see API.md "Phase 15 additions" for validation and the consistency guarantees (no snapshot).
 - Counts: `totals` and `same_instant_count` are computed by the database per request (COUNT scans over the case's timeline candidates) and are the part of the cost that still grows with case size; see PHASE15_REVIEW.md for measurements. `Freshness.__init__` still computes the current input digest (reads evidence, runs, observations) per request: unchanged and not optimized.
 - Not changed: report generation (`build_correlations`) still loads all case artifacts into memory and uses the in-memory timeline. Large cases through the report path remain unbounded.
+
+## Verified / inferred label (L6)
+
+Every relationship and entity membership returned by the API, and every relationship in the case report, carries `epistemic`:
+`exact_identity` → `verified`, `bounded_inference` → `inferred`, `conflict` → `conflict`. A membership takes the assurance its rule
+declares; an unknown rule is never labelled `verified`. The label restates `assurance` in plain words; it adds no new claim. See
+`docs/INVESTIGATION_MANAGER.md`.

@@ -83,6 +83,23 @@ OPS = {
     "cancel_engine_request": (Permission.ENGINE_SUBMIT, lambda t, p: t.svc.cancel_engine_request(p, t.ereq["id"])),
     "create_user": (Permission.USER_MANAGE, lambda t, p: t.svc.create_user(p, "someone.new", "long enough pass", "examiner")),
     "list_users": (Permission.USER_MANAGE, lambda t, p: t.svc.list_users(p)),
+    "list_playbooks": (Permission.INCIDENT_READ, lambda t, p: t.svc.list_playbooks(p)),
+    "list_my_incidents": (Permission.INCIDENT_READ, lambda t, p: t.svc.list_my_incidents(p)),
+    "list_case_incidents": (Permission.INCIDENT_READ, lambda t, p: t.svc.list_case_incidents(p, t.case.id)),
+    "get_incident": (Permission.INCIDENT_READ, lambda t, p: t.svc.get_incident(p, t.incident["id"])),
+    "incident_timeline": (Permission.INCIDENT_READ, lambda t, p: t.svc.incident_timeline(p, t.incident["id"])),
+    "incident_report": (Permission.INCIDENT_READ, lambda t, p: t.svc.incident_report(p, t.incident["id"])),
+    "create_incident": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.create_incident(p, t.case.id, "i", "malware", "low", "p4")),
+    "update_incident": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.update_incident(p, t.incident["id"], severity="high")),
+    "apply_playbook": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.apply_playbook(p, t.incident["id"], "malware")),
+    "add_incident_task": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.add_incident_task(p, t.incident["id"], "t", "triage", "collect")),
+    "add_lesson": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.add_lesson(p, t.incident["id"], "lesson", "l")),
+    "update_incident_task": (Permission.INCIDENT_WRITE, lambda t, p: t.svc.update_incident_task(p, t.itask, "note", note="n")),
+    "decide_incident_task": (Permission.INCIDENT_APPROVE, lambda t, p: t.svc.decide_incident_task(p, t.itask, "approve")),
+    "license_status": (Permission.SELF_SERVICE, lambda t, p: t.svc.license_status(p)),
+    "install_license": (Permission.LICENSE_MANAGE, lambda t, p: t.svc.install_license(p, "{}")),
+    "support_bundle": (Permission.SUPPORT_BUNDLE, lambda t, p: t.svc.support_bundle(p)),
+    "export_case": (Permission.CASE_EXPORT, lambda t, p: t.svc.export_case(p, t.case.id)),
     "set_user_role": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_role(p, "u-other", "examiner")),
     "set_user_disabled": (Permission.USER_MANAGE, lambda t, p: t.svc.set_user_disabled(p, "u-other", True)),
     "revoke_user_sessions": (Permission.USER_MANAGE, lambda t, p: t.svc.revoke_user_sessions(p, "u-other")),
@@ -90,12 +107,58 @@ OPS = {
     "change_password": (Permission.SELF_SERVICE, lambda t, p: t.svc.change_password(p, "old", "long enough pass")),
     "logout": (Permission.SELF_SERVICE, lambda t, p: t.svc.logout(p)),
     "whoami": (Permission.SELF_SERVICE, lambda t, p: t.svc.whoami(p)),
+    "mfa_status": (Permission.SELF_SERVICE, lambda t, p: t.svc.mfa_status(p)),
+    "mfa_enroll": (Permission.SELF_SERVICE, lambda t, p: t.svc.mfa_enroll(p, "pw")),
+    "mfa_activate": (Permission.SELF_SERVICE, lambda t, p: t.svc.mfa_activate(p, "123456")),
+    "mfa_disable": (Permission.SELF_SERVICE, lambda t, p: t.svc.mfa_disable(p, "pw", "123456")),
+    "admin_mfa_reset": (Permission.USER_MANAGE, lambda t, p: t.svc.admin_mfa_reset(p, "u-other")),
+    "link_external_identity": (Permission.USER_MANAGE, lambda t, p: t.svc.link_external_identity(p, "u-other", "sub-1", "https://idp.example")),
+    "list_external_identities": (Permission.USER_MANAGE, lambda t, p: t.svc.list_external_identities(p, "u-other")),
+    "unlink_external_identity": (Permission.USER_MANAGE, lambda t, p: t.svc.unlink_external_identity(p, "x-missing")),
     "list_case_states": (Permission.CASE_READ, lambda t, p: t.svc.list_case_states(p)),
     "get_case_state": (Permission.CASE_READ, lambda t, p: t.svc.get_case_state(p, t.case.id)),
     "update_case": (Permission.CASE_UPDATE, lambda t, p: t.svc.update_case(p, t.case.id, status="in_progress")),
     "case_activity": (Permission.CASE_READ, lambda t, p: t.svc.case_activity(p, t.case.id)),
     "dashboard": (Permission.CASE_READ, lambda t, p: t.svc.dashboard(p)),
     "list_audit_events": (Permission.AUDIT_READ, lambda t, p: t.svc.list_audit_events(p)),
+    "retention_overview": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.retention_overview(p)),
+    "legal_hold": (Permission.LEGAL_HOLD_READ, lambda t, p: t.svc.legal_hold(p, t.case.id)),
+    "set_legal_hold": (Permission.LEGAL_HOLD_MANAGE, lambda t, p: t.svc.set_legal_hold(p, t.case.id, "place", "litigation expected")),
+    "request_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.request_disposal(p, t.case.id, "retention elapsed")),
+    "list_disposals": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.list_disposals(p)),
+    "get_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.get_disposal(p, "no-such-request")),
+    "decide_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.decide_disposal(p, "no-such-request", "approve")),
+    "execute_disposal": (Permission.RETENTION_MANAGE, lambda t, p: t.svc.execute_disposal(p, "no-such-request")),
+    "hunt_library": (Permission.HUNT_READ, lambda t, p: t.svc.hunt_library(p)),
+    "import_ioc_set": (Permission.HUNT_WRITE, lambda t, p: t.svc.import_ioc_set(p, t.case.id, "set", "csv", "sha256," + "b" * 64)),
+    "list_ioc_sets": (Permission.HUNT_READ, lambda t, p: t.svc.list_ioc_sets(p, t.case.id)),
+    "get_ioc_set": (Permission.HUNT_READ, lambda t, p: t.svc.get_ioc_set(p, t.iocset["id"])),
+    "create_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.create_hunt(p, t.case.id, "", "library", library_id="sudo_use")),
+    "list_case_hunts": (Permission.HUNT_READ, lambda t, p: t.svc.list_case_hunts(p, t.case.id)),
+    "list_my_hunts": (Permission.HUNT_READ, lambda t, p: t.svc.list_my_hunts(p)),
+    "get_hunt": (Permission.HUNT_READ, lambda t, p: t.svc.get_hunt(p, t.hunt["id"])),
+    "run_hunt": (Permission.HUNT_RUN, lambda t, p: t.svc.run_hunt(p, t.hunt["id"])),
+    "list_hunt_runs": (Permission.HUNT_READ, lambda t, p: t.svc.list_hunt_runs(p, t.hunt["id"])),
+    "get_hunt_run": (Permission.HUNT_READ, lambda t, p: t.svc.get_hunt_run(p, t.hrun["id"])),
+    "add_hunt_note": (Permission.HUNT_WRITE, lambda t, p: t.svc.add_hunt_note(p, t.hunt["id"], "note")),
+    "conclude_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.conclude_hunt(p, t.hunt2["id"], "refuted", "no activity in covered data")),
+    "reopen_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.reopen_hunt(p, t.hunt2["id"], "new evidence")),
+    "escalate_hunt": (Permission.HUNT_WRITE, lambda t, p: t.svc.escalate_hunt(p, t.hunt["id"], "high", "p2")),
+    "attack_coverage": (Permission.HUNT_READ, lambda t, p: t.svc.attack_coverage(p, t.case.id)),
+    "collection_profiles": (Permission.ENDPOINT_READ, lambda t, p: t.svc.collection_profiles(p)),
+    "create_enrollment_token": (Permission.ENDPOINT_MANAGE, lambda t, p: t.svc.create_enrollment_token(p, "authz", 1)),
+    "list_enrollment_tokens": (Permission.ENDPOINT_MANAGE, lambda t, p: t.svc.list_enrollment_tokens(p)),
+    "revoke_enrollment_token": (Permission.ENDPOINT_MANAGE, lambda t, p: t.svc.revoke_enrollment_token(p, t.tok2["id"])),
+    "list_endpoints": (Permission.ENDPOINT_READ, lambda t, p: t.svc.list_endpoints(p)),
+    "get_endpoint": (Permission.ENDPOINT_READ, lambda t, p: t.svc.get_endpoint(p, t.endpoint["endpoint_id"])),
+    "revoke_endpoint": (Permission.ENDPOINT_MANAGE, lambda t, p: t.svc.revoke_endpoint(p, t.endpoint2["endpoint_id"], "retired")),
+    "request_collection": (Permission.ENDPOINT_COLLECT, lambda t, p: t.svc.request_collection(p, t.case.id, t.endpoint["endpoint_id"],
+                                                                                              "linux_auth_logs", "authz")),
+    "list_case_collections": (Permission.COLLECTION_READ, lambda t, p: t.svc.list_case_collections(p, t.case.id)),
+    "list_my_collections": (Permission.COLLECTION_READ, lambda t, p: t.svc.list_my_collections(p)),
+    "get_collection": (Permission.COLLECTION_READ, lambda t, p: t.svc.get_collection(p, t.coll["id"])),
+    "decide_collection": (Permission.ENDPOINT_COLLECT, lambda t, p: t.svc.decide_collection(p, t.coll2["id"], "approve")),
+    "cancel_collection": (Permission.ENDPOINT_COLLECT, lambda t, p: t.svc.cancel_collection(p, t.coll["id"], "not needed")),
 }
 # run_analysis needs a real tool and a supported file; for it the "allowed" check is only that AUTHORIZATION passes
 # (the synthetic .bin evidence is rejected as an unsupported type, which proves the call got past the gate).
@@ -105,7 +168,11 @@ OPS = {
 UNKNOWN_ID_OPS = {"get_artifact", "artifact_provenance", "get_entity", "get_relationship"}
 SOFT_ALLOWED = {"run_analysis", "cancel_job", "create_user", "list_users", "set_user_role", "set_user_disabled",
                 "revoke_user_sessions", "reset_user_password", "change_password", "logout",
-                "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding"}
+                "get_artifact", "artifact_provenance", "get_entity", "get_relationship", "engine_report", "review_engine_finding",
+                "install_license", "update_incident", "apply_playbook", "decide_incident_task",
+                "request_disposal", "get_disposal", "decide_disposal", "execute_disposal", "conclude_hunt", "reopen_hunt", "escalate_hunt",
+                "decide_collection", "mfa_status", "mfa_enroll", "mfa_activate", "mfa_disable", "admin_mfa_reset", "link_external_identity",
+                "list_external_identities", "unlink_external_identity"}
 # the expected policy is written out independently of ROLE_PERMISSIONS so a policy change must be deliberate
 EXPECTED = {
     "examiner": {"create_case", "ingest", "verify", "open_for_analysis", "custody_log", "verify_custody_chain",
@@ -116,10 +183,22 @@ EXPECTED = {
                  "artifact_provenance", "graph_freshness", "get_memberships", "list_entities", "get_entity", "list_relationships", "get_relationship", "graph_timeline",
                  "engine_list_agents", "engine_list_tools", "engine_tool_status", "submit_engine_request", "submit_investigation", "get_engine_request",
                  "list_engine_requests", "engine_report", "review_engine_finding", "engine_finding_reviews", "get_engine_task", "cancel_engine_request", "engine_run_pending", "engine_serve",
-                 "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard"},
+                 "list_case_states", "get_case_state", "update_case", "case_activity", "dashboard", "license_status",
+                 "list_playbooks", "list_my_incidents", "list_case_incidents", "get_incident", "incident_timeline", "incident_report",
+                 "create_incident", "update_incident", "apply_playbook", "add_incident_task", "add_lesson", "update_incident_task",
+                 "decide_incident_task", "legal_hold",
+                 "hunt_library", "import_ioc_set", "list_ioc_sets", "get_ioc_set", "create_hunt", "list_case_hunts", "list_my_hunts", "get_hunt",
+                 "run_hunt", "list_hunt_runs", "get_hunt_run", "add_hunt_note", "conclude_hunt", "reopen_hunt", "escalate_hunt", "attack_coverage",
+                 "collection_profiles", "list_endpoints", "get_endpoint", "request_collection", "list_case_collections", "list_my_collections",
+                 "get_collection", "decide_collection", "cancel_collection", "mfa_status", "mfa_enroll", "mfa_activate", "mfa_disable",
+                 "export_case"},
     "admin": {"create_user", "list_users", "set_user_role", "set_user_disabled", "revoke_user_sessions",
               "reset_user_password", "change_password", "logout", "whoami", "verify", "custody_log", "verify_custody_chain", "verify_audit_chain", "grant_case_access",
-              "revoke_case_access", "case_members", "list_audit_events"},
+              "revoke_case_access", "case_members", "list_audit_events", "license_status", "install_license",
+              "retention_overview", "legal_hold", "set_legal_hold", "request_disposal", "list_disposals", "get_disposal", "decide_disposal",
+              "execute_disposal", "collection_profiles", "create_enrollment_token", "list_enrollment_tokens", "revoke_enrollment_token",
+              "list_endpoints", "get_endpoint", "revoke_endpoint", "mfa_status", "mfa_enroll", "mfa_activate", "mfa_disable", "admin_mfa_reset",
+              "link_external_identity", "list_external_identities", "unlink_external_identity", "support_bundle"},
     "norole": set(),
 }
 
@@ -127,6 +206,9 @@ EXPECTED = {
 class AuthzBase(ServiceTestCase):
     def setUp(self):
         super().setUp()
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from argus_core.export import ExportSigner
+        self.svc.export_signer = ExportSigner(Ed25519PrivateKey.generate())   # ephemeral: export_case really runs for allowed roles
         self.rec, self.src_file, _ = self.ingest()
         # Fixtures for authorization tests only: a run + observation written straight to the repository (no tool is
         # executed and nothing here is presented as an analysis result), a finding by examiner2 and a real report.
@@ -144,6 +226,20 @@ class AuthzBase(ServiceTestCase):
         self.greq = self.svc.request_graph(self.examiner, self.case.id)
         self.ereq = self.svc.submit_engine_request(self.examiner, self.case.id, {
             "tasks": [{"node": "d", "capability": "evidence.describe", "inputs": {"evidence_id": self.rec.id}}], "evidence_ids": [self.rec.id]})
+        self.incident = self.svc.create_incident(self.examiner, self.case.id, "authz incident", "ransomware", "high", "p2")
+        self.itask = self.svc.apply_playbook(self.examiner, self.incident["id"], "ransomware")["tasks"][0]["id"]
+        self.iocset = self.svc.import_ioc_set(self.examiner, self.case.id, "authz set", "csv", "sha256," + "a" * 64)
+        self.hunt = self.svc.create_hunt(self.examiner, self.case.id, "", "library", library_id="log_cleared")
+        self.hunt2 = self.svc.create_hunt(self.examiner, self.case.id, "IOC sweep", "ioc", ioc_set_id=self.iocset["id"])
+        self.hrun = self.svc.run_hunt(self.examiner, self.hunt["id"])
+        self.svc.run_hunt(self.examiner, self.hunt2["id"])
+        tok = self.svc.create_enrollment_token(self.admin, "authz endpoint", 1)
+        self.tok2 = self.svc.create_enrollment_token(self.admin, "authz unused", 1)
+        self.endpoint = self.svc.enroll_endpoint(tok["token"], "host-a", "linux", "x86_64", "1.0.0")
+        self.endpoint2 = self.svc.enroll_endpoint(self.svc.create_enrollment_token(self.admin, "authz second", 1)["token"], "host-b", "linux",
+                                                  "x86_64", "1.0.0")
+        self.coll = self.svc.request_collection(self.examiner, self.case.id, self.endpoint["endpoint_id"], "linux_auth_logs", "authz")
+        self.coll2 = self.svc.request_collection(self.examiner, self.case.id, self.endpoint["endpoint_id"], "linux_shell_history", "authz")
         self.norole = self.auth.authenticate({"username": "norole"})
         self.who = {"examiner": self.examiner, "admin": self.admin, "norole": self.norole}
 
@@ -220,6 +316,8 @@ class AuditIdentity(AuthzBase):
         with self.assertRaises(AuthorizationError):
             self.svc.create_case(self.admin, "denied")
         valid = {p.actor_id for p in (self.examiner, self.examiner2, self.admin)}
+        # endpoint actors are derived server-side from the authenticated endpoint credential (enrollment writes them)
+        valid |= {f"endpoint:{e['endpoint_id']}" for e in (self.endpoint, self.endpoint2)}
         for e in self.audit():
             self.assertIn(e["actor"], valid)
         for ev in self.svc.custody_log(self.examiner, self.rec.id):
@@ -320,3 +418,41 @@ class NoNetworkSurface(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The analysis runner's service account: written out by hand like EXPECTED. It passes the ROLE gate only for these operations, and every
+# case-scoped one is still refused because a service account is never a case member (granting it access is refused).
+EXPECTED_SERVICE = {"cancel_engine_request", "change_password", "engine_finding_reviews", "engine_list_agents", "engine_list_tools",
+                    "engine_report", "engine_run_pending", "engine_serve", "engine_tool_status", "get_engine_request", "get_engine_task",
+                    "license_status", "list_engine_requests", "logout", "mfa_activate", "mfa_disable", "mfa_enroll", "mfa_status",
+                    "submit_engine_request", "submit_investigation", "whoami"}
+
+
+class ServiceRole(AuthzBase):
+    def setUp(self):
+        super().setUp()
+        # A dev identity with the service role, added here rather than in tests/support.py (whose digest pins recorded capability evidence).
+        from argus_core.devauth import DevIdentityAuthenticator
+        from support import DEV_USERS
+        self.svc.authenticator = DevIdentityAuthenticator(
+            [dict(u) for u in DEV_USERS] + [{"username": "runner-svc", "subject_id": "u-svc", "roles": ["service"]}])
+        self.svcacct = self.svc.authenticator.authenticate({"username": "runner-svc"})
+
+    def test_policy_matches_expectation(self):
+        self.assertEqual({op for op, (perm, _) in OPS.items() if self.svcacct.can(perm)}, EXPECTED_SERVICE)
+
+    def test_everything_else_is_denied_and_audited(self):
+        for op, (perm, call) in OPS.items():
+            if op in EXPECTED_SERVICE:
+                continue
+            with self.subTest(op=op):
+                before = len(self.audit())
+                with self.assertRaises(AuthorizationError):
+                    call(self, self.svcacct)
+                self.assertEqual([e["action"] for e in self.audit()[before:]], ["authz_denied"])
+
+    def test_no_case_work_even_with_engine_submit(self):
+        for op in ("submit_engine_request", "submit_investigation", "cancel_engine_request", "get_engine_request", "get_engine_task",
+                   "list_engine_requests", "engine_report", "engine_finding_reviews"):
+            with self.subTest(op=op), self.assertRaises(AuthorizationError):
+                OPS[op][1](self, self.svcacct)

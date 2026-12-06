@@ -62,10 +62,16 @@ been skipped. They exposed these defects, now fixed:
 | The e2e harness left its engine runner running after cleanup: `$!` was a subshell, because the runner was started through a shell function. | an orphan `engine-serve` found in the process list | The interpreter is now started directly, and cleanup reports any survivor. Verified: no process left after the 33-step run. |
 | The detections tab showed nothing for an executable when capa/FLOSS were absent, so "not run" looked like "nothing found". | new e2e detections step | The tab lists the tools that did not run, with the recorded reason. Covered by the e2e step in both branches (tool present or absent). |
 
-**Known limit (by design, not a defect).** With every optional tool configured, Volatility included, a plan needs 22 tasks per evidence item.
-The request cap is 64 tasks, so one request holds at most 2 items. The API refuses a third item explicitly, with the computed bound.
-`test_end_to_end_disk_executable_and_log_in_one_request` uses 3 items and passes in configurations without Volatility (21 × 3 = 63). The cap
-is a resource policy and was **not** raised.
+**Known limit (by design, not a defect), revised 2026-12-05.** The planner adds one task per specialist per evidence item. With the cloud-log
+specialist (L5) a plan needs 22 tasks per item, or 23 with Volatility configured. The request cap was 64, which would have refused a 3-item
+investigation in every configuration, although the product promises up to 3 items (`MAX_EVIDENCE`). The cap is now **72**: 3 items fit in
+every configuration (23 × 3 = 69). Execution limits are unchanged: at most 16 tasks run at once per runner, per-agent concurrency still applies,
+and conditional tasks whose condition is not met are skipped without running. The planner still refuses a plan over the cap explicitly, with
+the computed bound, and never truncates it.
+
+**Revised 2026-12-06 (L5b).** The email and network-log specialists add one task each per item: 24 tasks, or 25 with Volatility configured.
+The cap is now **78** (25 × 3 = 75), for the same reason and with the same unchanged execution limits. The planner test for the 3-item
+promise still runs against the cap.
 
 ## Pinned tools from verified sources (2026-12-04)
 

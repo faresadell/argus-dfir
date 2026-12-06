@@ -1,0 +1,19 @@
+id: linux_network_connections
+version: "1"
+title: Linux network connections (read-only snapshot)
+platform: linux
+description: >-
+  A snapshot of the TCP and UDP sockets, built by the agent from /proc/net/{tcp,tcp6,udp,udp6}: local and remote address and port, state, user
+  ID, and the owning process (PID, name, executable) where the agent may read /proc/<pid>/fd. No command is run to take it.
+requires_approval: true
+privacy_note: >-
+  Remote addresses show whom the host talks to, which can identify people. The snapshot holds addresses only, never traffic content.
+max_files: 1
+max_file_bytes: 8388608
+max_total_bytes: 8388608
+limitations: >-
+  A point-in-time view: short connections are easily missed. Without root, the owning process of other users' sockets is unknown and recorded
+  as such. Sockets in other network namespaces (containers) are not listed. A kernel rootkit can hide sockets from /proc. Taken only on a live
+  Linux system, never under --root.
+items: []
+snapshots: [network_connections]

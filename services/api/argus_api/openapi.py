@@ -41,7 +41,9 @@ def build_openapi(endpoints, settings) -> dict:
                    for n, d in ep.query]
         if params:
             op["parameters"] = params
-        if ep.auth:
+        if ep.agent:
+            op["security"] = [{"endpointCredential": []}]
+        elif ep.auth:
             op["security"] = [{"bearerAuth": []}]
         else:
             op["security"] = []
@@ -60,7 +62,7 @@ def build_openapi(endpoints, settings) -> dict:
             ok["content"] = {"application/json": {"schema": {"type": "array", "items": sch} if ep.is_list else sch}}
         op["responses"][str(ep.status)] = ok if ep.status != 204 else {"description": "success, no content"}
         for code, d in ERRORS.items():
-            if code in ("401", "403") and not ep.auth:
+            if code in ("401", "403") and not (ep.auth or ep.agent):
                 continue
             if code == "415" and not (ep.body or ep.upload):
                 continue
@@ -74,5 +76,7 @@ def build_openapi(endpoints, settings) -> dict:
                                     "bearer session token from POST /v1/auth/login. No cookies are used (no CSRF "
                                     "surface). Error body: {error:{code,message,request_id}}."},
             "paths": paths,
-            "components": {"securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}},
+            "components": {"securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"},
+                                               "endpointCredential": {"type": "http", "scheme": "bearer",
+                                                                      "description": "endpoint credential (aep_...) issued once by POST /v1/agent/enroll"}},
                            "schemas": schemas}}

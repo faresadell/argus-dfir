@@ -1,0 +1,15 @@
+id: linux_auth_logs
+version: "1"
+title: Linux authentication logs
+platform: linux
+description: SSH, sudo, su and account-management records written by syslog (Debian/Ubuntu auth.log, RHEL/Fedora secure), with rotations.
+requires_approval: false
+max_files: 40
+max_file_bytes: 268435456
+max_total_bytes: 1073741824
+limitations: Systems that log only to the systemd journal have no auth.log; journal collection is not in this profile. Compressed rotations (.gz) are collected as they are.
+items:
+  - {glob: /var/log/auth.log, description: current auth log (Debian/Ubuntu)}
+  - {glob: /var/log/auth.log.*, description: rotated auth logs}
+  - {glob: /var/log/secure, description: current secure log (RHEL/Fedora)}
+  - {glob: /var/log/secure-*, description: rotated secure logs}

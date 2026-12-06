@@ -21,6 +21,71 @@ class Out(BaseModel):
 class LoginIn(In):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
+    otp: Optional[str] = Field(default=None, max_length=32, description="6-digit authenticator code or a recovery code, when the account has "
+                                                                          "a second factor")
+
+
+class MfaEnrollIn(In):
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class MfaCodeIn(In):
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaDisableIn(In):
+    password: str = Field(min_length=1, max_length=1024)
+    code: str = Field(default="", max_length=32)
+
+
+class MfaStatusOut(Out):
+    status: Literal["none", "pending", "active"]
+    since: Optional[str] = None
+    configured: bool
+    recovery_codes_left: int
+
+
+class MfaEnrollOut(BaseModel):
+    secret: str = Field(description="Base32 TOTP secret. Shown once; stored only encrypted.")
+    otpauth_uri: str
+    digits: int
+    period: int
+
+
+class MfaActivateOut(BaseModel):
+    recovery_codes: list[str] = Field(description="Single-use recovery codes. Shown once; only their SHA-256 is stored.")
+    sessions_revoked: bool
+
+
+class ExternalIdentityIn(In):
+    external_subject: str = Field(min_length=1, max_length=255, description="The provider's `sub` claim")
+    issuer: Optional[str] = Field(default=None, max_length=512, description="Defaults to the configured provider")
+
+
+class ExternalIdentityOut(Out):
+    id: str
+    subject_id: str
+    issuer: str
+    external_subject: str
+    created_by: str
+    created_at: str
+    revoked_at: Optional[str] = None
+
+
+class OidcConfigOut(Out):
+    enabled: bool
+    name: Optional[str] = None
+    issuer: Optional[str] = None
+    requires_provider_mfa: Optional[bool] = None
+
+
+class OidcStartOut(BaseModel):
+    authorization_url: str
+
+
+class OidcCallbackIn(In):
+    code: str = Field(min_length=1, max_length=2048)
+    state: str = Field(min_length=1, max_length=256)
 
 
 class PasswordChangeIn(In):
@@ -31,11 +96,11 @@ class PasswordChangeIn(In):
 class UserCreateIn(In):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
-    role: Literal["examiner", "admin"]
+    role: Literal["examiner", "admin", "service"]
 
 
 class RoleIn(In):
-    role: Literal["examiner", "admin"]
+    role: Literal["examiner", "admin", "service"]
 
 
 class ResetPasswordIn(In):
@@ -98,6 +163,7 @@ class UserOut(Out):
     roles: list[str]
     disabled: Optional[bool] = None
     created_at: Optional[str] = None
+    mfa: Optional[Literal["none", "pending", "active"]] = None
 
 
 class LoginOut(BaseModel):
@@ -481,6 +547,7 @@ class MembershipOut(Out):
     rule_id: str
     rule_version: str
     basis: str
+    epistemic: str = "inferred"                    # verified (exact identity key) | inferred (rule conditions); from the rule's declared assurance
     freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
 
 
@@ -495,6 +562,7 @@ class RelationshipOut(Out):
     src_entity_id: str
     dst_entity_id: str
     assurance: str
+    epistemic: str = "inferred"                    # verified | inferred | conflict, derived from assurance (exact_identity -> verified)
     explanation: dict[str, Any]
     supports: list[str]
     freshness: Optional[dict[str, Any]] = None   # status current|stale|superseded|source_unavailable + reasons (graph/freshness.py)
@@ -512,6 +580,7 @@ class RelationshipDetailOut(BaseModel):
     independent_sources: int
     source_observation_ids: list[str]
     interpretation: str
+    epistemic: str
 
 
 class TimelineOut(BaseModel):
@@ -556,7 +625,7 @@ class EngineTaskIn(In):
 
 
 class EngineRequestIn(In):
-    tasks: list[EngineTaskIn] = Field(min_length=1, max_length=64)
+    tasks: list[EngineTaskIn] = Field(min_length=1, max_length=72)
     evidence_ids: list[str] = Field(default_factory=list, max_length=256, description="Evidence of THIS case the tasks may touch (the scope)")
     targets: list[str] = Field(default_factory=list, max_length=64, description="Authorised network/web targets for intrusive tools (exact host/origin or CIDR)")
     authorize_intrusive: bool = False
@@ -696,3 +765,606 @@ class EngineToolStatusOut(Out):
     version: str
     status: str
     detail: str
+
+
+# ---- licensing (L1) ----------------------------------------------------------------------------------------------
+class LicenseInstallIn(In):
+    document: str = Field(min_length=2, max_length=65536)
+
+
+class LicenseInfoOut(Out):
+    license_id: str
+    customer: str
+    plan: str
+    deployment: str
+    seats: Optional[int] = None
+    max_cases: Optional[int] = None
+    features: list[str]
+    issued_at: str
+    not_before: str
+    not_after: str
+    key_id: str
+
+
+class LicenseUsageOut(Out):
+    seats_used: int
+    seats_licensed: Optional[int] = None
+    cases: int
+    max_cases: Optional[int] = None
+
+
+class ExportStatusOut(Out):
+    configured: bool
+    fingerprint_sha256: Optional[str] = None
+
+
+class SupportBundleOut(Out):
+    sha256: str
+    bundle: dict[str, Any]
+
+
+class LicenseStatusOut(Out):
+    state: str
+    writable: bool
+    features: list[str]
+    reason: str
+    checked_at: str
+    days_left: Optional[float] = None
+    license: Optional[LicenseInfoOut] = None
+    installed_at: Optional[str] = None
+    installed_by: Optional[str] = None
+    document_sha256: Optional[str] = None
+    usage: LicenseUsageOut
+
+
+REQUEST_MODELS.append(LicenseInstallIn)
+
+
+# ---- incident response (L2) --------------------------------------------------------------------------------------------
+_ID128 = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+
+
+class IncidentCreateIn(In):
+    title: str = Field(min_length=1, max_length=200)
+    category: Literal["ransomware", "account_compromise", "malware", "phishing", "data_exfiltration", "network_intrusion", "insider", "dos",
+                      "hunt", "other"]
+    severity: Literal["low", "medium", "high", "critical"]
+    priority: Literal["p1", "p2", "p3", "p4"]
+    summary: str = Field(default="", max_length=4000)
+    detected_at: Optional[str] = Field(default=None, max_length=64)
+
+
+class IncidentUpdateIn(In):
+    status: Optional[Literal["new", "triage", "investigating", "containing", "eradicating", "recovering", "post_incident", "closed"]] = None
+    severity: Optional[Literal["low", "medium", "high", "critical"]] = None
+    priority: Optional[Literal["p1", "p2", "p3", "p4"]] = None
+    assignee: Optional[str] = Field(default=None, pattern=_ID128)
+    note: str = Field(default="", max_length=4000)
+
+
+class PlaybookApplyIn(In):
+    playbook_id: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,63}$")
+
+
+class IncidentTaskIn(In):
+    title: str = Field(min_length=1, max_length=200)
+    phase: Literal["triage", "investigate", "contain", "eradicate", "recover", "post_incident"]
+    kind: Literal["collect", "investigate", "hunt", "contain", "eradicate", "recover", "review"]
+    guidance: str = Field(default="", max_length=4000)
+
+
+class LessonIn(In):
+    kind: Literal["lesson", "followup"]
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class TaskEventIn(In):
+    kind: Literal["status", "note", "link", "approval_requested", "executed", "verified"]
+    status: Optional[Literal["open", "in_progress", "done", "skipped", "blocked"]] = None
+    note: str = Field(default="", max_length=4000)
+    link_kind: Optional[Literal["evidence", "engine_request", "finding", "hunt"]] = None
+    link_id: Optional[str] = Field(default=None, pattern=_ID128)
+
+
+class TaskDecisionIn(In):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=4000)
+
+
+class PlaybookStepOut(Out):
+    id: str
+    phase: str
+    kind: str
+    title: str
+    guidance: str
+    success: str
+    action: Optional[str] = None
+    requires_approval: bool
+
+
+class PlaybookOut(Out):
+    id: str
+    version: str
+    title: str
+    categories: list[str]
+    summary: str
+    prerequisites: list[str]
+    evidence_sources: list[str]
+    success_criteria: list[str]
+    failure_handling: list[str]
+    report_sections: list[str]
+    sha256: str
+    steps: list[PlaybookStepOut]
+
+
+class TaskNoteOut(Out):
+    text: str
+    at: str
+    by: str
+    event: str
+
+
+class TaskLinkOut(Out):
+    kind: str
+    id: str
+
+
+class IncidentTaskOut(Out):
+    id: str
+    incident_id: str
+    playbook_id: Optional[str] = None
+    step_id: Optional[str] = None
+    title: str
+    phase: str
+    kind: str
+    action: Optional[str] = None
+    requires_approval: bool
+    guidance: str
+    success: str
+    created_at: str
+    status: str
+    approval: str
+    approval_requested_by: Optional[str] = None
+    approved_by: Optional[str] = None
+    executed_by: Optional[str] = None
+    verified_by: Optional[str] = None
+    links: list[TaskLinkOut]
+    notes: list[TaskNoteOut]
+    updated_at: str
+
+
+class AppliedPlaybookOut(Out):
+    id: str
+    version: str
+    sha256: str
+    at: str
+    by: str
+
+
+class LessonOut(Out):
+    kind: str
+    text: str
+    at: str
+    by: str
+
+
+class IncidentOut(Out):
+    id: str
+    case_id: str
+    title: str
+    category: str
+    summary: str
+    status: str
+    severity: str
+    priority: str
+    assignee: Optional[str] = None
+    detected_at: Optional[str] = None
+    created_by: str
+    created_at: str
+    updated_at: str
+    updated_by: str
+    playbooks: list[AppliedPlaybookOut]
+    lessons: list[LessonOut]
+    open_approvals: int = 0
+    task_counts: Optional[dict[str, int]] = None
+    tasks: Optional[list[IncidentTaskOut]] = None
+
+
+class IncidentTimelineItemOut(Out):
+    at: str
+    actor: str
+    kind: str
+    text: str
+    ref: str
+
+
+REQUEST_MODELS.extend([IncidentCreateIn, IncidentUpdateIn, PlaybookApplyIn, IncidentTaskIn, LessonIn, TaskEventIn, TaskDecisionIn])
+
+
+# ---- legal hold, retention, disposal (service_retention.py; docs/RETENTION.md) --------------------------------------------------------
+class LegalHoldIn(In):
+    action: Literal["place", "release"]
+    reason: str = Field(min_length=1, max_length=2000)
+    matter_ref: str = Field(default="", max_length=200)
+
+
+class DisposalRequestIn(In):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class DisposalDecisionIn(In):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=2000)
+
+
+class LegalHoldEventOut(Out):
+    id: int
+    action: str
+    reason: str
+    matter_ref: str
+    actor: str
+    at: str
+
+
+class LegalHoldOut(Out):
+    case_id: str
+    on_hold: bool
+    events: list[LegalHoldEventOut]
+
+
+class RetentionCaseOut(Out):
+    """Metadata only: no case name, description or evidence content."""
+    case_id: str
+    status: str
+    created_at: str
+    closed_at: Optional[str] = None
+    eligible_at: Optional[str] = None
+    evidence_items: int
+    evidence_bytes: int
+    legal_hold: bool
+    disposed: bool
+    open_incidents: int
+    eligible: bool
+    blocking_reasons: list[str]
+
+
+class RetentionOverviewOut(Out):
+    retention_days: Optional[int] = None
+    disposal_enabled: bool
+    cases: list[RetentionCaseOut]
+
+
+class DisposalEventOut(Out):
+    id: int
+    kind: str
+    note: str
+    detail: dict
+    actor: str
+    at: str
+
+
+class DisposalOut(Out):
+    id: str
+    case_id: str
+    reason: str
+    basis: dict
+    requested_by: str
+    requested_at: str
+    state: Literal["pending", "approved", "rejected", "executed"]
+    approved_by: Optional[str] = None
+    approved_at: Optional[str] = None
+    rejected_by: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    executed_by: Optional[str] = None
+    executed_at: Optional[str] = None
+    bytes_remaining: list[str]
+    events: list[DisposalEventOut]
+    certificate: Optional[dict] = None
+
+
+REQUEST_MODELS.extend([LegalHoldIn, DisposalRequestIn, DisposalDecisionIn])
+
+
+# ---- threat hunting (service_hunt.py; docs/THREAT_HUNTING.md) ---------------------------------------------------------------------------
+_ATTACK_ID = r"^T\d{4}(\.\d{3})?$"
+
+
+class IocSetIn(In):
+    name: str = Field(min_length=1, max_length=200)
+    format: Literal["csv", "stix", "misp"]
+    content: str = Field(min_length=1, max_length=5 * 1024 * 1024)
+
+
+class HuntCreateIn(In):
+    kind: Literal["library", "query", "ioc"]
+    title: str = Field(default="", max_length=200)
+    hypothesis: str = Field(default="", max_length=4000)
+    library_id: Optional[str] = Field(default=None, pattern=r"^[a-z0-9_]{3,64}$")
+    query: Optional[dict[str, Any]] = None
+    ioc_set_id: Optional[str] = Field(default=None, pattern=_ID128)
+    attack: Optional[list[str]] = Field(default=None, max_length=50)
+
+
+class HuntNoteIn(In):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class HuntConcludeIn(In):
+    conclusion: Literal["confirmed", "refuted", "inconclusive"]
+    note: str = Field(min_length=1, max_length=4000)
+
+
+class HuntReopenIn(In):
+    note: str = Field(min_length=1, max_length=4000)
+
+
+class HuntEscalateIn(In):
+    severity: Literal["low", "medium", "high", "critical"]
+    priority: Literal["p1", "p2", "p3", "p4"]
+    summary: str = Field(default="", max_length=4000)
+
+
+class LibraryHuntOut(Out):
+    id: str
+    version: str
+    title: str
+    hypothesis: str
+    attack: list[str]
+    requires: list[dict]
+    query: dict
+    false_positives: str
+    next_steps: str = ""
+    references: list[Any] = []
+    sha256: str
+
+
+class IocOut(Out):
+    type: str
+    value: str
+    note: str = ""
+
+
+class IocSetOut(Out):
+    id: str
+    case_id: str
+    name: str
+    format: str
+    source_sha256: str
+    created_by: str
+    created_at: str
+    ioc_count: Optional[int] = None
+    unsupported_count: Optional[int] = None
+    iocs: Optional[list[IocOut]] = None
+    unsupported: Optional[list[dict]] = None
+
+
+class HuntRunOut(Out):
+    id: str
+    hunt_id: str
+    case_id: str
+    status: Literal["matches", "no_matches", "no_data"]
+    match_count: int
+    examined: int
+    result: dict
+    actor: str
+    at: str
+
+
+class HuntNoteOut(Out):
+    text: str
+    actor: str
+    at: str
+
+
+class HuntOut(Out):
+    id: str
+    case_id: str
+    title: str
+    kind: str
+    hypothesis: str
+    definition: dict
+    attack: list[str]
+    created_by: str
+    created_at: str
+    state: Literal["open", "concluded"]
+    conclusion: Optional[str] = None
+    conclusion_note: Optional[str] = None
+    concluded_by: Optional[str] = None
+    concluded_at: Optional[str] = None
+    incident_id: Optional[str] = None
+    notes: list[HuntNoteOut]
+    run_count: int
+    last_run: Optional[HuntRunOut] = None
+
+
+class AttackCoverageOut(Out):
+    techniques: dict[str, dict]
+    hunts_run: int
+    note: str
+
+
+REQUEST_MODELS.extend([IocSetIn, HuntCreateIn, HuntNoteIn, HuntConcludeIn, HuntReopenIn, HuntEscalateIn])
+
+
+# ---- endpoints and governed collection (service_fleet.py; docs/ENDPOINTS.md) ------------------------------------------------------------
+class EnrollmentTokenIn(In):
+    label: str = Field(min_length=1, max_length=200)
+    ttl_hours: int = Field(default=24, ge=1, le=168)
+
+
+class EndpointRevokeIn(In):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class CollectionRequestIn(In):
+    endpoint_id: str = Field(pattern=_ID128)
+    profile_id: str = Field(pattern=r"^[a-z0-9_]{3,64}$")
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class CollectionDecisionIn(In):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=2000)
+
+
+class CollectionCancelIn(In):
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class AgentEnrollIn(In):
+    token: str = Field(min_length=40, max_length=80)
+    hostname: str = Field(min_length=1, max_length=255)
+    os: Literal["linux", "windows", "macos"]
+    arch: str = Field(min_length=1, max_length=32)
+    agent_version: str = Field(min_length=1, max_length=64)
+
+
+class AgentHeartbeatIn(In):
+    agent_version: str = Field(min_length=1, max_length=64)
+    info: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentManifestEntryIn(In):
+    path: Optional[str] = Field(default=None, max_length=1024)
+    glob: Optional[str] = Field(default=None, max_length=512)
+    sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+    reason: Optional[str] = Field(default=None, max_length=600)
+
+
+class AgentCompleteIn(In):
+    collected: list[AgentManifestEntryIn] = Field(default_factory=list, max_length=10000)
+    skipped: list[AgentManifestEntryIn] = Field(default_factory=list, max_length=10000)
+    errors: list[AgentManifestEntryIn] = Field(default_factory=list, max_length=10000)
+
+
+class CollectionItemOut(Out):
+    glob: str
+    description: str = ""
+
+
+class CollectionProfileOut(Out):
+    id: str
+    version: str
+    title: str
+    platform: str
+    description: str
+    requires_approval: bool
+    privacy_note: str = ""
+    limitations: str = ""
+    max_files: int
+    max_file_bytes: int
+    max_total_bytes: int
+    items: list[CollectionItemOut]
+    sha256: str
+
+
+class EnrollmentTokenOut(Out):
+    id: str
+    label: str
+    created_by: str
+    created_at: str
+    expires_at: str
+    state: Optional[str] = None
+    revoked_at: Optional[str] = None
+    used_by_endpoint: Optional[str] = None
+    token: Optional[str] = None               # only in the creation response, shown once
+    job_public_key: Optional[str] = None
+
+
+class EndpointOut(Out):
+    id: str
+    enrollment_token_id: str
+    hostname: str
+    os: str
+    arch: str
+    agent_version: str
+    enrolled_at: str
+    last_seen: Optional[str] = None
+    reported_agent_version: Optional[str] = None
+    info: dict = {}
+    status: Literal["online", "offline", "revoked"]
+    revoked_at: Optional[str] = None
+    revocation_reason: Optional[str] = None
+    revoked_by: Optional[str] = None
+
+
+class CollectionArtifactOut(Out):
+    path: str
+    evidence_id: str
+    sha256: str
+    size_bytes: int
+    at: str
+
+
+class CollectionEventOut(Out):
+    id: int
+    kind: str
+    detail: dict
+    actor: str
+    at: str
+
+
+class CollectionOut(Out):
+    id: str
+    case_id: str
+    endpoint_id: str
+    endpoint_hostname: Optional[str] = None
+    profile_id: str
+    profile_version: str
+    profile_sha256: str
+    reason: str
+    requires_approval: bool
+    requested_by: str
+    requested_at: str
+    expires_at: str
+    signature: str
+    state: Literal["pending_approval", "ready", "delivered", "completed", "failed", "rejected", "cancelled", "expired"]
+    approved_by: Optional[str] = None
+    decided_at: Optional[str] = None
+    decision_note: Optional[str] = None
+    delivered_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    cancelled_by: Optional[str] = None
+    failure: Optional[str] = None
+    artifacts: list[CollectionArtifactOut]
+    manifest: Optional[dict] = None
+    events: Optional[list[CollectionEventOut]] = None
+
+
+class AgentEnrollOut(Out):
+    endpoint_id: str
+    credential: str
+    job_public_key: str
+
+
+class AgentHeartbeatOut(Out):
+    endpoint_id: str
+    server_time: str
+
+
+class AgentUploadedOut(Out):
+    path: str
+    sha256: str
+
+
+class AgentJobOut(Out):
+    job: dict
+    signature: str
+    uploaded: list[AgentUploadedOut]
+
+
+class AgentUploadOut(Out):
+    evidence_id: str
+    sha256: str
+    size_bytes: int
+
+
+class AgentCompleteOut(Out):
+    id: str
+    state: str
+    failure: Optional[str] = None
+    artifacts: list[CollectionArtifactOut]
+
+
+REQUEST_MODELS.extend([EnrollmentTokenIn, EndpointRevokeIn, CollectionRequestIn, CollectionDecisionIn, CollectionCancelIn, AgentEnrollIn,
+                       AgentHeartbeatIn, AgentCompleteIn])

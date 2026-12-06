@@ -1,0 +1,20 @@
+id: cloud_logging_disabled
+version: "1"
+title: Cloud audit logging changed or disabled
+hypothesis: Someone stopped, deleted or reconfigured cloud audit logging to hide later activity.
+attack: [T1562.008]
+requires:
+  - {source: event, type: cloud.logging_change}
+query:
+  source: event
+  type: cloud.logging_change
+  all:
+    - {field: data.outcome, op: ne, value: failure}
+false_positives: Planned changes to trails, sinks or diagnostic settings (migration, cost reduction). Check against change records.
+next_steps: Identify the principal and address, what changed, and what happened while logging was off; look for other sources covering that gap.
+validation:
+  positive:
+    - {fields: {kind: cloud.logging_change, data: {action: StopLogging, outcome: success, actor: "arn:aws:iam::111122223333:user/alice"}}}
+  negative:
+    - {fields: {kind: cloud.logging_change, data: {action: StopLogging, outcome: failure}}}
+    - {type: cloud.signin, fields: {kind: cloud.signin, data: {outcome: success}}}

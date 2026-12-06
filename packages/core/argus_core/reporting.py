@@ -54,7 +54,7 @@ def build_correlations(repo, case_id: str, limitations: list) -> dict:
     from .graph.engine import duplicate_groups
     from .graph.rules import RULES
     from .graph.timeline import build_timeline
-    from .graph.view import ASSURANCE_MEANING
+    from .graph.view import ASSURANCE_MEANING, EPISTEMIC
     runs = [r for r in repo.graph_runs_for_case(case_id) if r.status == "succeeded"]
     if not runs:
         limitations.append("No correlation run has been computed for this case: the report contains NO correlations. This does not mean "
@@ -86,7 +86,7 @@ def build_correlations(repo, case_id: str, limitations: list) -> dict:
     for r in rels[:MAX_REPORT_RELATIONSHIPS]:
         sup = [arts[i] for i in r.supports if i in arts]
         rel_out.append({
-            "id": r.id, "rule_id": r.rule_id, "rule_version": r.rule_version, "rel_type": r.rel_type, "assurance": r.assurance,
+            "id": r.id, "rule_id": r.rule_id, "rule_version": r.rule_version, "rel_type": r.rel_type, "assurance": r.assurance, "epistemic": EPISTEMIC[r.assurance],
             "interpretation": ASSURANCE_MEANING[r.assurance], "explanation": r.explanation,
             "src_entity": {"id": r.src_entity_id, "type": ents[r.src_entity_id].type, "key": ents[r.src_entity_id].key},
             "dst_entity": {"id": r.dst_entity_id, "type": ents[r.dst_entity_id].type, "key": ents[r.dst_entity_id].key},

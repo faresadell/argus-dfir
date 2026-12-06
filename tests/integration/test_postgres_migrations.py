@@ -73,6 +73,14 @@ GRAPH_TABLES = ("graph_requests", "graph_runs", "artifacts", "artifact_sources",
                 "relationship_support")
 ENGINE_TABLES = ("engine_requests", "engine_tasks", "engine_task_events")
 CASE_TABLES = ("case_events",)  # migration 0011
+LICENSE_TABLES = ("license_installs",)  # migration 0012
+INCIDENT_TABLES = ("incidents", "incident_events", "incident_tasks", "incident_task_events")  # migration 0013
+RETENTION_TABLES = ("legal_holds", "disposal_requests", "disposal_events", "evidence_disposals")  # migration 0014
+HUNT_TABLES = ("ioc_sets", "hunts", "hunt_events", "hunt_runs")  # migration 0015
+FLEET_TABLES = ("endpoint_enrollment_tokens", "endpoint_token_revocations", "endpoints", "endpoint_revocations", "collection_jobs",
+                "collection_job_events")  # migration 0016 (append-only); endpoint_status is the one mutable table
+IDENTITY_TABLES = ("auth_mfa_events", "auth_mfa_uses", "auth_external_identities", "auth_external_identity_revocations", "oidc_auth_requests",
+                   "oidc_auth_request_uses")  # migration 0017 (append-only)
 PHASE3_TABLES = ("case_access_events", "analysis_runs", "observations", "findings", "finding_observations",
                  "finding_reviews", "reports")
 
@@ -87,7 +95,7 @@ class MigrationRunnerTests(PgBase):
             digest = __import__("hashlib").sha256(f.read_bytes()).hexdigest()
             expected.append(f"{int(f.name[:4])}|{f.name}|{digest}")
         self.assertEqual(out.strip().splitlines(), expected)
-        self.assertEqual(len(expected), 11)
+        self.assertEqual(len(expected), 17)
         r = self.pg.migrate(self.db)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("skip   0001_initial.sql", r.stdout)
@@ -101,7 +109,12 @@ class MigrationRunnerTests(PgBase):
         self.assertIn("skip   0009_raw_output_crosscheck_stream.sql", r.stdout)
         self.assertIn("skip   0010_engine.sql", r.stdout)
         self.assertIn("skip   0011_case_lifecycle.sql", r.stdout)
-        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "11")
+        self.assertIn("skip   0012_licensing.sql", r.stdout)
+        self.assertIn("skip   0013_incident_response.sql", r.stdout)
+        self.assertIn("skip   0014_retention.sql", r.stdout)
+        self.assertIn("skip   0015_threat_hunting.sql", r.stdout)
+        self.assertIn("skip   0016_endpoints.sql", r.stdout)
+        self.assertEqual(self.ok("SELECT count(*) FROM schema_migrations").strip(), "17")
 
     def test_modified_applied_migration_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -144,12 +157,14 @@ class SchemaObjectsTests(PgBase):
     def test_tables_triggers_and_indexes_exist(self):
         tables = set(self.ok("SELECT tablename FROM pg_tables WHERE schemaname='public'").split())
         self.assertEqual(tables, {"cases", "evidence_items", "integrity_checks", "custody_events", "audit_log",
-                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES) | set(CASE_TABLES))
+                                  "schema_migrations"} | set(PHASE3_TABLES) | set(AUTH_TABLES) | set(JOB_TABLES) | set(GRAPH_TABLES) | set(ENGINE_TABLES) | set(CASE_TABLES) | set(LICENSE_TABLES) | set(INCIDENT_TABLES) | set(RETENTION_TABLES) | set(HUNT_TABLES) | set(FLEET_TABLES) | set(IDENTITY_TABLES) | {"endpoint_status"})
         triggers = set(self.ok("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal").split())
         for t in ("custody_events_append_only", "custody_events_no_truncate", "audit_log_append_only",
                   "audit_log_no_truncate", "integrity_checks_append_only", "integrity_checks_no_truncate",
                   "evidence_items_no_delete", "evidence_items_no_truncate", "evidence_items_update_guard",
-                  "custody_events_link_guard", "audit_log_link_guard", "case_events_append_only", "case_events_no_truncate"):
+                  "custody_events_link_guard", "audit_log_link_guard", "case_events_append_only", "case_events_no_truncate",
+                  "license_installs_append_only", "license_installs_no_truncate") + tuple(
+                      f"{t}_{k}" for t in INCIDENT_TABLES + RETENTION_TABLES + HUNT_TABLES + FLEET_TABLES + IDENTITY_TABLES for k in ("append_only", "no_truncate")):
             self.assertIn(t, triggers)
         indexes = set(self.ok("SELECT indexname FROM pg_indexes WHERE schemaname='public'").split())
         for i in ("evidence_items_case_idx", "evidence_items_sha256_idx", "integrity_checks_evidence_idx",
@@ -191,6 +206,108 @@ class ConstraintTests(PgBase):
 
 
 class AppendOnlyTests(PgBase):
+    def test_incident_tables_are_append_only(self):
+        self.ok(SEED_CASE)
+        case = self.ok("SELECT id FROM cases LIMIT 1").strip()
+        self.ok(f"INSERT INTO incidents VALUES ('i1','{case}','t','malware','','high','p1',NULL,'u','t');"
+                "INSERT INTO incident_events(incident_id,kind,payload_json,actor,at) VALUES ('i1','update','{}','u','t');"
+                "INSERT INTO incident_tasks VALUES ('k1','i1',NULL,NULL,'t','contain','contain','endpoint.isolate',1,'','','u','t');"
+                "INSERT INTO incident_task_events(task_id,kind,payload_json,actor,at) VALUES ('k1','approved','{}','u','t');")
+        for t in ("incidents", "incident_events", "incident_tasks", "incident_task_events"):
+            self.rejected(f"DELETE FROM {t}", "append-only")
+            self.rejected(f"TRUNCATE {t} CASCADE", "append-only")
+        self.rejected("UPDATE incident_task_events SET kind='rejected'", "append-only")
+        self.rejected("UPDATE incidents SET severity='low'", "append-only")
+        self.rejected("INSERT INTO incident_task_events(task_id,kind,payload_json,actor,at) VALUES ('k1','self_approved','{}','u','t')",
+                      "violates check constraint")
+        self.rejected("INSERT INTO incident_events(incident_id,kind,payload_json,actor,at) VALUES ('i1','update','not json','u','t')", "json")
+
+    def test_retention_tables_are_append_only(self):
+        self.ok(SEED_CASE + evidence_sql())
+        case = self.ok("SELECT id FROM cases LIMIT 1").strip()
+        self.ok(f"INSERT INTO legal_holds(case_id,action,reason,actor,at) VALUES ('{case}','place','litigation','admin','t');"
+                f"INSERT INTO disposal_requests VALUES ('d1','{case}','retention elapsed','{{}}','admin','t');"
+                "INSERT INTO disposal_events(request_id,kind,detail_json,actor,at) VALUES ('d1','approved','{}','admin2','t');"
+                f"INSERT INTO evidence_disposals VALUES ('{EV}','{case}','d1','{H}',5,'admin','t');")
+        for t in ("legal_holds", "disposal_requests", "disposal_events", "evidence_disposals"):
+            self.rejected(f"DELETE FROM {t}", "append-only")
+            self.rejected(f"TRUNCATE {t} CASCADE", "append-only")
+        self.rejected("UPDATE legal_holds SET action='release'", "append-only")
+        self.rejected("UPDATE evidence_disposals SET sha256=sha256", "append-only")
+        self.rejected(f"INSERT INTO legal_holds(case_id,action,reason,actor,at) VALUES ('{case}','lift','x','admin','t')", "violates check constraint")
+        self.rejected(f"INSERT INTO legal_holds(case_id,action,reason,actor,at) VALUES ('{case}','place','  ','admin','t')", "violates check constraint")
+        self.rejected("INSERT INTO disposal_events(request_id,kind,detail_json,actor,at) VALUES ('d1','self_approved','{}','a','t')",
+                      "violates check constraint")
+
+    def test_hunt_tables_are_append_only(self):
+        self.ok(SEED_CASE)
+        case = self.ok("SELECT id FROM cases LIMIT 1").strip()
+        self.ok(f"INSERT INTO ioc_sets VALUES ('s1','{case}','feed','csv','{H}','[]','[]','u','t');"
+                f"INSERT INTO hunts VALUES ('h1','{case}','Sudo','library','','{{}}','[]','u','t');"
+                "INSERT INTO hunt_events(hunt_id,kind,payload_json,actor,at) VALUES ('h1','note','{}','u','t');"
+                f"INSERT INTO hunt_runs VALUES ('r1','h1','{case}','no_data',0,0,'{{}}','u','t');")
+        for t in HUNT_TABLES:
+            self.rejected(f"DELETE FROM {t}", "append-only")
+            self.rejected(f"TRUNCATE {t} CASCADE", "append-only")
+        self.rejected("UPDATE hunt_runs SET status='matches'", "append-only")
+        self.rejected("UPDATE hunts SET title='x'", "append-only")
+        self.rejected(f"INSERT INTO hunt_runs VALUES ('r2','h1','{case}','clean',0,0,'{{}}','u','t')", "violates check constraint")
+        self.rejected(f"INSERT INTO hunts VALUES ('h2','{case}','x','shell','','{{}}','[]','u','t')", "violates check constraint")
+        self.rejected(f"INSERT INTO ioc_sets VALUES ('s2','{case}','feed','csv','nothex','[]','[]','u','t')", "violates check constraint")
+
+    def test_fleet_tables_are_append_only_and_single_use(self):
+        self.ok(SEED_CASE)
+        case = self.ok("SELECT id FROM cases LIMIT 1").strip()
+        self.ok(f"INSERT INTO endpoint_enrollment_tokens VALUES ('t1','{H}','web','admin','t','t2');"
+                f"INSERT INTO endpoint_enrollment_tokens VALUES ('t2','{'b' * 64}','web','admin','t','t2');"
+                "INSERT INTO endpoint_token_revocations VALUES ('t2','admin','t');"
+                f"INSERT INTO endpoints VALUES ('e1','t1','{'c' * 64}','web1','linux','x86_64','1.0','t');"
+                "INSERT INTO endpoint_status VALUES ('e1','t','1.0','{}');"
+                "UPDATE endpoint_status SET last_seen='t3' WHERE endpoint_id='e1';"
+                f"INSERT INTO collection_jobs VALUES ('j1','{case}','e1','linux_auth_logs','1','{H}','why',0,'u','t','t2','{{}}','sig');"
+                "INSERT INTO collection_job_events(job_id,kind,detail_json,actor,at) VALUES ('j1','delivered','{}','endpoint:e1','t');"
+                "INSERT INTO endpoint_revocations VALUES ('e1','rebuilt','admin','t');")
+        for t in FLEET_TABLES:
+            self.rejected(f"DELETE FROM {t}", "append-only")
+            self.rejected(f"TRUNCATE {t} CASCADE", "append-only")
+        self.rejected("UPDATE endpoints SET credential_sha256=credential_sha256", "append-only")
+        self.rejected("UPDATE collection_job_events SET kind='completed'", "append-only")
+        self.rejected(f"INSERT INTO endpoints VALUES ('e2','t1','{'d' * 64}','web2','linux','x86_64','1.0','t')", "duplicate key")   # one token, one endpoint
+        self.rejected(f"INSERT INTO endpoints VALUES ('e3','t2','{'e' * 64}','w','bsd','x86_64','1.0','t')", "violates check constraint")
+        self.rejected("INSERT INTO collection_job_events(job_id,kind,detail_json,actor,at) VALUES ('j1','executed','{}','x','t')",
+                      "violates check constraint")
+        self.rejected(f"INSERT INTO endpoint_enrollment_tokens VALUES ('t3','plaintext-token','x','a','t','t2')", "violates check constraint")
+
+    def test_identity_tables_are_append_only_and_single_use(self):
+        u = "s-mfa-1"
+        self.ok(f"INSERT INTO auth_users(subject_id,username,username_norm,created_at,created_by) VALUES ('{u}','mfa1','mfa1','t','admin');"
+                f"INSERT INTO auth_mfa_events(subject_id,action,secret_enc,at,by_actor) VALUES ('{u}','enroll','v1:abc','t','user:{u}');"
+                f"INSERT INTO auth_mfa_events(subject_id,action,recovery_json,at,by_actor) VALUES ('{u}','activate','[]','t','user:{u}');"
+                f"INSERT INTO auth_mfa_uses(subject_id,kind,ref,at) VALUES ('{u}','totp','100','t');"
+                f"INSERT INTO auth_external_identities VALUES ('x1','{u}','https://idp','sub1','admin','t');"
+                "INSERT INTO auth_external_identity_revocations VALUES ('x1','admin','t');"
+                f"INSERT INTO oidc_auth_requests VALUES ('{'a' * 64}','{'n' * 32}','{'v' * 64}','t','t2');"
+                f"INSERT INTO oidc_auth_request_uses VALUES ('{'a' * 64}','t');")
+        for t in IDENTITY_TABLES:
+            self.rejected(f"DELETE FROM {t}", "append-only")
+            self.rejected(f"TRUNCATE {t} CASCADE", "append-only")
+        self.rejected("UPDATE auth_mfa_events SET action='reset'", "append-only")
+        self.rejected(f"INSERT INTO auth_mfa_uses(subject_id,kind,ref,at) VALUES ('{u}','totp','100','t')", "duplicate key")  # a step once
+        self.rejected(f"INSERT INTO oidc_auth_request_uses VALUES ('{'a' * 64}','t')", "duplicate key")                    # a state once
+        self.rejected(f"INSERT INTO auth_mfa_events(subject_id,action,secret_enc,at,by_actor) VALUES ('{u}','enroll','PLAINSECRET','t','x')",
+                      "violates check constraint")                                                                         # never plaintext
+        self.rejected(f"INSERT INTO auth_mfa_events(subject_id,action,at,by_actor) VALUES ('{u}','enroll','t','x')", "violates check constraint")
+        self.rejected(f"INSERT INTO oidc_auth_requests VALUES ('raw-state','{'n' * 32}','{'v' * 64}','t','t2')", "violates check constraint")
+
+    def test_license_installs_are_append_only(self):
+        self.ok("INSERT INTO license_installs(license_id,document,document_sha256,installed_by,installed_at) "
+                f"VALUES ('L-1','{{}}','{'a' * 64}','admin','2027-01-01T00:00:00+00:00');")
+        self.rejected("UPDATE license_installs SET license_id='L-2'", "append-only")
+        self.rejected("DELETE FROM license_installs", "append-only")
+        self.rejected("TRUNCATE license_installs", "append-only")
+        self.rejected(f"INSERT INTO license_installs(license_id,document,document_sha256,installed_by,installed_at) "
+                      f"VALUES ('L-3','{{}}','not-a-hash','admin','t');", "violates check constraint")
+
     def test_update_delete_truncate_rejected_even_for_superuser(self):
         self.seed()
         for table, update in (("custody_events", "SET actor='x'"), ("audit_log", "SET actor='x'"),

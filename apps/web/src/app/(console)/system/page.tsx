@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Database, Globe, RefreshCw, Server } from "lucide-react";
+import { Activity, Database, Download, Globe, LifeBuoy, RefreshCw, Server } from "lucide-react";
 import { Async, Card, KV, Notice, PageHeader, StatusBadge } from "@/components/ui";
-import { useApi } from "@/lib/api";
-import { isExaminer, useMe } from "@/lib/session";
+import { api, ApiError, useApi } from "@/lib/api";
+import { isAdmin, isExaminer, useMe } from "@/lib/session";
 import type { AnalyzerTool, CapabilitiesOut, EngineTool } from "@/lib/types";
 
 interface Probe {
@@ -20,6 +20,59 @@ interface Health {
 function ProbeBadge({ p }: { p: Probe | undefined }) {
   if (!p) return <StatusBadge value="queued" label="checking" pulse={false} />;
   return <StatusBadge value={p.ok ? "available" : "unavailable"} label={p.ok ? `ok · ${p.ms} ms` : p.status ? `HTTP ${p.status}` : "unreachable"} pulse={false} />;
+}
+
+interface SupportBundle {
+  sha256: string;
+  bundle: Record<string, unknown>;
+}
+
+/** Admin only. The bundle is built server-side from an allow-list (no evidence, case content, usernames, paths or secrets),
+ *  audited with its SHA-256, and shown here in full so the administrator reads exactly what they would send. Nothing is uploaded. */
+function SupportBundleCard() {
+  const [b, setB] = useState<SupportBundle>();
+  const [err, setErr] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const create = async () => {
+    setBusy(true);
+    setErr(undefined);
+    try {
+      setB(await api.post<SupportBundle>("/support-bundle"));
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "request failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const text = b ? JSON.stringify(b, null, 2) : "";
+  const href = b ? `data:application/json;charset=utf-8,${encodeURIComponent(text)}` : undefined;
+  return (
+    <Card title={<span className="row"><LifeBuoy size={15} /> Support bundle</span>} hint="Diagnostics for the vendor; recorded in the audit log">
+      <div className="stack-sm">
+        <p className="small muted">
+          Versions, configuration states, counts, schema and integrity checks, and tool availability. It contains no evidence, file names,
+          hashes, case content, usernames, addresses, paths or credentials. Read it before you send it; ARGUS uploads nothing.
+        </p>
+        <div className="row">
+          <button className="btn" onClick={() => void create()} disabled={busy}>
+            {busy ? "Creating…" : "Create support bundle"}
+          </button>
+          {b && href && (
+            <a className="btn" href={href} download={`argus-support-${b.sha256.slice(0, 12)}.json`}>
+              <Download size={14} /> Download
+            </a>
+          )}
+        </div>
+        {err && <Notice tone="warn" title="Could not create the bundle">{err}</Notice>}
+        {b && (
+          <>
+            <KV items={[["SHA-256", <code key="h">{b.sha256}</code>]]} />
+            <pre className="code" aria-label="Support bundle contents" style={{ maxHeight: 320, overflow: "auto" }}>{text}</pre>
+          </>
+        )}
+      </div>
+    </Card>
+  );
 }
 
 export default function SystemPage() {
@@ -104,6 +157,8 @@ export default function SystemPage() {
             </Async>
           </Card>
         </div>
+
+        {isAdmin(me) && <SupportBundleCard />}
 
         {isExaminer(me) && (
           <Card title="Investigation engine tools" hint="Availability as determined on the API host right now">

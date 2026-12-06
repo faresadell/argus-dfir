@@ -35,6 +35,11 @@ _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 class Role(str, enum.Enum):
     ADMIN = "admin"
     EXAMINER = "examiner"
+    SERVICE = "service"      # the analysis runner's account: no case work, no seat (it executes each request as its requester)
+
+
+# Roles that do not occupy a licensed examiner seat.
+NON_SEAT_ROLES = frozenset({"admin", "service"})
 
 
 class Permission(str, enum.Enum):
@@ -61,6 +66,22 @@ class Permission(str, enum.Enum):
     ENGINE_SUBMIT = "engine.submit"
     ENGINE_READ = "engine.read"
     USER_MANAGE = "user.manage"
+    LICENSE_MANAGE = "license.manage"
+    INCIDENT_READ = "incident.read"
+    INCIDENT_WRITE = "incident.write"
+    INCIDENT_APPROVE = "incident.approve"
+    LEGAL_HOLD_READ = "legal_hold.read"
+    LEGAL_HOLD_MANAGE = "legal_hold.manage"
+    RETENTION_MANAGE = "retention.manage"
+    HUNT_READ = "hunt.read"
+    HUNT_WRITE = "hunt.write"
+    HUNT_RUN = "hunt.run"
+    ENDPOINT_READ = "endpoint.read"
+    ENDPOINT_MANAGE = "endpoint.manage"
+    ENDPOINT_COLLECT = "endpoint.collect"
+    COLLECTION_READ = "collection.read"          # collections are case content: examiners only
+    CASE_EXPORT = "case.export"                  # signed export of a case's records (members only)
+    SUPPORT_BUNDLE = "support.bundle"           # diagnostics without evidence or case content: administrators only
     SELF_SERVICE = "account.self"
 
 
@@ -72,16 +93,24 @@ ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
                               Permission.CASE_READ, Permission.CASE_UPDATE, Permission.CASE_ACCESS_MANAGE, Permission.ANALYSIS_RUN,
                               Permission.ANALYSIS_READ, Permission.FINDING_CREATE, Permission.FINDING_REVIEW,
                               Permission.FINDING_READ, Permission.REPORT_GENERATE, Permission.REPORT_READ, Permission.GRAPH_REQUEST,
-                              Permission.GRAPH_READ, Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE}),
+                              Permission.GRAPH_READ, Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE,
+                              Permission.INCIDENT_READ, Permission.INCIDENT_WRITE, Permission.INCIDENT_APPROVE, Permission.LEGAL_HOLD_READ,
+                              Permission.HUNT_READ, Permission.HUNT_WRITE, Permission.HUNT_RUN,
+                              Permission.ENDPOINT_READ, Permission.ENDPOINT_COLLECT, Permission.COLLECTION_READ, Permission.CASE_EXPORT}),
+    # The runner logs in as a service account and needs engine.submit to take requests; every request then runs as ITS REQUESTER, whose
+    # case access is re-checked. A service account can never be granted case access (service._change_access), so it cannot do case work.
+    Role.SERVICE: frozenset({Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
                            Permission.AUDIT_VERIFY, Permission.AUDIT_READ, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
-                           Permission.SELF_SERVICE}),
+                           Permission.LICENSE_MANAGE, Permission.SELF_SERVICE, Permission.LEGAL_HOLD_READ, Permission.LEGAL_HOLD_MANAGE,
+                           Permission.RETENTION_MANAGE, Permission.ENDPOINT_READ, Permission.ENDPOINT_MANAGE, Permission.SUPPORT_BUNDLE}),
 })
 
 # Permissions an admin may use on ANY case (integrity oversight and access administration). Every other permission
 # on a case-scoped object additionally requires explicit case membership, for examiners and admins alike.
 ADMIN_OVERSIGHT = frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
-                             Permission.AUDIT_VERIFY, Permission.CASE_ACCESS_MANAGE})
+                             Permission.AUDIT_VERIFY, Permission.CASE_ACCESS_MANAGE, Permission.LEGAL_HOLD_READ, Permission.LEGAL_HOLD_MANAGE,
+                             Permission.RETENTION_MANAGE})
 
 _ISSUER = object()  # module-private seal; see the limit documented above
 

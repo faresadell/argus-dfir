@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Activity, Briefcase, ChevronRight, Cpu, Gauge, Globe, KeyRound, LogOut, Menu, Moon, ScrollText, ShieldCheck, Sun, Users, Wrench,
+  Activity, Briefcase, ChevronRight, Cpu, Gauge, Globe, KeyRound, LogOut, Menu, Moon, ScrollText, ShieldCheck, Sun, Users, Wrench, FileKey2, Siren, Archive, Crosshair, Laptop,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { isAdmin, isExaminer, useMe } from "@/lib/session";
@@ -22,7 +22,7 @@ function Logo() {
 const SEGMENT_LABEL: Record<string, string> = {
   cases: "Cases", evidence: "Evidence", investigations: "Investigations", findings: "Findings", timeline: "Timeline",
   correlation: "Correlation", reports: "Reports", activity: "Activity", tools: "Tools & capabilities", system: "System health",
-  admin: "Administration", users: "Users", audit: "Audit log", account: "My account",
+  admin: "Administration", users: "Users", audit: "Audit log", retention: "Retention", incidents: "Incidents", hunts: "Threat hunting", endpoints: "Endpoints", license: "Licence", account: "My account",
 };
 
 function Crumbs() {
@@ -61,6 +61,9 @@ export function Shell({ children }: { children: ReactNode }) {
       items: [
         { href: "/", label: t("nav.dashboard"), icon: <Gauge size={17} />, show: isExaminer(me) },
         { href: "/cases", label: t("nav.cases"), icon: <Briefcase size={17} />, show: isExaminer(me) },
+        { href: "/incidents", label: t("nav.incidents"), icon: <Siren size={17} />, show: isExaminer(me) },
+        { href: "/hunts", label: t("nav.hunts"), icon: <Crosshair size={17} />, show: isExaminer(me) },
+        { href: "/endpoints", label: t("nav.endpoints"), icon: <Laptop size={17} />, show: true },
       ],
     },
     {
@@ -75,6 +78,8 @@ export function Shell({ children }: { children: ReactNode }) {
       items: [
         { href: "/admin/users", label: t("nav.users"), icon: <Users size={17} />, show: isAdmin(me) },
         { href: "/admin/audit", label: t("nav.audit"), icon: <ScrollText size={17} />, show: isAdmin(me) },
+        { href: "/admin/retention", label: t("nav.retention"), icon: <Archive size={17} />, show: isAdmin(me) },
+        { href: "/license", label: t("nav.license"), icon: <FileKey2 size={17} />, show: true },
         { href: "/account", label: t("nav.account"), icon: <KeyRound size={17} />, show: true },
       ],
     },

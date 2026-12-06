@@ -4,7 +4,7 @@
     python -m argus_core.storecheck --repair [--retry-anchors] [--quarantine-days N]                       conservative, audited repair
 
 Checks the database, the object store and the anchor log as ONE logical set and reports every inconsistency under its own code:
-  database -> store   missing_bytes, size_mismatch, hash_mismatch (--verify-hashes), unreadable, bad_storage_path
+  database -> store   missing_bytes, size_mismatch, hash_mismatch (--verify-hashes), unreadable, bad_storage_path, disposed_bytes_remain (warning)
   store -> database   orphan_object (dead owner: repairable), ingest_in_progress (live owner: left alone), orphan_unowned / orphan_ambiguous_owner
                       (reported, never touched), malformed_object
   staging / spool     stale_staging_part, stale_intent, stale_upload_spool (dead owner: repairable); *_in_progress; *_unowned / *_ambiguous (untouched)
@@ -132,7 +132,17 @@ class StoreChecker:
 
     # database -> store
     def _db_to_store(self, rows, f, verify_hashes) -> None:
+        disposed = self.repo.disposed_evidence_ids() if hasattr(self.repo, "disposed_evidence_ids") else set()
         for r in rows:
+            if r.id in disposed:                             # disposed under the retention policy (migration 0014): absence is expected
+                try:
+                    present = os.path.lexists(self.store.path_for(r.storage_relpath))
+                except ValidationError:
+                    present = False
+                if present:
+                    f.append(Finding("disposed_bytes_remain", WARNING, "evidence", r.id, "disposal is recorded but bytes remain in the object store; "
+                                     "execute the disposal request again to remove them", r.case_id))
+                continue
             try:
                 path = self.store.path_for(r.storage_relpath)
             except ValidationError:

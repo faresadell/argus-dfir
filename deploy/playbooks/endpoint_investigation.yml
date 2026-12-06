@@ -1,0 +1,26 @@
+id: endpoint_investigation
+version: 1.0.0
+title: Endpoint investigation
+categories: [malware, insider, other]
+summary: >-
+  Collect and analyse the artefacts of one endpoint (processes, persistence, user activity, filesystem and registry) and build its
+  timeline, without changing the endpoint unless a containment step is approved.
+prerequisites:
+  - The endpoint owner has authorised collection (enrolled ARGUS agent or a manual triage collection).
+evidence_sources:
+  - Triage collection (event logs, registry hives, prefetch, LNK, Amcache, browser history, auth logs)
+  - Memory image where supported
+  - Disk image where required
+success_criteria:
+  - The endpoint timeline is built from recorded evidence; undated items are listed apart.
+  - Persistence and user-activity findings carry evidence references.
+failure_handling:
+  - If collection fails, record the collector error and what was not collected.
+report_sections: [endpoint, collection, persistence, user_activity, timeline, conclusions]
+steps:
+  - {id: collect, phase: triage, kind: collect, action: endpoint.collect, title: Collect triage artefacts,
+     guidance: "Run an authorised collection profile (enrolled agent) or ingest a manual collection.", success: Collection ingested and hashed}
+  - {id: analyse, phase: investigate, kind: investigate, title: Analyse the endpoint artefacts,
+     guidance: "Run an ARGUS investigation over the collection.", success: Investigation finished}
+  - {id: timeline, phase: investigate, kind: investigate, title: Review the endpoint timeline, guidance: "Timeline view of the case.", success: Timeline reviewed}
+  - {id: review, phase: post_incident, kind: review, title: Conclusions and follow-ups, guidance: "Record conclusions and follow-ups.", success: Recorded}

@@ -1,0 +1,19 @@
+id: risky_downloads
+version: "1"
+title: Browser download of executable or script files
+hypothesis: A user or actor downloaded a tool or payload through the browser.
+attack: [T1105]
+requires:
+  - {source: event, type: browser.download}
+query:
+  source: event
+  type: browser.download
+  all:
+    - {field: data.file, op: endswith_any, value: [.exe, .dll, .scr, .ps1, .bat, .cmd, .js, .vbs, .hta, .msi, .iso, .lnk], case: insensitive}
+false_positives: Software installers downloaded by users or IT staff.
+next_steps: Hash the downloaded file if it was acquired; check the source host against threat intelligence.
+validation:
+  positive:
+    - {fields: {data: {file: Invoice.PDF.exe, source_host: files.example.net}}}
+  negative:
+    - {fields: {data: {file: report.pdf}}}

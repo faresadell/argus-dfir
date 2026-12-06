@@ -153,6 +153,15 @@ export const EVIDENCE_TYPE_LABEL: Record<string, string> = {
   evtx: "Windows event log (EVTX)",
   registry_hive: "Windows registry hive",
   windows_prefetch: "Windows Prefetch",
+  ntfs_mft: "NTFS $MFT",
+  ntfs_usnjrnl: "NTFS change journal ($UsnJrnl)",
+  windows_recycle_bin: "Recycle Bin record ($I)",
+  windows_scheduled_task: "Scheduled task (XML)",
+  ole_compound_file: "Compound file (OLE2: Jump List, legacy Office, MSI)",
+  windows_custom_destinations: "Jump List (custom destinations)",
+  windows_powershell_history: "PowerShell history (PSReadLine)",
+  ese_database: "ESE database (SRUM, WebCache, ...)",
+  linux_utmp: "Linux login records (utmp/wtmp/btmp)",
   windows_lnk: "Windows shortcut (LNK)",
   memory_image: "Memory image",
   sqlite_db: "SQLite database",
@@ -164,3 +173,6 @@ export function evidenceTypeLabel(t: string | null | undefined): string {
   if (!t) return "Not classified yet";
   return EVIDENCE_TYPE_LABEL[t] || t.replace(/_/g, " ");
 }
+
+/** Badge tone per incident severity. */
+export const SEV_TONE: Record<string, string> = { critical: "danger", high: "danger", medium: "warn", low: "" };

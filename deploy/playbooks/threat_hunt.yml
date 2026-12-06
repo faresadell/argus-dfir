@@ -1,0 +1,23 @@
+id: threat_hunt
+version: 1.0.0
+title: Threat hunting campaign
+categories: [hunt, other]
+summary: >-
+  A hypothesis-driven hunt across authorised evidence: state the hypothesis and its ATT&CK techniques, check data coverage, run
+  the hunts, review the hits, and either open an incident or record the negative result with its coverage.
+prerequisites:
+  - The hunt scope (cases and evidence) is authorised.
+evidence_sources:
+  - Normalised artefacts and engine findings of the cases in scope
+success_criteria:
+  - The hypothesis, techniques and data coverage are recorded before results are interpreted.
+  - Every hit is reviewed; a negative result states which data was and was not covered.
+failure_handling:
+  - Missing data sources are recorded as coverage gaps; the hunt is not reported as negative for techniques it could not see.
+report_sections: [hypothesis, coverage, results, conclusions]
+steps:
+  - {id: hypothesis, phase: triage, kind: hunt, title: State the hypothesis and techniques, guidance: "Create the hunt in ARGUS with ATT&CK techniques.", success: Hunt recorded}
+  - {id: coverage, phase: investigate, kind: hunt, title: Check data coverage, guidance: "Review the coverage report of the hunt.", success: Coverage reviewed}
+  - {id: run, phase: investigate, kind: hunt, title: Run the hunt queries, guidance: "Execute the hunt.", success: Hunt executed}
+  - {id: review-hits, phase: investigate, kind: investigate, title: Review hits, guidance: "Mark each hit as benign, suspicious or malicious.", success: All hits reviewed}
+  - {id: review, phase: post_incident, kind: review, title: Conclusions, guidance: "Record conclusions and detection follow-ups.", success: Recorded}

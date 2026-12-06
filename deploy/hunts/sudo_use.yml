@@ -1,0 +1,19 @@
+id: sudo_use
+version: "1"
+title: Privilege elevation with sudo
+hypothesis: An account elevated privileges on a Linux host during the period of interest.
+attack: [T1548.003]
+requires:
+  - {source: event, type: auth.sudo}
+query:
+  source: event
+  type: auth.sudo
+  all:
+    - {field: kind, op: eq, value: auth.sudo}
+false_positives: Routine administration; review against the expected administrators.
+next_steps: Review which commands followed and whether the account normally uses sudo.
+validation:
+  positive:
+    - {fields: {kind: auth.sudo, data: {user: alice}}}
+  negative:
+    - {type: auth.ssh_accepted, fields: {kind: auth.ssh_accepted}}

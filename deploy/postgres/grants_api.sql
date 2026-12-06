@@ -25,3 +25,18 @@ GRANT SELECT, INSERT ON engine_requests, engine_tasks, engine_task_events TO arg
 GRANT UPDATE (cancel_requested) ON engine_requests TO argus_api;
 -- Case lifecycle (migration 0011): the API appends status/detail changes; never updates or deletes.
 GRANT SELECT, INSERT ON case_events TO argus_api;
+-- Licensing (migration 0012): the API appends licence installations; never updates or deletes.
+GRANT SELECT, INSERT ON license_installs TO argus_api;
+-- Incident response (migration 0013): append-only.
+GRANT SELECT, INSERT ON incidents, incident_events, incident_tasks, incident_task_events TO argus_api;
+-- Legal hold, retention and disposal (migration 0014): append-only.
+GRANT SELECT, INSERT ON legal_holds, disposal_requests, disposal_events, evidence_disposals TO argus_api;
+-- Threat hunting (migration 0015): append-only.
+GRANT SELECT, INSERT ON ioc_sets, hunts, hunt_events, hunt_runs TO argus_api;
+-- Endpoint fleet (migration 0016): append-only records; only the heartbeat row of endpoint_status is updated.
+GRANT SELECT, INSERT ON endpoint_enrollment_tokens, endpoint_token_revocations, endpoints, endpoint_revocations,
+  collection_jobs, collection_job_events TO argus_api;
+GRANT SELECT, INSERT, UPDATE ON endpoint_status TO argus_api;
+-- Second factor and single sign-on (migration 0017): append-only.
+GRANT SELECT, INSERT ON auth_mfa_events, auth_mfa_uses, auth_external_identities, auth_external_identity_revocations,
+  oidc_auth_requests, oidc_auth_request_uses TO argus_api;

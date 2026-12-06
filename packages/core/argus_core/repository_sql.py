@@ -21,6 +21,12 @@ from .models import (JOB_ACTIVE, JOB_TERMINAL, JOB_TRANSITIONS, AnalysisJob, Ana
 from .repository_api import Appended
 from .repository_engine import EngineRepositoryMixin
 from .repository_case import CaseRepositoryMixin
+from .repository_license import LicenseRepositoryMixin
+from .repository_incident import IncidentRepositoryMixin
+from .repository_retention import RetentionRepositoryMixin
+from .repository_hunt import HuntRepositoryMixin
+from .repository_fleet import FleetRepositoryMixin
+from .repository_identity import IdentityRepositoryMixin
 from .repository_graph import GraphRepositoryMixin
 
 
@@ -68,7 +74,9 @@ class _Tx:
         self.appended.append(("audit", seq, h))
 
 
-class SqlRepositoryBase(GraphRepositoryMixin, EngineRepositoryMixin, CaseRepositoryMixin):
+class SqlRepositoryBase(GraphRepositoryMixin, EngineRepositoryMixin, CaseRepositoryMixin, LicenseRepositoryMixin,
+                        IncidentRepositoryMixin, RetentionRepositoryMixin, HuntRepositoryMixin, FleetRepositoryMixin,
+                        IdentityRepositoryMixin):
     # ---- dialect hooks -----------------------------------------------------
     def _connect(self) -> Any:  # returns a connection in autocommit mode
         raise NotImplementedError

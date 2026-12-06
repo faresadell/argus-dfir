@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState, type FormEvent } from "react";
-import { Fingerprint, GitBranch, Lock, ShieldCheck, FileText } from "lucide-react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { Fingerprint, GitBranch, KeyRound, Lock, LogIn, ShieldCheck, FileText } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 
 function LoginForm() {
@@ -11,8 +11,20 @@ function LoginForm() {
   const params = useSearchParams();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [otp, setOtp] = useState("");
+  const [needOtp, setNeedOtp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sso, setSso] = useState<{ enabled: boolean; name?: string } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/v1/auth/oidc/config", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setSso(d))
+      .catch(() => setSso(null));
+  }, []);
+
+  const ssoError = params.get("sso_error");
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -23,15 +35,22 @@ function LoginForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ username: username.trim(), password }),
+        body: JSON.stringify(needOtp ? { username: username.trim(), password, otp: otp.trim() } : { username: username.trim(), password }),
       });
       if (!r.ok) {
+        const code = ((await r.json().catch(() => ({}))) as { error?: { code?: string } }).error?.code;
+        if (code === "mfa_required") {
+          setNeedOtp(true);
+          return;
+        }
         if (r.status === 429) setError(t("login.rate"));
         else if (r.status === 502) setError(t("error.unreachable"));
-        else setError(t("login.failed"));
+        else setError(needOtp ? t("login.otp.failed") : t("login.failed"));
+        setOtp("");
         return;
       }
       setPassword("");
+      setOtp("");
       const next = params.get("next");
       router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/");
       router.refresh();
@@ -52,6 +71,18 @@ function LoginForm() {
         <label htmlFor="password">{t("login.password")}</label>
         <input id="password" className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
       </div>
+      {needOtp && (
+        <div className="field">
+          <label htmlFor="otp">{t("login.otp")}</label>
+          <input id="otp" className="input" inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={(e) => setOtp(e.target.value)} autoFocus maxLength={32} />
+          <span className="help">{t("login.otp.help")}</span>
+        </div>
+      )}
+      {!error && ssoError && (
+        <div className="form-error" role="alert">
+          {t("login.sso.failed")} {params.get("sso_message") || ""}
+        </div>
+      )}
       {!error && params.get("changed") === "1" && (
         <div className="notice notice-ok" role="status">Password changed. All sessions were signed out; sign in with the new password.</div>
       )}
@@ -60,9 +91,17 @@ function LoginForm() {
           {error}
         </div>
       )}
-      <button className="btn btn-primary" type="submit" disabled={busy || !username || !password} style={{ height: 38 }}>
-        {busy ? <span className="spinner" /> : <Lock size={15} />} {t("action.signin")}
+      <button className="btn btn-primary" type="submit" disabled={busy || !username || !password || (needOtp && !otp.trim())} style={{ height: 38 }}>
+        {busy ? <span className="spinner" /> : needOtp ? <KeyRound size={15} /> : <Lock size={15} />} {t("action.signin")}
       </button>
+      {sso?.enabled && (
+        <>
+          <div className="faint small" style={{ textAlign: "center" }}>{t("login.or")}</div>
+          <a className="btn" href="/api/auth/oidc/start" style={{ height: 38, justifyContent: "center" }}>
+            <LogIn size={15} /> {t("login.sso")} {sso.name}
+          </a>
+        </>
+      )}
     </form>
   );
 }

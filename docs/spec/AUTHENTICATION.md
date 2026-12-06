@@ -39,7 +39,7 @@ refused when `ARGUS_ENV=production`.
 ## Configuration (see `.env.example`)
 `ARGUS_AUTH=none|session` (default `none`: nothing can authenticate), `ARGUS_SESSION_TTL_SECONDS`,
 `ARGUS_LOGIN_MAX_FAILURES`, `ARGUS_LOGIN_LOCKOUT_SECONDS`, `ARGUS_ARGON2_MEMORY_KIB|ITERATIONS|LANES`,
-`ARGUS_SESSION_FILE`. Dependency: `requirements/auth.txt` (`cryptography`, tested only with 50.0.1).
+`ARGUS_SESSION_FILE`, `ARGUS_MFA_KEY_FILE` (second factor) and `ARGUS_OIDC_*` (single sign-on, docs/MFA_SSO.md). Dependency: `requirements/auth.txt` (`cryptography`, tested only with 50.0.1).
 
 ## Deployment requirements (before anyone relies on this)
 1. PostgreSQL backend only (`ARGUS_DB_BACKEND=postgres`, TLS `sslmode=verify-full`); run `scripts/pg_migrate.sh` (0001-0003), then `deploy/postgres/grants.sql` for the app role. SQLite is refused in production.
@@ -51,7 +51,8 @@ refused when `ARGUS_ENV=production`.
 
 ## Remaining limitations (not hidden)
 - **No network API/UI yet**; the surface is the CLI and the Python service. Transport security and HTTP-level rate limiting are therefore untested.
-- No MFA, no SSO/OIDC, no breached-password check, no idle timeout (absolute lifetime only), no password-expiry policy.
+- TOTP second factor and OpenID Connect single sign-on exist (docs/MFA_SSO.md). There is no policy that FORCES a second factor on a
+  role, no WebAuthn/passkeys, no breached-password check, no idle timeout (absolute lifetime only) and no password-expiry policy.
 - Lockout is per username: a known account can be locked out for the lockout period (availability trade-off). Unknown usernames are not written to the audit chain (log-flooding choice) but are not rate-limited at the network level.
 - Token theft from a user's session file is possible for anyone running as that OS user.
 - The first-admin bootstrap trusts whoever can reach the database and CLI first; do it on a private host.

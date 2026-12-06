@@ -31,11 +31,20 @@ from argus_core.session_auth import PasswordSessionAuthenticator
 from argus_core.cli import _auth_factory
 from argus_core.config import Config
 from argus_core.errors import AuthenticationError, AuthorizationError, ConfigError
+from argus_core.licensing import LicenseError
 from argus_core.service import EvidenceService
 
 HEARTBEAT = "heartbeat.json"
 LOCK = "runner.lock"
 DEFAULT_MAX_AGE_S = 30.0
+LICENCE_RETRY_S = 15.0
+
+
+def _licence_retry_s() -> float:
+    try:
+        return min(300.0, max(0.1, float(os.environ.get("ARGUS_RUNNER_LICENCE_RETRY_S", LICENCE_RETRY_S))))
+    except ValueError:
+        return LICENCE_RETRY_S
 
 
 # ---- logging (journald: stderr lines, syslog priority prefix when attached to the journal; never any secret) -------------------------------------
@@ -221,6 +230,9 @@ def read_status(state_dir: Path, max_age_s: float = DEFAULT_MAX_AGE_S) -> tuple:
         return 0, {"status": "healthy", "last": hb}
     if st == "degraded":
         return 3, {"status": "degraded", "reason": f"cannot claim requests ({hb.get('last_claim_error')}); the process is alive and retrying", "last": hb}
+    if st == "waiting_for_licence":
+        return 3, {"status": "degraded", "reason": "the instance is read-only (no valid licence); the runner takes no work until one is installed",
+                   "last": hb}
     if st in ("starting", "draining"):
         return 2, {"status": st, "last": hb}
     return 1, {"status": "unknown", "reason": f"unexpected state {st!r}", "last": hb}
@@ -334,9 +346,28 @@ def cmd_serve(env: Optional[Mapping[str, str]] = None, stop: Optional[threading.
                 log("warning", "claim_failed", error=state["last_claim_error"], consecutive=state["consecutive_claim_errors"])
 
         log("info", "starting", backend=s.config.backend, env=s.config.env, service_account=s.username)
-        stats = svc.engine_serve(ident.principal, stop, max_requests=s.max_requests, idle_poll_s=s.idle_poll_s, drain_s=s.drain_s,
-                                 on_tick=on_tick, guard=ident.guard, guard_interval_s=min(30.0, max(1.0, s.idle_poll_s * 5)),
-                                 lease_s=s.lease_s)
+        waiting = False
+        while True:
+            try:
+                stats = svc.engine_serve(ident.principal, stop, max_requests=s.max_requests, idle_poll_s=s.idle_poll_s, drain_s=s.drain_s,
+                                         on_tick=on_tick, guard=ident.guard, guard_interval_s=min(30.0, max(1.0, s.idle_poll_s * 5)),
+                                         lease_s=s.lease_s)
+                break
+            except LicenseError as ex:
+                # Engine work is licensed. A read-only instance (no licence yet, or expired) is a state to wait out, not a crash: the
+                # runner holds no request, keeps its heartbeat, and resumes by itself once a licence is installed.
+                if not waiting:
+                    log("warning", "waiting_for_licence", detail=str(ex))
+                    waiting = True
+                hb.write("waiting_for_licence")
+                notify("WATCHDOG=1\nSTATUS=waiting for a licence")
+                if stop.wait(_licence_retry_s()):
+                    stats = {"claimed": 0, "stopped_by": None}
+                    break
+                reason = ident.guard()
+                if reason:
+                    stats = {"claimed": 0, "stopped_by": reason}
+                    break
         log("info", "stopped", **stats)
         return 4 if stats.get("stopped_by") else 0
     except AuthenticationError as ex:
