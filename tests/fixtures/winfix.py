@@ -434,3 +434,28 @@ def task_xml(*, command="C:\\Windows\\System32\\cleanmgr.exe", arguments="", use
          f"  <Settings><Hidden>{'true' if hidden else 'false'}</Hidden><Enabled>true</Enabled></Settings>\n"
          f'  <Actions Context="Author"><Exec><Command>{command}</Command><Arguments>{arguments}</Arguments></Exec></Actions>\n</Task>\n')
     return x.encode(encoding)
+
+
+def custom_dest(categories, *, version=2, footer=0xBABFFBAB, trailing=b"") -> bytes:
+    """A custom destinations Jump List (*.customDestinations-ms) per the libyal dtformats layout: header (version, category count, 4 empty bytes),
+    then per category its type, its body and the footer signature. categories: ("custom", name, [lnk, ...]) / ("known", 1|2) / ("tasks", [lnk, ...]);
+    an entry given as (clsid_bytes, data) is written with that class identifier instead of the Shell Link one."""
+    import struct
+    lnk_clsid = bytes.fromhex("0114020000000000c000000000000046")
+    out = struct.pack("<III", version, len(categories), 0)
+
+    def entries(lst):
+        b = struct.pack("<I", len(lst))
+        for e in lst:
+            b += (e[0] + e[1]) if isinstance(e, tuple) else (lnk_clsid + e)
+        return b
+    for c in categories:
+        if c[0] == "custom":
+            nm = c[1].encode("utf-16-le")
+            out += struct.pack("<IH", 0, len(c[1])) + nm + entries(c[2])
+        elif c[0] == "known":
+            out += struct.pack("<II", 1, c[1])
+        else:
+            out += struct.pack("<I", 2) + entries(c[1])
+        out += struct.pack("<I", footer)
+    return out + trailing

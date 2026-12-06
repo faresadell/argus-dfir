@@ -66,10 +66,14 @@ CATALOG: dict = {
                                           benign="Management and monitoring agents", limits="Arguments are matched after redaction of secrets; obfuscation beyond these markers is not decoded."),
     "task_hidden": R(nature="record_fact", logic="Settings/Hidden is true in the task definition.", thresholds="none", benign="Several built-in Windows tasks",
                      limits="Says nothing about what the task does."),
-    "jumplist_admin_share": R(nature="record_fact", logic="A Jump List DestList path on another host's administrative share (\\\\host\\C$, ADMIN$, IPC$).",
+    "jumplist_admin_share": R(nature="record_fact", logic="A Jump List path (DestList entry, or custom destinations link target) on another host's administrative share (\\\\host\\C$, ADMIN$, IPC$).",
                               thresholds="none", benign="Administrators working on remote hosts", limits="Records that an item was opened through an application, not by whom; the application (AppID) is not known from content."),
-    "jumplist_user_writable_executable": R(nature="record_fact", logic="A Jump List DestList path to an executable or script under a user-writable folder.", thresholds="none",
+    "jumplist_user_writable_executable": R(nature="record_fact", logic="A Jump List path (DestList entry, or custom destinations link target) to an executable or script under a user-writable folder.", thresholds="none",
                                            benign="Portable tools and installers", limits="The path is as recorded; the file may since have moved or been deleted."),
+    "jumplist_link_script_host_args": R(nature="pattern", logic="A custom destinations Jump List link whose target is a script host or LOLBin (as for "
+                                        "task_script_host_suspicious_args) with encoded commands, hidden windows, download calls or URLs in its arguments.",
+                                        thresholds="none", benign="Applications that offer scripted taskbar tasks",
+                                        limits="Arguments are matched after redaction of secrets; the link runs only when the user clicks it, which the file does not record."),
     "ole_vba_macros": R(nature="record_fact", logic="A compound file (legacy Office) holding a VBA project with at least one module containing code "
                         "beyond Attribute lines; the source is decompressed per MS-OVBA, never run.", thresholds="1 module with code",
                         benign="Business templates and workbooks with macros", limits="P-code is not read; a stomped project's source may not match what runs."),

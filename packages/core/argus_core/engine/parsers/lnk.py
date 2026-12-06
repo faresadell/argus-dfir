@@ -65,3 +65,42 @@ def parse(data: bytes) -> dict:
     except ValueError as e:
         out["errors"].append(str(e)[:120])
     return out
+
+
+def length(data: bytes, pos: int = 0) -> int:
+    """Byte length of the Shell Link that starts at pos, from its structure (MS-SHLLINK: header, ID list, LinkInfo, string data, extra data up to
+    the terminal block). Needed where links are stored back to back with no size field (custom destinations Jump Lists). Raises ValueError when
+    the structure does not fit inside data."""
+    end = len(data)
+    if pos + 76 > end or not is_lnk(data[pos:pos + 20]):
+        raise ValueError("no Shell Link header at this position")
+    flags = u(data, pos + 0x14, "<I")
+    p = pos + 76
+    if flags & 1:
+        if p + 2 > end:
+            raise ValueError("ID list size past end")
+        p += 2 + u(data, p, "<H")
+    if flags & 2:
+        if p + 4 > end:
+            raise ValueError("LinkInfo size past end")
+        size = u(data, p, "<I")
+        if size < 28:
+            raise ValueError("LinkInfo size out of range")
+        p += size
+    width = 2 if flags & 0x80 else 1
+    for bit in (4, 8, 0x10, 0x20, 0x40):
+        if flags & bit:
+            if p + 2 > end:
+                raise ValueError("string data past end")
+            p += 2 + u(data, p, "<H") * width
+    while True:
+        if p + 4 > end:
+            raise ValueError("extra data runs past the end without a terminal block")
+        bsize = u(data, p, "<I")
+        if bsize < 4:
+            p += 4                                                 # terminal block
+            break
+        p += bsize
+    if p > end:
+        raise ValueError("Shell Link runs past the end")
+    return p - pos

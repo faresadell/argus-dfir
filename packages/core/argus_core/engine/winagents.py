@@ -15,6 +15,7 @@ from .parsers import evtx as EV
 from .parsers import lnk as LK
 from .parsers import mft as MF
 from .parsers import cfb as CF
+from .parsers import customdest as CD
 from .parsers import jumplist as JL
 from .parsers import ovba as OV
 from .parsers import recyclebin as RB
@@ -93,6 +94,14 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
             out["vba"].append(proj)
         return out
 
+    def customdest_fn(d):
+        p = CD.parse(d)
+        for c in p["categories"]:                    # stored output carries redacted argument text only; the rules read the same redacted text
+            for e in c["entries"]:
+                e["ips"] = ips_in(e["arguments"] + " " + (e["target"] or ""))
+                e["arguments"] = redact(e["arguments"], 1024)
+        return p
+
     def task_fn(d):
         t = ST.parse(d)
         for a in t["actions"]:                       # stored output carries redacted argument text only; the rules read the same redacted text
@@ -118,7 +127,9 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
             ("windows.schtask", "Parses a Task Scheduler task definition (XML): triggers, principal, hidden flag, actions. Document type declarations are "
              "refused; nothing is executed or resolved.", "task", ST.MAX_BYTES, task_fn, "windows.schtask.analyze", True),
             ("windows.compound", "Opens a Compound File Binary (OLE2) file read-only: lists its storages and streams and decides its kind; Jump Lists "
-             "(*.automaticDestinations-ms) are parsed (DestList and LNK streams). Nothing is executed.", "compound", MAX_MFT, compound_fn, "windows.compound.analyze", True)):
+             "(*.automaticDestinations-ms) are parsed (DestList and LNK streams). Nothing is executed.", "compound", MAX_MFT, compound_fn, "windows.compound.analyze", True),
+            ("windows.customdest", "Parses a custom destinations Jump List (*.customDestinations-ms): categories, user tasks and their Shell Link entries "
+             "(target, arguments redacted, target times). Nothing is executed.", "customdest", MAX_SMALL, customdest_fn, "windows.customdest.analyze", True)):
         tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
                                 permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
 
@@ -665,6 +676,50 @@ def run_compound(self, ctx: ExecutionContext) -> Result:
     return r
 
 
+def run_customdest(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.customdest", {"evidence_id": ev}).output
+    p, sha = out["customdest"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    ents = [(c, e) for c in p["categories"] for e in c["entries"]]
+    r = Result("partial" if p["errors"] else "ok", f"custom destinations Jump List: {len(p['categories'])} categor(y/ies), {p['entries_total']} link(s)",
+               output={"counts": {"categories": len(p["categories"]), "links": p["entries_total"]}}, evidence_refs=[whole])
+    label = lambda c: c["name"] or (f"known category ({c['known']})" if c["type"] == "known" else "user tasks")  # noqa: E731
+    targets = [e["target"] for _c, e in ents if e["target"]]
+    unc = {m.group(1) for t in targets for m in [UNC_HOST.match(t)] if m}
+    ips = sorted({h for h in unc if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", h)} | {i for _c, e in ents for i in e["ips"]})
+    r.observation("Custom destinations Jump List with categories: " + ", ".join(f"{label(c)} ({len(c['entries'])} link(s))" for c in p["categories"])[:500],
+                  basis=[whole], data={"artifact": "custom_destinations", "categories": [{k: c[k] for k in ("index", "type", "name", "known", "declared")} for c in p["categories"]][:100],
+                                       "ips": ips[:50], "items": targets[:100]})
+    seen = set()
+    for c, e in ents:
+        loc = [EvidenceRef(ev, sha, f"category {c['index']} ({label(c)[:60]}) entry {e['entry']}")]
+        t, args = e["target"] or "", e["arguments"]
+        m = ADMIN_SHARE.match(t)
+        if m and ("a", t.lower()) not in seen:
+            seen.add(("a", t.lower()))
+            r.finding(f"Jump List records access to an administrative share: {t[:200]}", basis=loc, severity="medium", confidence=0.55,
+                      detail=f"Link in the custom destinations list '{label(c)[:80]}' points to {m.group(2).upper()} of {m.group(1)}. Opening files on another host's "
+                             "C$/ADMIN$ share is typical of lateral movement and of administrators.",
+                      data={"rule": "jumplist_admin_share", "path": t[:300], "host": m.group(1), "ip": m.group(1) if m.group(1) in ips else None})
+        if MF.is_executable(t.rsplit("\\", 1)[-1]) and USER_WRITABLE.search(t) and ("w", t.lower()) not in seen:
+            seen.add(("w", t.lower()))
+            r.finding(f"Jump List records an executable or script in a user-writable location: {t[:200]}", basis=loc, severity="low", confidence=0.45,
+                      detail=f"Link in the custom destinations list '{label(c)[:80]}'. Programs run from Downloads, Temp or AppData are common for intruders "
+                             "and for portable tools.", data={"rule": "jumplist_user_writable_executable", "path": t[:300]})
+        if TASK_LOLBIN.search(t.strip('"')) and TASK_SUSPICIOUS_ARGS.search(args):
+            r.finding(f"Jump List link starts {t.rsplit(chr(92), 1)[-1][:60]} with download, encoded or hidden-window arguments", basis=loc, severity="medium",
+                      confidence=0.55, detail=f"Link in the custom destinations list '{label(c)[:80]}'. Arguments (redacted): {args[:300]}. An application "
+                                              "writes this list itself; a link that starts a script host with encoded commands, hidden windows or URLs runs "
+                                              "when the user clicks it in the taskbar menu.",
+                      data={"rule": "jumplist_link_script_host_args", "target": t[:300], "arguments": args[:300], "ips": e["ips"][:20]})
+    for w in p["errors"][:20]:
+        r.warnings.append(w)
+    r.warnings.append("A custom destinations file carries no time of its own and its link times describe the targets, so nothing is placed on the timeline; "
+                      "the application is named by the file name (AppID), which a content upload does not carry")
+    return r
+
+
 VBA_RISKY = ("shell", "process_creation", "download", "powershell", "api_declare", "obfuscation")
 
 
@@ -703,9 +758,9 @@ def _run_vba(ev, sha, whole, c) -> Result:
     return r
 
 
-WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "windows_scheduled_task", "ole_compound_file"]}}, ["evidence_id", "evidence_type"])
-_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle, "windows_scheduled_task": run_task, "ole_compound_file": run_compound}
-_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin", "windows_scheduled_task": "windows.schtask", "ole_compound_file": "windows.compound"}
+WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "windows_scheduled_task", "ole_compound_file", "windows_custom_destinations"]}}, ["evidence_id", "evidence_type"])
+_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle, "windows_scheduled_task": run_task, "ole_compound_file": run_compound, "windows_custom_destinations": run_customdest}
+_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin", "windows_scheduled_task": "windows.schtask", "ole_compound_file": "windows.compound", "windows_custom_destinations": "windows.customdest"}
 
 
 class WindowsArtifactsAgent(Agent):
