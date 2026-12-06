@@ -154,7 +154,8 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B w
 | Release gate, attestation, owner-key trust | V (gate refuses without the owner key) | Signing happens once at the end (owner's own machine) |
 | Hash-pinned build environment | V | — |
 | SBOM (CycloneDX 1.5 from the built images, docs/SBOM.md) | V | L7b |
-| Signed container images, vulnerability gate on the SBOM | M | L7 (signing at the end) |
+| Vulnerability gate on the SBOM (offline OSV matching, waivers, docs/SBOM.md) | I | L8d; real-data run on this host, a product-image run is part of each release |
+| Signed container images | M | L7 (signing at the end) |
 
 ## 12. Playbooks (end-to-end, tested)
 

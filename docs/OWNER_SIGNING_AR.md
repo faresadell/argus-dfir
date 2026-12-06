@@ -34,14 +34,24 @@ python3 -I scripts/release_gate.py trust-update --public ~/argus-release-keys/re
 git commit -am "trust the owner release key, revoke the sandbox key"
 ```
 
-3. وقّع على الإصدار. التوقيع يتم داخل الحاوية، والمفتاح يُقرأ فقط ولا يُطبع:
+3. افحص الثغرات قبل التوقيع. ابنِ الصور واعمل الـ SBOM، ثم حمّل بيانات الثغرات العامة وافحص:
+
+```
+scripts/sbom.sh
+scripts/vuln_gate.py fetch --sbom dist/sbom/argus-<الإصدار>.cdx.json --out dist/osv
+scripts/vuln_gate.py check --sbom dist/sbom/argus-<الإصدار>.cdx.json --osv dist/osv --waivers release/vuln_waivers.json --report dist/vuln/report.json
+```
+
+يجب أن تنتهي النتيجة بعبارة `VULN GATE PASSED`. إن فشل الفحص، حدّث الحزم المصابة. إن قررت قبول ثغرة معيّنة، اكتبها في `release/vuln_waivers.json` مع السبب وتاريخ الانتهاء واسم من وافق. لا تتجاوز الفحص.
+
+4. وقّع على الإصدار. التوقيع يتم داخل الحاوية، والمفتاح يُقرأ فقط ولا يُطبع:
 
 ```
 scripts/repro_env.sh attest --key ~/argus-release-keys/release.key --identity owner-1
 git add release/attestation && git commit -m "release attestation"
 ```
 
-4. تحقّق. ضع بصمتك مكان `<بصمتك>`:
+5. تحقّق. ضع بصمتك مكان `<بصمتك>`:
 
 ```
 scripts/repro_env.sh gate -- --trusted-fingerprint sha256:<بصمتك>

@@ -52,7 +52,11 @@ def inventory() -> dict:
         for block in status.read_text(encoding="utf-8", errors="replace").split("\n\n"):
             f = dict(re.findall(r"^([A-Za-z-]+): (.*)$", block, re.M))
             if f.get("Package") and "installed" in f.get("Status", "").split():
-                deb.append({"name": f["Package"], "version": f.get("Version", ""), "arch": f.get("Architecture", "")})
+                e = {"name": f["Package"], "version": f.get("Version", ""), "arch": f.get("Architecture", "")}
+                m = re.match(r"^(\S+)(?:\s+\((\S+)\))?$", f.get("Source", "").strip())
+                if m:                                  # 'Source: openssl (3.0.11-1)': security advisories are keyed by the SOURCE package
+                    e["source"], e["source_version"] = m.group(1), m.group(2) or e["version"]
+                deb.append(e)
     os_release = {}
     p = Path("/etc/os-release")
     if p.exists():
@@ -70,6 +74,8 @@ def apk_inventory(installed_db: str, os_release: str = "", runtimes=()) -> dict:
         f = dict(re.findall(r"^([A-Za-z]):(.*)$", block, re.M))
         if f.get("P"):
             e = {"name": f["P"], "version": f.get("V", ""), "arch": f.get("A", "")}
+            if f.get("o") and f["o"].strip() != f["P"]:   # origin (source) package: Alpine advisories are keyed by it
+                e["source"], e["source_version"] = f["o"].strip(), e["version"]
             if f.get("L"):
                 e["expression"] = f["L"].strip()
             apk.append(e)
@@ -79,6 +85,14 @@ def apk_inventory(installed_db: str, os_release: str = "", runtimes=()) -> dict:
 
 
 # ---- build ----------------------------------------------------------------------------------------------------------------------
+def _upstream(e: dict) -> tuple:
+    """purl `upstream` qualifier and CycloneDX properties for a distro package built from a differently named source package."""
+    if not e.get("source") or e["source"] == e["name"]:
+        return "", []
+    return f"upstream={quote(e['source'], safe='')}", [{"name": "argus:source_package", "value": e["source"]},
+                                                       {"name": "argus:source_version", "value": e.get("source_version") or e["version"]}]
+
+
 def _licenses(entry: dict) -> list:
     if entry.get("expression"):
         return [{"expression": entry["expression"]}]
@@ -144,15 +158,20 @@ def inventory_components(inv: dict, group: str) -> list:
         q = f"?arch={quote(e['arch'])}" if e.get("arch") else ""
         if inv.get("os", {}).get("version_id"):
             q += ("&" if q else "?") + f"distro={distro}-{inv['os']['version_id']}"
+        up, props = _upstream(e)
+        q += ("&" if q else "?") + up if up else ""
         purl = f"pkg:deb/{distro}/{quote(e['name'], safe='')}@{quote(e['version'], safe='')}{q}"
         comps[f"{group}:{purl}"] = {"type": "library", "bom-ref": f"{group}:{purl}", "group": group, "name": e["name"],
-                                    "version": e["version"], "purl": purl}
+                                    "version": e["version"], "purl": purl, **({"properties": props} if props else {})}
     for e in inv.get("apk", []):
         q = f"?arch={quote(e['arch'])}" if e.get("arch") else ""
         if inv.get("os", {}).get("version_id"):
             q += ("&" if q else "?") + f"distro={distro}-{inv['os']['version_id']}"
+        up, props = _upstream(e)
+        q += ("&" if q else "?") + up if up else ""
         purl = f"pkg:apk/{distro}/{quote(e['name'], safe='')}@{quote(e['version'], safe='')}{q}"
-        c = {"type": "library", "bom-ref": f"{group}:{purl}", "group": group, "name": e["name"], "version": e["version"], "purl": purl}
+        c = {"type": "library", "bom-ref": f"{group}:{purl}", "group": group, "name": e["name"], "version": e["version"], "purl": purl,
+             **({"properties": props} if props else {})}
         if _licenses(e):
             c["licenses"] = _licenses(e)
         comps[c["bom-ref"]] = c
