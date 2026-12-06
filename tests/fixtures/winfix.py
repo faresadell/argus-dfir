@@ -422,3 +422,15 @@ def recycle_i(path: str, size: int, deleted_ft: int, version: int = 2) -> bytes:
     p = (path + "\0").encode("utf-16-le")
     return struct.pack("<qqqI", 2, size, deleted_ft, len(p) // 2) + p
 
+
+def task_xml(*, command="C:\\Windows\\System32\\cleanmgr.exe", arguments="", user="S-1-5-18", hidden=False, date="2024-06-01T03:04:05",
+             uri="\\Microsoft\\Windows\\DiskCleanup\\SilentCleanup", triggers="<LogonTrigger><Enabled>true</Enabled></LogonTrigger>",
+             encoding="utf-16") -> bytes:
+    """A Task Scheduler task definition as Windows stores it (UTF-16 with BOM by default)."""
+    x = (f'<?xml version="1.0" encoding="UTF-16"?>\n<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
+         f"  <RegistrationInfo><Date>{date}</Date><Author>CORP\\bob</Author><URI>{uri}</URI></RegistrationInfo>\n"
+         f"  <Triggers>{triggers}</Triggers>\n"
+         f'  <Principals><Principal id="Author"><UserId>{user}</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\n'
+         f"  <Settings><Hidden>{'true' if hidden else 'false'}</Hidden><Enabled>true</Enabled></Settings>\n"
+         f'  <Actions Context="Author"><Exec><Command>{command}</Command><Arguments>{arguments}</Arguments></Exec></Actions>\n</Task>\n')
+    return x.encode(encoding)

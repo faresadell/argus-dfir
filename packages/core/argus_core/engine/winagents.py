@@ -15,6 +15,8 @@ from .parsers import evtx as EV
 from .parsers import lnk as LK
 from .parsers import mft as MF
 from .parsers import recyclebin as RB
+from .parsers import schtask as ST
+from .parsers.linuxart import ips_in, redact
 from .parsers import usnjrnl as UJ
 from .parsers import prefetch as PF
 from .parsers import regf as RG
@@ -69,6 +71,14 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
                 e["data_truncated"] = cut
         return d
 
+    def task_fn(d):
+        t = ST.parse(d)
+        for a in t["actions"]:                       # stored output carries redacted argument text only; the rules read the same redacted text
+            if a["kind"] == "Exec":
+                a["ips"] = ips_in(a["arguments"] + " " + a["command"])
+                a["arguments"] = redact(a["arguments"], 1024)
+        return t
+
     reg = {"reads_content": True, "network": "none", "shell": False, "execution": "none"}
     for name, desc, key, limit, fn, cap, whole in (
             ("windows.evtx", "Parses a Windows .evtx log (chunk CRCs checked, binary XML decoded) into normalised events.", "evtx", MAX_EVTX, evtx_fn, "windows.evtx.analyze", False),
@@ -82,7 +92,9 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
             ("windows.usnjrnl", "Parses an extracted NTFS change journal ($UsnJrnl:$J, V2/V3 records): creations, deletions, renames with times and reasons. "
              "Read-only; the first 64 MiB at most.", "usn", MAX_MFT, lambda d: UJ.summarize(UJ.parse(d)), "windows.usnjrnl.analyze", False),
             ("windows.recyclebin", "Parses a Recycle Bin $I file (Vista and later, versions 1 and 2): original path, original size, deletion time.",
-             "recycle", MAX_SMALL, RB.parse, "windows.recyclebin.analyze", True)):
+             "recycle", MAX_SMALL, RB.parse, "windows.recyclebin.analyze", True),
+            ("windows.schtask", "Parses a Task Scheduler task definition (XML): triggers, principal, hidden flag, actions. Document type declarations are "
+             "refused; nothing is executed or resolved.", "task", ST.MAX_BYTES, task_fn, "windows.schtask.analyze", True)):
         tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
                                 permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
 
@@ -501,9 +513,60 @@ def run_recycle(self, ctx: ExecutionContext) -> Result:
     return r
 
 
-WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin"]}}, ["evidence_id", "evidence_type"])
-_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle}
-_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin"}
+TASK_ENV_WRITABLE = re.compile(r"%(temp|tmp|appdata|localappdata|public|userprofile|programdata)%", re.I)
+TASK_LOLBIN = re.compile(r"(^|\\)(powershell|pwsh|cmd|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|msiexec)(\.exe)?$", re.I)
+TASK_SUSPICIOUS_ARGS = re.compile(r"(-e(nc(odedcommand)?)?\s+[A-Za-z0-9+/=]{8,}|-w(indowstyle)?\s+hidden|downloadstring|downloadfile|invoke-webrequest|iwr\s|"
+                                  r"https?://|frombase64string|javascript:|scrobj\.dll|/i:http|-urlcache|/transfer)", re.I)
+
+
+def run_task(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.schtask", {"evidence_id": ev}).output
+    t, sha = out["task"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    name = t["uri"] or "(no URI)"
+    who = t["principal"]["user_name"] or t["principal"]["user"] or t["principal"]["group"] or "?"
+    execs = [a for a in t["actions"] if a["kind"] == "Exec"]
+    trig = ", ".join(sorted({x["kind"] for x in t["triggers"]})) or "none"
+    r = Result("ok", f"scheduled task {name}: {len(t['actions'])} action(s), triggers {trig}", output={"counts": {"actions": len(t["actions"]), "triggers": len(t["triggers"])}},
+               evidence_refs=[whole])
+    r.observation(f"Scheduled task {name} runs as {who} on {trig}: " + "; ".join(f"{a['command']} {a['arguments']}".strip()[:200] for a in execs)[:600],
+                  basis=[whole], data={"artifact": "scheduled_task", "task": name, "author": t["author"], "principal": t["principal"], "hidden": t["hidden"],
+                                       "enabled": t["enabled"], "triggers": t["triggers"][:10], "ips": sorted({i for a in execs for i in a["ips"]})[:20]})
+    for i, a in enumerate(execs):
+        loc = [EvidenceRef(ev, sha, f"{name} action {i + 1}")]
+        cmd, args = a["command"], a["arguments"]
+        if USER_WRITABLE.search(cmd.replace("/", "\\")) or TASK_ENV_WRITABLE.search(cmd):
+            r.finding(f"Scheduled task {name} runs a program from a user-writable location: {cmd[:200]}", basis=loc, severity="medium", confidence=0.6,
+                      detail=f"Runs as {who} on {trig}. Persistence through a task that starts a binary from Temp, AppData, ProgramData or Public is a "
+                             "common intrusion pattern; per-user updaters (browsers, chat clients) do the same.",
+                      data={"rule": "task_user_writable_command", "task": name, "command": cmd[:300], "principal": who})
+        if TASK_LOLBIN.search(cmd.strip('"')) and TASK_SUSPICIOUS_ARGS.search(args):
+            r.finding(f"Scheduled task {name} starts {cmd.rsplit(chr(92), 1)[-1][:60]} with download, encoded or hidden-window arguments", basis=loc,
+                      severity="high", confidence=0.65, detail=f"Runs as {who} on {trig}. Arguments (redacted): {args[:300]}. Script hosts started by a task "
+                                                              "with encoded commands, hidden windows or URLs are a common persistence and download technique; "
+                                                              "some management agents use them too.",
+                      data={"rule": "task_script_host_suspicious_args", "task": name, "command": cmd[:300], "arguments": args[:300], "principal": who,
+                            "ips": a["ips"][:20]})
+    if t["hidden"]:
+        r.finding(f"Scheduled task {name} is marked hidden", basis=[whole], severity="low", confidence=0.4,
+                  detail="Hidden tasks do not show in the Task Scheduler interface by default. Several Windows tasks are hidden; intruders also hide theirs.",
+                  data={"rule": "task_hidden", "task": name})
+    if t["registered"] and t["registered_zone"] == "utc_or_offset":
+        try:
+            r.timeline_event("win.task_registered", f"scheduled task registered: {name}"[:400], t["registered"], ts_kind="iso", basis=[whole],
+                             source_field="Task RegistrationInfo/Date", data={"task": name})
+        except (ValidationError, TimestampError):
+            pass
+    elif t["registered"]:
+        r.warnings.append(f"Registration date {t['registered']} has no zone (host local time) and is not placed on the UTC timeline")
+    r.warnings.append("The task file says what is configured, not that it ran: run history is in the TaskScheduler event log")
+    return r
+
+
+WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "windows_scheduled_task"]}}, ["evidence_id", "evidence_type"])
+_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle, "windows_scheduled_task": run_task}
+_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin", "windows_scheduled_task": "windows.schtask"}
 
 
 class WindowsArtifactsAgent(Agent):

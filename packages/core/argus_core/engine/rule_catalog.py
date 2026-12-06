@@ -58,6 +58,14 @@ CATALOG: dict = {
     "recycle_executable_deleted": R(nature="record_fact", logic="A Recycle Bin $I file whose original path ends in an executable or script extension; "
                                     "medium severity when the path is user-writable.", thresholds="none", benign="Users deleting installers and scripts",
                                     limits="One $I file per evidence item; the deleting account (folder SID) and the $R content are not read."),
+    "task_user_writable_command": R(nature="record_fact", logic="A scheduled task Exec action whose command is under a user-writable folder (Users\\*\\AppData, "
+                                    "Downloads, Desktop, Documents, Temp, ProgramData, Public) or starts with %TEMP%, %APPDATA%, %LOCALAPPDATA%, %PUBLIC%, %USERPROFILE%, %PROGRAMDATA%.",
+                                    thresholds="none", benign="Per-user updaters (browsers, chat and meeting clients)", limits="The command is read as written; environment variables are not expanded."),
+    "task_script_host_suspicious_args": R(nature="pattern", logic="A scheduled task that starts a script host or LOLBin (PowerShell, cmd, mshta, wscript, cscript, rundll32, regsvr32, "
+                                          "certutil, bitsadmin, msiexec) with encoded commands, hidden windows, download calls or URLs in its arguments.", thresholds="none",
+                                          benign="Management and monitoring agents", limits="Arguments are matched after redaction of secrets; obfuscation beyond these markers is not decoded."),
+    "task_hidden": R(nature="record_fact", logic="Settings/Hidden is true in the task definition.", thresholds="none", benign="Several built-in Windows tasks",
+                     limits="Says nothing about what the task does."),
     "utmp_failed_login_burst": R(nature="pattern", logic="Five or more LOGIN_PROCESS records with the same remote source (the records the login stack writes "
                                  "to btmp for failed logins).", thresholds="5 records per source, whole file",
                                  benign="A user mistyping a password repeatedly; monitoring probes", limits="btmp keeps what PAM/sshd chose to log; rotation drops older records; no time window is applied."),
