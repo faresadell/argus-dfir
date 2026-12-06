@@ -49,6 +49,12 @@ CATALOG: dict = {
                              limits="Authorisation is not visible in the event."),
     "autorun_user_writable": R(nature="record_fact", logic="A Run/RunOnce value whose command points to a user-writable location.", thresholds="none",
                                benign="Per-user software installs", limits="The command is quoted, not resolved or executed."),
+    "net_shell_external_connection": R(nature="pattern", logic="A socket with an external peer whose owning process is a shell or relay (sh, bash, nc, "
+                                       "socat, ...). External = outside private, CGNAT, loopback, link-local, multicast and reserved ranges.",
+                                       thresholds="none", benign="Interactive administrator sessions tunnelled through a shell", limits="Point-in-time /proc/net snapshot of one network namespace: short connections are missed; unowned sockets (no root) are not judged; a kernel rootkit can hide sockets."),
+    "net_suspicious_executable_socket": R(nature="pattern", logic="A socket with an external peer, or a listener on all interfaces, owned by a process whose "
+                                          "executable is deleted, memfd-backed or under /tmp, /var/tmp, /dev/shm or /run/shm.", thresholds="none",
+                                          benign="Services whose package was upgraded while running; test builds", limits="Point-in-time /proc/net snapshot of one network namespace: short connections are missed; unowned sockets (no root) are not judged; a kernel rootkit can hide sockets."),
     "proc_memfd_executable": R(nature="record_fact", logic="A process whose /proc exe link points to an anonymous memory file ('/memfd:').", thresholds="none",
                                benign="Container runtimes (runc) and some packers", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
     "proc_deleted_executable": R(nature="record_fact", logic="A process whose /proc exe link ends in ' (deleted)'.", thresholds="none",

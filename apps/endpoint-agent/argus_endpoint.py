@@ -7,8 +7,9 @@ What it does, and nothing else:
   * runs a job only if the job is signed by the job key pinned at enrollment, is addressed to this endpoint, has not expired, and names a
     profile whose SHA-256 and version match the local copy.
 
-  * when a profile switches on a SNAPSHOT (only `process_list`, Linux), builds that record itself from /proc (stat, status, cmdline and the
-    exe/cwd links read with readlink) and uploads it as one JSON file. No command is run to do so, and process environments are never read.
+  * when a profile switches on a SNAPSHOT (`process_list` or `network_connections`, Linux), builds that record itself from /proc (process
+    stat, status, cmdline and the exe/cwd links; /proc/net/{tcp,tcp6,udp,udp6} and the socket links under /proc/<pid>/fd, all read with
+    read/readlink) and uploads it as one JSON file. No command is run, and process environments and file contents are never read.
 
 What it never does: execute anything (commands, scripts, evidence), follow symbolic links, read special files, open a listening socket, or
 talk to any host but the configured server. Plain HTTP is refused except to a loopback address (local testing).
@@ -277,7 +278,79 @@ def process_list(proc: str = "/proc") -> dict:
             "truncated": len(pids) > PROC_MAX, "processes_seen": len(pids), "errors": errors[:20], "processes": out}
 
 
-SNAPSHOTS = {"process_list": process_list}
+_TCP_STATES = {"01": "ESTABLISHED", "02": "SYN_SENT", "03": "SYN_RECV", "04": "FIN_WAIT1", "05": "FIN_WAIT2", "06": "TIME_WAIT", "07": "CLOSE",
+               "08": "CLOSE_WAIT", "09": "LAST_ACK", "0A": "LISTEN", "0B": "CLOSING", "0C": "NEW_SYN_RECV"}
+CONN_MAX = 20000
+
+
+def _hex_addr(h: str, v6: bool) -> tuple:
+    ip, port = h.split(":")
+    raw = bytes.fromhex(ip)
+    if v6:                                                     # four little-endian 32-bit words
+        raw = b"".join(raw[i:i + 4][::-1] for i in range(0, 16, 4))
+        a = ipaddress.IPv6Address(raw)
+        a = a.ipv4_mapped or a
+    else:
+        a = ipaddress.IPv4Address(raw[::-1])
+    return str(a), int(port, 16)
+
+
+def network_connections(proc: str = "/proc") -> dict:
+    """Sockets from /proc/net and, where the agent may read /proc/<pid>/fd, the owning process. Owners it cannot see stay null (counted)."""
+    owners: dict = {}
+    for d in os.listdir(proc):
+        if not d.isdigit():
+            continue
+        try:
+            fds = os.listdir(os.path.join(proc, d, "fd"))
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                t = os.readlink(os.path.join(proc, d, "fd", fd))
+            except OSError:
+                continue
+            if t.startswith("socket:["):
+                owners.setdefault(t[8:-1], int(d))
+    names: dict = {}
+
+    def who(pid):
+        if pid not in names:
+            rec = {"pid": pid, "name": None, "exe": None}
+            try:
+                st = _read(os.path.join(proc, str(pid), "stat")).decode("utf-8", "replace")
+                rec["name"] = st[st.find("(") + 1:st.rfind(")")][:64]
+                rec["exe"] = os.readlink(os.path.join(proc, str(pid), "exe"))[:1024]
+            except OSError:
+                pass
+            names[pid] = rec
+        return names[pid]
+
+    conns, errors = [], []
+    for proto in ("tcp", "tcp6", "udp", "udp6"):
+        try:
+            lines = _read(os.path.join(proc, "net", proto), 64 << 20).decode("ascii", "replace").splitlines()[1:]
+        except OSError as e:
+            errors.append(f"{proto}: {e.strerror}")
+            continue
+        for ln in lines:
+            f = ln.split()
+            if len(f) < 10 or len(conns) >= CONN_MAX:
+                continue
+            try:
+                (la, lp), (ra, rp) = _hex_addr(f[1], proto.endswith("6")), _hex_addr(f[2], proto.endswith("6"))
+            except (ValueError, IndexError):
+                continue
+            state = _TCP_STATES.get(f[3].upper(), f[3]) if proto.startswith("tcp") else ("UNCONN" if rp == 0 else "CONNECTED")
+            pid = owners.get(f[9])
+            conns.append({"proto": proto, "local_ip": la, "local_port": lp, "remote_ip": ra, "remote_port": rp, "state": state,
+                          "uid": int(f[7]) if f[7].isdigit() else None, "inode": f[9], "process": who(pid) if pid is not None else None})
+    return {"format": "argus.network_connections/1", "host": socket.gethostname()[:255], "taken_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "kernel": platform.release()[:100], "source": "procfs", "agent_version": AGENT_VERSION, "euid": os.geteuid() if hasattr(os, "geteuid") else None,
+            "truncated": len(conns) >= CONN_MAX, "unowned": sum(1 for c in conns if c["process"] is None), "errors": errors[:20], "connections": conns}
+
+
+SNAPSHOTS = {"process_list": process_list, "network_connections": network_connections}
 
 
 def take_snapshot(name: str, root: str | None, spool_dir: str, max_bytes: int) -> tuple:

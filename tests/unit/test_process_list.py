@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "packages" / "core")]
 from argus_core import fleet as F  # noqa: E402
 from argus_core.engine.classify import classify_head  # noqa: E402
+from argus_core.engine.parsers import netconns as NC  # noqa: E402
 from argus_core.engine.parsers import proclist as PL  # noqa: E402
 from argus_core.errors import ValidationError  # noqa: E402
 
@@ -90,6 +91,8 @@ class Profile(unittest.TestCase):
         cat = F.load_catalog()
         self.assertTrue(cat["linux_process_list"]["profile"]["requires_approval"])
         self.assertFalse(any(F.path_allowed(e["profile"], "snapshot:process_list.json") for k, e in cat.items() if k != "linux_process_list"))
+        self.assertTrue(cat["linux_network_connections"]["profile"]["requires_approval"])
+        self.assertTrue(F.path_allowed(cat["linux_network_connections"]["profile"], "snapshot:network_connections.json"))
 
 
 def snap(procs, **top):
@@ -131,6 +134,67 @@ class Parser(unittest.TestCase):
         for bad in ("{", json.dumps({"format": "other", "processes": []}), json.dumps({"format": "argus.process_list/1"})):
             with self.assertRaises(ValueError):
                 PL.parse(bad)
+
+
+NET_HDR = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+
+
+def net_line(i, local, remote, st, uid, inode):
+    return f"   {i}: {local} {remote} {st} 00000000:00000000 00:00000000 00000000  {uid}        0 {inode} 1 0000000000000000 100 0 0 10 0\n"
+
+
+class NetworkSnapshot(unittest.TestCase):
+    def test_hex_addresses(self):
+        self.assertEqual(A._hex_addr("0100007F:0016", False), ("127.0.0.1", 22))
+        self.assertEqual(A._hex_addr("0464A8C6:01BB", False), ("198.168.100.4", 443))
+        self.assertEqual(A._hex_addr("00000000000000000000000001000000:1F90", True), ("::1", 8080))
+        self.assertEqual(A._hex_addr("0000000000000000FFFF00000464A8C6:0050", True), ("198.168.100.4", 80))      # IPv4-mapped IPv6
+
+    def test_fake_procfs_owners_and_unowned(self):
+        d = Path(fake_proc({900: ("sh", 812, 33, ["sh"], "/usr/bin/dash", 1), 950: ("sshd", 1, 0, ["sshd"], "/usr/sbin/sshd", 1)}))
+        (d / "net").mkdir()
+        (d / "net" / "tcp").write_text(NET_HDR + net_line(0, "00000000:0016", "00000000:0000", "0A", 0, 5001)
+                                       + net_line(1, "0F02000A:A1B2", "0464A8C6:01BB", "01", 33, 5002)
+                                       + net_line(2, "0F02000A:A1B3", "0464A8C6:01BB", "06", 33, 0))
+        for f in ("tcp6", "udp", "udp6"):
+            (d / "net" / f).write_text(NET_HDR)
+        (d / "900" / "fd").mkdir()
+        os.symlink("socket:[5002]", d / "900" / "fd" / "3")
+        os.symlink("/dev/null", d / "900" / "fd" / "0")
+        (d / "950" / "fd").mkdir()
+        os.symlink("socket:[5001]", d / "950" / "fd" / "3")
+        s = A.network_connections(str(d))
+        by = {(c["local_port"], c["state"]): c for c in s["connections"]}
+        self.assertEqual(by[(22, "LISTEN")]["process"]["name"], "sshd")
+        est = by[(0xA1B2, "ESTABLISHED")]
+        self.assertEqual((est["local_ip"], est["remote_ip"], est["remote_port"], est["process"]["pid"]), ("10.0.2.15", "198.168.100.4", 443, 900))
+        self.assertIsNone(by[(0xA1B3, "TIME_WAIT")]["process"])
+        self.assertEqual(s["unowned"], 1)
+
+    def test_real_proc_net_round_trip(self):
+        """REAL: this container's /proc/net, read by the agent and parsed by the engine."""
+        s = A.network_connections()
+        p = NC.parse(json.dumps(s))
+        self.assertEqual((p["malformed"], len(p["entries"])), (0, len(s["connections"])))
+
+    def test_parser_flags(self):
+        def c(local, lp, remote, rp, state, pid=None, name=None, exe=None, proto="tcp"):
+            return {"proto": proto, "local_ip": local, "local_port": lp, "remote_ip": remote, "remote_port": rp, "state": state, "uid": 0,
+                    "inode": "1", "process": {"pid": pid, "name": name, "exe": exe} if pid else None}
+        t = json.dumps({"format": "argus.network_connections/1", "host": "web1", "taken_at": "2026-12-01T10:00:00Z", "connections": [
+            c("10.0.0.5", 40000, "198.51.100.4", 443, "ESTABLISHED", 900, "bash", "/usr/bin/bash"),
+            c("10.0.0.5", 40001, "10.0.0.9", 5432, "ESTABLISHED", 901, "bash", "/usr/bin/bash"),
+            c("0.0.0.0", 31337, "0.0.0.0", 0, "LISTEN", 902, "x", "/tmp/.x/x"),
+            c("::", 22, "::", 0, "LISTEN", 1, "sshd", "/usr/sbin/sshd", proto="tcp6"),
+            {"proto": "icmp"}, c("bad", 1, "1.1.1.1", 2, "ESTABLISHED")]})
+        self.assertEqual(classify_head(t.encode()[:2048], len(t))["evidence_type"], "network_connections")
+        p = NC.parse(t)
+        e = p["entries"]
+        self.assertEqual(p["malformed"], 2)
+        self.assertTrue(e[0]["shell"] and e[0]["external"])
+        self.assertFalse(e[1]["external"])                                       # private peer
+        self.assertTrue(e[2]["listen_all"] and e[2]["writable_exe"])
+        self.assertTrue(e[3]["listen_all"] and not e[3]["writable_exe"])
 
 
 if __name__ == "__main__":

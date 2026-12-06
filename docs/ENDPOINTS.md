@@ -7,7 +7,7 @@ ARGUS can collect files from enrolled endpoints into a case. The scope is delibe
 - Collected files become ordinary evidence of the case: they are hashed, checked against the hash the agent declared, and recorded in chain
   of custody with the endpoint, profile and source path.
 
-**Not built:** live response beyond file collection and the read-only Linux process snapshot (memory acquisition, network connections), containment actions such as host isolation, and
+**Not built:** live response beyond file collection and the read-only Linux process and network snapshots (memory acquisition), containment actions such as host isolation, and
 signed agent packages. See "What this does not do" below.
 
 ## Flow
@@ -90,10 +90,11 @@ Unknown keys are refused. Globs have three rules:
 | `windows_prefetch` | Windows | no | Prefetch files |
 | `macos_logs` | macOS | no | system.log and rotations, install.log (not the unified log) |
 | `linux_process_list` | Linux | **yes** | read-only process snapshot built by the agent from /proc (see "Snapshots") |
+| `linux_network_connections` | Linux | **yes** | read-only TCP/UDP socket snapshot from /proc/net with owning processes (see "Snapshots") |
 
 ### Snapshots
 
-A profile may add `snapshots: [process_list]`. A snapshot is a record the agent builds itself with fixed code; the profile only switches it on.
+A profile may add `snapshots: [process_list]` or `snapshots: [network_connections]`. A snapshot is a record the agent builds itself with fixed code; the profile only switches it on.
 No command or script is ever named or run.
 
 `process_list` (Linux only) reads, for each process:
@@ -115,6 +116,19 @@ The engine classifies it as `process_list` and the Linux artifacts agent applies
 
 Command lines are redacted in tool output and reports; the collected file keeps them as recorded, which is why the profile needs a second
 examiner's approval.
+
+`network_connections` (Linux only) reads `/proc/net/tcp`, `tcp6`, `udp` and `udp6`: local and remote address and port, state, user ID and
+socket inode. It maps each inode to the process holding it by reading the `socket:[inode]` links under `/proc/<pid>/fd`, with readlink only;
+no file a process holds is opened. The owner's name and executable link are recorded. Sockets whose owner the agent cannot see (no root, or
+closing sockets) have a null owner and are counted. It records at most 20,000 sockets, covers only the agent's network namespace, and is
+uploaded as `snapshot:network_connections.json`.
+
+The engine rules are:
+- `net_shell_external_connection`: a shell or relay holding a connection to an external address;
+- `net_suspicious_executable_socket`: a deleted, memfd or world-writable executable talking out or listening on all interfaces.
+
+Listeners and external connections are recorded as observations, with the remote address in `data.ip`, so IOC sweeps over investigations
+match them.
 
 `GET /v1/collection-profiles` lists them with the SHA-256 of each file. A test checks that no shipped profile can reach `/etc/shadow`, SSH
 private keys or the SAM hive.
@@ -207,9 +221,15 @@ path reported to the server is still the profile's path.
   - plain HTTP to a remote host refused, revocation.
 - `tests/unit/test_process_list.py`: the agent's procfs reader on a fake /proc (environments never read), a REAL /proc snapshot of the test
   host parsed by the engine, the snapshot profile and path rules, and the parser's flags and redaction.
-- `tests/api/test_api_endpoints.py::test_06b`: the real agent takes a live snapshot after a second examiner's approval; under `--root` it
-  refuses and reports why.
-- `tests/integration/test_engine_linux.py::test_process_list_snapshot`: the `proc_*` rules end to end, secrets absent from the report.
+- `tests/api/test_api_endpoints.py::test_06b` and `test_06c`: the real agent takes live process and network snapshots after a second
+  examiner's approval; under `--root` it refuses and reports why.
+- `tests/integration/test_engine_linux.py::test_process_list_snapshot` and `test_network_connections_snapshot`: the `proc_*` and `net_*`
+  rules end to end, secrets absent from the report.
+- The network part of `tests/unit/test_process_list.py` covers:
+  - /proc/net hex addresses, including IPv6 and IPv4-mapped;
+  - socket owners on a fake procfs;
+  - a REAL /proc/net round trip;
+  - the parser's flags.
 - `tests/security/test_authorization.py`: the permission matrix for the 13 fleet operations.
 - PostgreSQL:
   - migration 0016, append-only triggers, single-use constraint and check constraints;

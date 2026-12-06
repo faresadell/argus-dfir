@@ -165,6 +165,21 @@ class EndpointsApi(ApiTestCase):
         self.assertGreater(ev["size_bytes"], 100)
         self.assertEqual(c["manifest"]["collected"], [{"path": "snapshot:process_list.json", "sha256": ev["sha256"]}])
 
+    def test_06c_network_connections_snapshot_from_the_live_system(self):
+        """REAL: the agent subprocess reads this container's /proc/net after a second examiner's approval."""
+        r = self.call("POST", f"/v1/cases/{S['case']}/collections", "alice",
+                      json={"endpoint_id": S["endpoint"], "profile_id": "linux_network_connections", "reason": "connections during the incident"})
+        jid = r.json()["id"]
+        self.assertEqual(r.json()["state"], "pending_approval")
+        self.call("POST", f"/v1/collections/{jid}/decision", "bob", json={"decision": "approve", "note": "ok"})
+        live = self.agent("run", "--once", "--state", str(self.state))
+        self.assertEqual(live.returncode, 0, live.stderr)
+        c = self.call("GET", f"/v1/collections/{jid}", "alice").json()
+        self.assertEqual(c["state"], "completed", c)
+        self.assertEqual([a["path"] for a in c["artifacts"]], ["snapshot:network_connections.json"])
+        ev = self.call("GET", f"/v1/evidence/{c['artifacts'][0]['evidence_id']}", "alice").json()
+        self.assertEqual((ev["original_filename"], ev["sha256"]), ("network_connections.json", c["artifacts"][0]["sha256"]))
+
     def test_07_agent_refuses_tampered_or_misaddressed_jobs(self):
         mod = load_agent_module()
         st = json.loads((self.state / "agent-state.json").read_text())

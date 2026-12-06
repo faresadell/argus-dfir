@@ -61,6 +61,25 @@ class Linux(_td.Documents):
         self.assertNotIn("TOPSECRET1", repr(rep))
         self.assertEqual(len([e for e in rep["timeline"] if e["kind"] == "proc.start"]), 4)
 
+    def test_network_connections_snapshot(self):
+        import json
+
+        def c(local, lp, remote, rp, state, pid, name, exe):
+            return {"proto": "tcp", "local_ip": local, "local_port": lp, "remote_ip": remote, "remote_port": rp, "state": state, "uid": 33,
+                    "inode": str(lp), "process": {"pid": pid, "name": name, "exe": exe}}
+        snap = {"format": "argus.network_connections/1", "host": "web1", "taken_at": "2026-12-01T10:00:00Z", "connections": [
+            c("10.0.0.5", 40000, "198.51.100.4", 443, "ESTABLISHED", 900, "sh", "/usr/bin/dash"),
+            c("0.0.0.0", 31337, "0.0.0.0", 0, "LISTEN", 902, "x", "/dev/shm/.x (deleted)"),
+            c("0.0.0.0", 443, "0.0.0.0", 0, "LISTEN", 812, "nginx", "/usr/sbin/nginx"),
+            c("10.0.0.5", 443, "203.0.113.50", 51000, "ESTABLISHED", 812, "nginx", "/usr/sbin/nginx")]}
+        ts, rep = self._go(json.dumps(snap).encode())
+        self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "network_connections")
+        rules = sorted(f["rule"] for f in rep["findings"] if f["rule"])
+        self.assertEqual(rules, ["net_shell_external_connection", "net_suspicious_executable_socket"])
+        sh = next(f for f in rep["findings"] if f["rule"] == "net_shell_external_connection")
+        self.assertEqual(sh["basis"][0]["locator"], "tcp 10.0.0.5:40000 -> 198.51.100.4:443")
+        self.assertTrue(all(f["explanation"]["catalogued"] for f in rep["findings"] if f["rule"]))
+
 
 if __name__ == "__main__":
     unittest.main()

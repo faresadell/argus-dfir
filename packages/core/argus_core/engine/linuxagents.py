@@ -11,6 +11,7 @@ from .classify import classify_head
 from .contracts import ExecutionContext, Task, TaskRejected, ToolFailed
 from .forensics import _ANY, _IN, SUM_OUT, AuthLogAgent
 from .parsers import linuxart as LA
+from .parsers import netconns as NC
 from .parsers import proclist as PL
 from .results import EvidenceRef, Result
 from .timeline import TimestampError
@@ -21,6 +22,10 @@ OUT = _obj({"evidence_id": _ID, "evidence_sha256": _SHA, "input_truncated": {"ty
            ["evidence_id", "evidence_sha256", "input_truncated", "evidence_type", "artifact"])
 HIGH = ("reverse_shell", "encoded_payload", "download_and_execute", "anti_forensics")
 MED = ("privilege_or_account_change", "defense_evasion")
+
+
+def NC_FLAGGED(c) -> bool:  # noqa: N802
+    return bool((c["shell"] and c["external"]) or ((c["deleted_exe"] or c["memfd_exe"] or c["writable_exe"]) and (c["external"] or c["listen_all"])))
 
 
 def PL_FLAGGED(e) -> bool:  # noqa: N802
@@ -35,7 +40,7 @@ def register_linux_tools(tools: ToolRegistry, svc: Any) -> None:
         et = classify_head(data[:2048], r["size_bytes"] if "size_bytes" in r else len(data))["evidence_type"]
         if et == "linux_auth_log":
             return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": r["truncated"], "evidence_type": et, "artifact": {}}
-        fn = {"linux_passwd": LA.parse_passwd, "linux_crontab": LA.parse_crontab, "linux_shell_history": LA.parse_history, "process_list": PL.parse}.get(et)
+        fn = {"linux_passwd": LA.parse_passwd, "linux_crontab": LA.parse_crontab, "linux_shell_history": LA.parse_history, "process_list": PL.parse, "network_connections": NC.parse}.get(et)
         if fn is None:
             raise ToolFailed(f"content is not a supported Linux text artifact (classified as {et})", code="unsupported_input")
         try:
@@ -48,6 +53,11 @@ def register_linux_tools(tools: ToolRegistry, svc: Any) -> None:
             rest = sorted((e for e in es if not PL_FLAGGED(e)), key=lambda e: e["start_time"] or "", reverse=True)
             art["entries_total"] = len(es)
             art["entries"] = (flagged[:300] + rest)[:400]
+        if et == "network_connections":                # every flagged or external socket and every listener first, then the rest
+            es = art["entries"]
+            key = lambda c: (not NC_FLAGGED(c), not c["external"], c["state"] not in ("LISTEN", "UNCONN"))  # noqa: E731
+            art["entries_total"] = len(es)
+            art["entries"] = sorted(es, key=key)[:600]
         art["entries"] = art["entries"][:5000]
         return {"evidence_id": r["evidence_id"], "evidence_sha256": r["evidence_sha256"], "input_truncated": r["truncated"], "evidence_type": et, "artifact": art}
 
@@ -60,7 +70,7 @@ def register_linux_tools(tools: ToolRegistry, svc: Any) -> None:
 
 class LinuxArtifactsAgent(Agent):
     spec = AgentSpec("linux.artifacts.agent", "Linux Artifacts Agent", "1.0.0",
-                     "Analyses Linux auth logs, passwd-style account files, crontab files, shell history and endpoint process-list snapshots with deterministic, referenced rules.",
+                     "Analyses Linux auth logs, passwd-style account files, crontab files, shell history and endpoint process-list and network-connection snapshots with deterministic, referenced rules.",
                      (CapabilitySpec("linux.artifacts.analyze", "Linux account, persistence, shell-history and auth-log indicators", _IN, SUM_OUT, timeout_s=180),),
                      frozenset({"tool.invoke:linux.artifacts", "tool.invoke:linux.auth_log", "evidence.open_for_analysis"}))
 
@@ -81,7 +91,8 @@ class LinuxArtifactsAgent(Agent):
         ref = EvidenceRef(ev, sha)
         r = Result("partial" if out["input_truncated"] else "ok", f"{a['format']}: {len(a['entries'])} entr(y/ies)", output={"counts": {"entries": len(a["entries"]), "unmatched": a["unmatched_lines"]}},
                    evidence_refs=[ref])
-        {"passwd": self._passwd, "crontab": self._cron, "shell_history": self._hist, "process_list": self._procs}[a["format"]](r, a, ev, sha)
+        {"passwd": self._passwd, "crontab": self._cron, "shell_history": self._hist, "process_list": self._procs,
+         "network_connections": self._conns}[a["format"]](r, a, ev, sha)
         if a["unmatched_lines"]:
             r.warnings.append(f"{a['unmatched_lines']} line(s) did not match the format and were not interpreted")
         if out["input_truncated"]:
@@ -98,6 +109,44 @@ class LinuxArtifactsAgent(Agent):
     @staticmethod
     def _at(ev, sha, line):
         return [EvidenceRef(ev, sha, f"line {line}")]
+
+    def _conns(self, r, a, ev, sha):
+        es = a["entries"]
+        total = a.get("entries_total", len(es))
+        listen = [c for c in es if c["state"] in ("LISTEN", "UNCONN") and c["remote_port"] == 0]
+        ext = [c for c in es if c["external"] and c["state"] not in ("LISTEN", "UNCONN")]
+        r.observation(f"network snapshot of {a['host'] or 'an unnamed host'} taken {a['taken_at'] or 'at an unknown time'}: {total} socket(s), "
+                      f"{len(listen)} listening, {len(ext)} with an external peer", basis=[EvidenceRef(ev, sha)],
+                      data={"artifact": "network_connections", "host": a["host"], "taken_at": a["taken_at"], "sockets": total, "unowned": a["unowned"]})
+        loc = lambda c: [EvidenceRef(ev, sha, f"{c['proto']} {c['local_ip']}:{c['local_port']} -> {c['remote_ip']}:{c['remote_port']}")]  # noqa: E731
+        own = lambda c: f"PID {c['pid']} ({c['base']})" if c["pid"] is not None else "an unknown process"            # noqa: E731
+        for c in listen[:100]:
+            r.observation(f"{c['proto']} listener on {c['local_ip']}:{c['local_port']} owned by {own(c)}", basis=loc(c),
+                          data={"artifact": "listener", "proto": c["proto"], "local_ip": c["local_ip"], "port": c["local_port"], "pid": c["pid"], "exe": c["exe"]})
+        for c in ext[:300]:
+            r.observation(f"{c['proto']} {c['state']} {c['local_ip']}:{c['local_port']} -> {c['remote_ip']}:{c['remote_port']} by {own(c)}", basis=loc(c),
+                          data={"artifact": "connection", "ip": c["remote_ip"], "remote_port": c["remote_port"], "state": c["state"], "pid": c["pid"], "exe": c["exe"]})
+        for c in es:
+            if c["shell"] and c["external"] and c["state"] not in ("LISTEN", "UNCONN"):
+                r.finding(f"Shell or relay {own(c)} has a connection to external address {c['remote_ip']}:{c['remote_port']}", basis=loc(c), severity="high",
+                          confidence=0.6, detail="A shell (or nc/socat) holding a network connection to an outside address is the shape of a reverse "
+                                                 "shell; an administrator's interactive session forwarded this way looks the same.",
+                          data={"rule": "net_shell_external_connection", "ip": c["remote_ip"], "remote_port": c["remote_port"], "pid": c["pid"], "exe": c["exe"]})
+            if (c["deleted_exe"] or c["memfd_exe"] or c["writable_exe"]) and (c["external"] or c["listen_all"]):
+                how = "deleted" if c["deleted_exe"] else "in-memory (memfd)" if c["memfd_exe"] else "world-writable-directory"
+                what = f"listens on all interfaces (port {c['local_port']})" if c["listen_all"] else f"talks to {c['remote_ip']}:{c['remote_port']}"
+                r.finding(f"Process {own(c)} with a {how} executable {what}", basis=loc(c), severity="high" if c["memfd_exe"] else "medium", confidence=0.6,
+                          detail=f"Executable: {c['exe'][:200]}. Network access by a program that has no stable file on disk, or runs from /tmp-like "
+                                 "directories, is typical of implants; upgraded services and test builds also appear this way.",
+                          data={"rule": "net_suspicious_executable_socket", "ip": c["remote_ip"] if c["external"] else None, "port": c["local_port"],
+                                "pid": c["pid"], "exe": c["exe"], "listen_all": c["listen_all"]})
+        if a["unowned"]:
+            r.warnings.append(f"{a['unowned']} socket(s) have no known owner (the agent could not read the process's fd links, or the socket "
+                              "was closing); owner-based rules did not see them")
+        if total > len(es):
+            r.warnings.append(f"{total - len(es)} unremarkable socket(s) are not listed individually")
+        r.warnings.append("A point-in-time snapshot from /proc/net of the agent's network namespace: short connections and other namespaces "
+                          "(containers) are not included, and a kernel rootkit can hide sockets")
 
     def _procs(self, r, a, ev, sha):
         es = a["entries"]

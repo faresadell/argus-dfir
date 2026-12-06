@@ -122,7 +122,7 @@ def load_catalog(directory: Optional[Path] = None) -> dict:
 
 # A snapshot is a read-only record the agent builds itself, never a command it runs: the agent has a fixed implementation per name, and a profile
 # can only switch one on. It is uploaded under an exact logical path that no glob can produce (globs are absolute paths).
-SNAPSHOTS = {"process_list": ("linux",)}
+SNAPSHOTS = {"process_list": ("linux",), "network_connections": ("linux",)}
 SNAPSHOT_PREFIX = "snapshot:"
 
 

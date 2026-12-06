@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 
 from .parsers.mft import detect as _mft_detect
+from .parsers.netconns import detect as _netconns_detect
 from .parsers.proclist import detect as _proclist_detect
 
 HEAD_BYTES = 2048
@@ -13,11 +14,11 @@ SECTOR = 512
 _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"), (3, 8, b"MSWIN4.1"), (82, 8, b"FAT32   "), (54, 8, b"FAT16   "),
                   (54, 8, b"FAT12   "))
 EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
-                  "windows_lnk", "windows_prefetch", "memory_image", "office_document", "linux_passwd", "linux_crontab", "linux_shell_history", "process_list", "cloud_audit_log",
+                  "windows_lnk", "windows_prefetch", "memory_image", "office_document", "linux_passwd", "linux_crontab", "linux_shell_history", "process_list", "network_connections", "cloud_audit_log",
                   "email_message", "email_mbox", "network_log", "ntfs_mft", "unknown")
 
 WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft")
-LINUX_TYPES = ("linux_auth_log", "linux_passwd", "linux_crontab", "linux_shell_history", "process_list")
+LINUX_TYPES = ("linux_auth_log", "linux_passwd", "linux_crontab", "linux_shell_history", "process_list", "network_connections")
 DOCUMENT_TYPES = ("pdf", "office_document", "image")
 CLOUD_TYPES = ("cloud_audit_log",)
 EMAIL_TYPES = ("email_message", "email_mbox")
@@ -51,6 +52,8 @@ def _sig(head: bytes, size: int):
         return "memory_image", "memory_dump_header", "LiME ('EMiL') or Windows crash-dump ('PAGEDU64/PAGEDUMP') header; raw memory dumps without a header cannot be recognised by signature"
     if head[:8] == b"ElfFile\x00":
         return "evtx", "evtx_file_header", "'ElfFile' header (Windows event log)"
+    if _netconns_detect(head):
+        return "network_connections", "argus_network_connections", "ARGUS network-connections snapshot ('argus.network_connections/1' JSON written by the endpoint agent from /proc/net)"
     if _proclist_detect(head):
         return "process_list", "argus_process_list", "ARGUS process-list snapshot ('argus.process_list/1' JSON written by the endpoint agent from /proc)"
     if _mft_detect(head[:1024]):
