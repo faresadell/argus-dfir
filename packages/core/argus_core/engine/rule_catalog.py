@@ -49,6 +49,10 @@ CATALOG: dict = {
                              limits="Authorisation is not visible in the event."),
     "autorun_user_writable": R(nature="record_fact", logic="A Run/RunOnce value whose command points to a user-writable location.", thresholds="none",
                                benign="Per-user software installs", limits="The command is quoted, not resolved or executed."),
+    "shimcache_user_writable": R(nature="record_fact", logic="An AppCompatCache (ShimCache) entry of the current control set whose path is in a user-writable "
+                                 "location (Downloads, AppData, Desktop, Documents, Temp, ProgramData, Public, Recycle Bin).", thresholds="none",
+                                 benign="Per-user installers and updaters", limits="Presence only: not proof of execution; the time is the file's "
+                                 "last-modified time; entries since the last shutdown are absent."),
     "amcache_user_writable": R(nature="record_fact", logic="An Amcache InventoryApplicationFile entry with a user-writable path.", thresholds="none",
                                benign="Portable tools, installers", limits="Shows the file was inventoried, NOT that it ran."),
     "lnk_interpreter_arguments": R(nature="record_fact", logic="A shortcut that starts a script or command interpreter with arguments.", thresholds="none",

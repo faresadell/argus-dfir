@@ -105,6 +105,22 @@ class Windows(_ti.Investigate):
         ts, rep = self._go(W.build_hive(tree, name="N" + os.urandom(2).hex()), pe)
         self.assertEqual([c for c in rep["correlations"] if c["rule"] == "amcache_hash_matches_executable"], [])
 
+    def test_system_hive_shimcache(self):
+        t = W.ft(2024, 3, 4, 22, 15)
+        shim = W.shim_win10([("C:\\Users\\bob\\AppData\\Local\\Temp\\upd.exe", t), ("C:\\Windows\\System32\\svchost.exe", t)] +
+                            [(f"C:\\Program Files\\App\\m{i}.dll", t) for i in range(400)])       # big-data value
+        ts, rep = self._go(W.system_hive(shim, current=1))
+        self.assertEqual(ts["e0.windows"]["state"], "completed")
+        f = [x for x in rep["findings"] if x["rule"] == "shimcache_user_writable"]
+        self.assertEqual(len(f), 1)
+        self.assertIn("upd.exe", f[0]["title"])
+        self.assertIn("NOT that it ran", f[0]["detail"])
+        self.assertEqual(f[0]["basis"][0]["locator"], "ControlSet001\\Control\\Session Manager\\AppCompatCache, entry 0")
+        self.assertTrue(f[0]["explanation"]["catalogued"])
+        tl = [e for e in rep["timeline"] if e["kind"] == "win.shimcache_entry"]
+        self.assertEqual(len(tl), min(402, 500))
+        self.assertEqual(tl[0]["when_utc"][:19], "2024-03-04T22:15:00")
+
     def test_mam_compressed_prefetch_is_reported_unsupported_not_guessed(self):
         self.start()
         ev = self.upload(b"MAM\x04" + struct.pack("<I", 4000) + os.urandom(200), "w10.pf")

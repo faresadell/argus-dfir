@@ -37,7 +37,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B w
 |---|---|---|---|
 | Windows EVTX + Sigma | V (real data: 37,364 records) | `parsers/evtx.py`, `engine/sigma.py` | Message DLL text is not rendered |
 | Linux auth/syslog | I | `parsers/authlog.py`, `linuxagents.py` | Real-data corpus validation |
-| Registry (regf), Amcache, Prefetch, LNK | I | `parsers/regf.py`, `prefetch.py`, `lnk.py`, `winagents.py` | Real-data validation; ShimCache missing |
+| Registry (regf), Amcache, ShimCache (AppCompatCache), Prefetch, LNK | I | `parsers/regf.py`, `shimcache.py`, `prefetch.py`, `lnk.py`, `winagents.py` | Real-data validation; ShimCache XP/Vista layouts not supported |
 | Browser history | I | `parsers/browser.py` | — |
 | Disk images: partitions, fls, deleted files (TSK) | V | `analysis/sleuthkit.py`, `mmls.py`, `engine/recovery.py` | NTFS `$MFT` parsing beyond TSK listing is missing |
 | Memory (Volatility 3, operator-installed) | I | `engine/memanalysis.py` | Volatility licence is LR; never bundled |

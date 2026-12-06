@@ -55,6 +55,10 @@ def build_hive(tree: dict, name="SYNTH") -> bytes:
             nm = vname.encode("ascii")
             if len(blob) <= 4:
                 dsize, doff = 0x80000000 | len(blob), int.from_bytes(blob.ljust(4, b"\x00"), "little")
+            elif len(blob) > 16344:                                                   # big data: db cell -> segment list -> 16344-byte segments
+                segs = [h.alloc(blob[i:i + 16344]) for i in range(0, len(blob), 16344)]
+                sl = h.alloc(b"".join(struct.pack("<I", x) for x in segs))
+                dsize, doff = len(blob), h.alloc(b"db" + struct.pack("<HI", len(segs), sl))
             else:
                 dsize, doff = len(blob), h.alloc(blob)
             vals.append(h.alloc(b"vk" + struct.pack("<HIIIHH", len(nm), dsize, doff, typ, 1, 0) + nm))
@@ -83,6 +87,57 @@ def build_hive(tree: dict, name="SYNTH") -> bytes:
         x ^= struct.unpack_from("<I", base, i * 4)[0]
     struct.pack_into("<I", base, 0x1FC, 0xFFFFFFFE if x == 0xFFFFFFFF else (1 if x == 0 else x))
     return bytes(base) + hbin
+
+
+# ---- AppCompatCache (ShimCache) values ---------------------------------------------------------------------------------------------
+def _u16(p):
+    return p.encode("utf-16-le")
+
+
+def shim_win10(entries, header=0x34):
+    """entries: [(path, FILETIME)]. Windows 10/11 layout: header, then '10ts' + unknown + size + (path len, path, FILETIME, data len, data)."""
+    out = bytearray(struct.pack("<I", header) + b"\x00" * (header - 4))
+    for path, t in entries:
+        p = _u16(path)
+        data = b"\x01\x02"
+        body = struct.pack("<H", len(p)) + p + struct.pack("<QI", t, len(data)) + data
+        out += b"10ts" + struct.pack("<II", 0x12345678, len(body)) + body
+    return bytes(out)
+
+
+def shim_win81(entries):
+    """Windows 8.1 layout: 128-byte header, '10ts' entries with path, package name, insertion flags, shim flags, FILETIME, data."""
+    out = bytearray(struct.pack("<I", 0x80) + b"\x00" * 124)
+    for path, t, flags in entries:
+        p, pk = _u16(path), _u16("")
+        body = struct.pack("<H", len(p)) + p + struct.pack("<H", len(pk)) + pk + struct.pack("<IIQI", flags, 0, t, 0)
+        out += b"10ts" + struct.pack("<II", 0, len(body)) + body
+    return bytes(out)
+
+
+def shim_win7(entries, x64=True):
+    """Windows 7 layout: magic 0xBADC0FEE, count, 128-byte header, fixed-size entries (48 x64 / 32 x86), then the UTF-16 paths."""
+    size = 48 if x64 else 32
+    paths = [_u16(p) for p, _, _ in entries]
+    base = 128 + size * len(entries)
+    table, blob, off = b"", b"", base
+    for (path, t, flags), p in zip(entries, paths):
+        if x64:
+            table += struct.pack("<HHIQQIIQQ", len(p), len(p) + 2, 0, off, t, flags, 0, 0, 0)
+        else:
+            table += struct.pack("<HHIQIIII", len(p), len(p) + 2, off, t, flags, 0, 0, 0)
+        blob += p
+        off += len(p)
+    return struct.pack("<II", 0xBADC0FEE, len(entries)) + b"\x00" * 120 + table + blob
+
+
+def system_hive(shim: bytes, current=1, extra_sets=()):
+    """A SYSTEM hive with Select\\Current and ControlSet00N\\Control\\Session Manager\\AppCompatCache\\AppCompatCache."""
+    def cs(n, value):
+        return {"name": f"ControlSet{n:03d}", "children": [{"name": "Control", "children": [{"name": "Session Manager", "children": [
+            {"name": "AppCompatCache", "ts": ft(2024, 3, 9, 9, 0), "values": [("AppCompatCache", reg_bin(value))]}]}]}]}
+    kids = [{"name": "Select", "values": [("Current", reg_dword(current))]}, cs(current, shim)] + [cs(n, v) for n, v in extra_sets]
+    return build_hive({"name": "ROOT", "ts": ft(2024, 3, 9), "children": kids}, name="SYSTEM")
 
 
 # ---- LNK ---------------------------------------------------------------------------------------------------------------------------

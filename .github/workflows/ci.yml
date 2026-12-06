@@ -41,6 +41,7 @@ jobs:
           python3 -I -m unittest discover -s tests/unit -p "test_endpoints.py"
           python3 -I -m unittest discover -s tests/unit -p "test_cloudlogs.py"
           python3 -I -m unittest discover -s tests/unit -p "test_email_netlogs.py"
+          python3 -I -m unittest discover -s tests/unit -p "test_shimcache.py"
           python3 -I -m unittest discover -s tests/unit -p "test_rule_catalog.py"
           python3 -I -m unittest discover -s tests/unit -p "test_manager.py"
           python3 -I -m unittest discover -s tests/unit -p "test_mfa.py"

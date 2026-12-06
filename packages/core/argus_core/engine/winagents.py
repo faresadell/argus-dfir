@@ -16,6 +16,7 @@ from .parsers import lnk as LK
 from .parsers import prefetch as PF
 from .parsers import regf as RG
 from .results import EvidenceRef, Result
+from .timeline import TimestampError
 from .tools import AVAILABLE, DEGRADED, ToolRegistry, ToolSpec
 
 MAX_EVTX = 64 * 1024 * 1024
@@ -230,6 +231,7 @@ def run_registry(self, ctx: ExecutionContext) -> Result:
             r.finding(f"Amcache records a file in a user-writable location: {e['path']}", basis=[EvidenceRef(ev, sha, f"InventoryApplicationFile\\{e['key']}")], severity="low", confidence=0.5,
                       detail="Amcache lists files the compatibility infrastructure saw; an entry shows the file existed and was inventoried, NOT that it was executed.",
                       data={"rule": "amcache_user_writable", "path": e["path"], "sha1": e["sha1"], "key_last_written": e["key_last_written"]})
+    _shimcache(r, h.get("shimcache"), ev, sha, whole)
     if h["dirty"]:
         r.warnings.append("hive sequence numbers differ: it was not cleanly flushed and its .LOG transaction logs are not applied here, so the newest changes may be missing")
     if not h["checksum_ok"]:
@@ -238,6 +240,40 @@ def run_registry(self, ctx: ExecutionContext) -> Result:
         r.warnings.append(f"structural problem: {h['errors'][0]}")
     r.warnings.append("NOT examined: deleted/unallocated keys and values, big-data values, other hive contents (SAM/SECURITY secrets are never extracted)")
     return r
+
+
+def _shimcache(r: Result, sc, ev: str, sha: str, whole) -> None:
+    """AppCompatCache entries: presence and the file's cached last-modified time. Never an execution claim (see parsers/shimcache.py)."""
+    if not sc:
+        return
+    for s in sc["sets"]:
+        es = s["entries"]
+        r.observation(f"ShimCache (ControlSet{s['control_set']:03d}{', current' if s['current'] else ''}): {len(es)} entr{'y' if len(es) == 1 else 'ies'}, "
+                      f"format {s['format'] or 'unsupported'}", basis=[whole],
+                      data={"artifact": "shimcache", "control_set": s["control_set"], "current": s["current"], "format": s["format"], "entries": len(es),
+                            "key_last_written": s["key_last_written"], "error": s["error"]})
+        if s["error"]:
+            r.warnings.append(f"ShimCache ControlSet{s['control_set']:03d}: {s['error']}; entries before that point are kept")
+    cur = next((s for s in sc["sets"] if s["current"]), sc["sets"][0])
+    seen = set()
+    n = 0
+    for e in cur["entries"]:
+        loc = f"ControlSet{cur['control_set']:03d}\\Control\\Session Manager\\AppCompatCache, entry {e['position']}"
+        if e["path"] and USER_WRITABLE.search(e["path"]) and e["path"].lower() not in seen and len(seen) < 100:
+            seen.add(e["path"].lower())
+            r.finding(f"ShimCache lists a file in a user-writable location: {e['path']}", basis=[EvidenceRef(ev, sha, loc)], severity="low", confidence=0.5,
+                      detail="The compatibility cache records files the system saw. It shows the file existed there, NOT that it ran (Windows 10/11 keep no "
+                             "execution flag). The time is the file's last-modified time when cached.",
+                      data={"rule": "shimcache_user_writable", "path": e["path"], "position": e["position"], "last_modified": e["last_modified"],
+                            "control_set": cur["control_set"], "file": e["path"].replace("/", "\\").rsplit("\\", 1)[-1]})
+        if e["last_modified"] and n < 500:
+            try:
+                r.timeline_event("win.shimcache_entry", f"file last modified (per ShimCache entry {e['position']}): {e['path']}"[:400], e["last_modified"], ts_kind="iso",
+                                 basis=[EvidenceRef(ev, sha, loc)], source_field="AppCompatCache FILETIME (file $SI modification time, not a run time)",
+                                 data={"path": e["path"], "position": e["position"], "insert_flags": e["insert_flags"], "file": e["path"].rsplit("\\", 1)[-1]})
+                n += 1
+            except (ValidationError, TimestampError):
+                pass
 
 
 def run_lnk(self, ctx: ExecutionContext) -> Result:
