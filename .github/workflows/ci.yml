@@ -44,6 +44,7 @@ jobs:
           python3 -I -m unittest discover -s tests/unit -p "test_shimcache.py"
           python3 -I -m unittest discover -s tests/unit -p "test_mft.py"
           python3 -I -m unittest discover -s tests/unit -p "test_usnjrnl.py"
+          python3 -I -m unittest discover -s tests/unit -p "test_recyclebin.py"
           python3 -I -m unittest discover -s tests/unit -p "test_process_list.py"
           python3 -I -m unittest discover -s tests/unit -p "test_utmp.py"
           python3 -I -m unittest discover -s tests/unit -p "test_rule_catalog.py"

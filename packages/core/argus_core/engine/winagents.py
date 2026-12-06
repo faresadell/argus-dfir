@@ -14,6 +14,7 @@ from .forensics import _ANY, _IN, SUM_OUT
 from .parsers import evtx as EV
 from .parsers import lnk as LK
 from .parsers import mft as MF
+from .parsers import recyclebin as RB
 from .parsers import usnjrnl as UJ
 from .parsers import prefetch as PF
 from .parsers import regf as RG
@@ -79,7 +80,9 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
             ("windows.mft", "Parses an extracted NTFS $MFT: in-use/deleted file records, $STANDARD_INFORMATION vs $FILE_NAME times, alternate data streams, "
              "Zone.Identifier. Read-only; the first 64 MiB (65,536 records of 1 KiB) at most.", "mft", MAX_MFT, lambda d: MF.summarize(MF.parse(d)), "windows.mft.analyze", False),
             ("windows.usnjrnl", "Parses an extracted NTFS change journal ($UsnJrnl:$J, V2/V3 records): creations, deletions, renames with times and reasons. "
-             "Read-only; the first 64 MiB at most.", "usn", MAX_MFT, lambda d: UJ.summarize(UJ.parse(d)), "windows.usnjrnl.analyze", False)):
+             "Read-only; the first 64 MiB at most.", "usn", MAX_MFT, lambda d: UJ.summarize(UJ.parse(d)), "windows.usnjrnl.analyze", False),
+            ("windows.recyclebin", "Parses a Recycle Bin $I file (Vista and later, versions 1 and 2): original path, original size, deletion time.",
+             "recycle", MAX_SMALL, RB.parse, "windows.recyclebin.analyze", True)):
         tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
                                 permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
 
@@ -474,9 +477,33 @@ def run_usn(self, ctx: ExecutionContext) -> Result:
     return r
 
 
-WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl"]}}, ["evidence_id", "evidence_type"])
-_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn}
-_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl"}
+def run_recycle(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.recyclebin", {"evidence_id": ev}).output
+    x, sha = out["recycle"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    r = Result("ok", f"Recycle Bin: {x['original_path']} deleted {x['deleted']}", output={"counts": {"records": 1}}, evidence_refs=[whole])
+    r.observation(f"{x['original_path']} ({x['original_size']} bytes) was moved to the Recycle Bin at {x['deleted']}", basis=[whole],
+                  data={"artifact": "recycle_bin", "file": x["original_path"], "size": x["original_size"], "deleted": x["deleted"], "version": x["version"]})
+    try:
+        r.timeline_event("win.recycled", f"moved to the Recycle Bin: {x['original_path']}"[:400], x["deleted"], ts_kind="iso", basis=[whole],
+                         source_field="$I deletion FILETIME", data={"file": x["original_path"], "size": x["original_size"]})
+    except (ValidationError, TimestampError):
+        r.warnings.append("the deletion time could not be placed on the timeline")
+    if MF.is_executable(x["name"]):
+        uw = bool(USER_WRITABLE.search(x["original_path"]))
+        r.finding(f"Executable or script deleted to the Recycle Bin: {x['original_path']}", basis=[whole], severity="medium" if uw else "low",
+                  confidence=0.5, detail=f"Deleted at {x['deleted']}, {x['original_size']} bytes" + (", from a user-writable location" if uw else "") +
+                  ". Intruders delete their tools after use; users also delete installers and scripts. The content is in the matching $R file, if it "
+                  "was not emptied.", data={"rule": "recycle_executable_deleted", "file": x["original_path"], "size": x["original_size"], "when": x["deleted"],
+                                            "user_writable": uw})
+    r.warnings.append("A $I file does not say which account deleted the file: that is the SID of its $Recycle.Bin folder, which must be recorded at collection")
+    return r
+
+
+WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin"]}}, ["evidence_id", "evidence_type"])
+_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle}
+_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin"}
 
 
 class WindowsArtifactsAgent(Agent):

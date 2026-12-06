@@ -9,6 +9,7 @@ from .parsers.mft import detect as _mft_detect
 from .parsers.netconns import detect as _netconns_detect
 from .parsers.proclist import detect as _proclist_detect
 from .parsers.usnjrnl import detect as _usn_detect
+from .parsers.recyclebin import detect as _recycle_detect
 from .parsers.utmp import detect as _utmp_detect
 
 HEAD_BYTES = 2048
@@ -17,9 +18,9 @@ _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"),
                   (54, 8, b"FAT12   "))
 EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
                   "windows_lnk", "windows_prefetch", "memory_image", "office_document", "linux_passwd", "linux_crontab", "linux_shell_history", "process_list", "network_connections", "linux_utmp", "cloud_audit_log",
-                  "email_message", "email_mbox", "network_log", "ntfs_mft", "ntfs_usnjrnl", "unknown")
+                  "email_message", "email_mbox", "network_log", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "unknown")
 
-WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl")
+WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin")
 LINUX_TYPES = ("linux_auth_log", "linux_passwd", "linux_crontab", "linux_shell_history", "process_list", "network_connections", "linux_utmp")
 DOCUMENT_TYPES = ("pdf", "office_document", "image")
 CLOUD_TYPES = ("cloud_audit_log",)
@@ -54,6 +55,8 @@ def _sig(head: bytes, size: int):
         return "memory_image", "memory_dump_header", "LiME ('EMiL') or Windows crash-dump ('PAGEDU64/PAGEDUMP') header; raw memory dumps without a header cannot be recognised by signature"
     if head[:8] == b"ElfFile\x00":
         return "evtx", "evtx_file_header", "'ElfFile' header (Windows event log)"
+    if _recycle_detect(head, size):
+        return "windows_recycle_bin", "recycle_bin_index", "Recycle Bin $I file (version 1 or 2 header, a valid deletion time and path, and the exact size its version implies)"
     if _utmp_detect(head, size):
         return "linux_utmp", "utmp_records", "glibc utmp/wtmp/btmp records (384-byte records, a valid first record, size a multiple of 384)"
     if _netconns_detect(head):

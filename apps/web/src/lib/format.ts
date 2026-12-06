@@ -155,6 +155,7 @@ export const EVIDENCE_TYPE_LABEL: Record<string, string> = {
   windows_prefetch: "Windows Prefetch",
   ntfs_mft: "NTFS $MFT",
   ntfs_usnjrnl: "NTFS change journal ($UsnJrnl)",
+  windows_recycle_bin: "Recycle Bin record ($I)",
   linux_utmp: "Linux login records (utmp/wtmp/btmp)",
   windows_lnk: "Windows shortcut (LNK)",
   memory_image: "Memory image",

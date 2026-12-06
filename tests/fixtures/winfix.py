@@ -412,3 +412,13 @@ def build_usn(records, sparse=0, pad_pages=True):
         page += r
     out += page
     return bytes(out)
+
+
+def recycle_i(path: str, size: int, deleted_ft: int, version: int = 2) -> bytes:
+    """A Recycle Bin $I file: version 1 (Vista-8.1, fixed 520-byte path) or version 2 (Windows 10/11, length-prefixed path)."""
+    import struct
+    if version == 1:
+        return struct.pack("<qqq", 1, size, deleted_ft) + path.encode("utf-16-le")[:518].ljust(520, b"\0")
+    p = (path + "\0").encode("utf-16-le")
+    return struct.pack("<qqqI", 2, size, deleted_ft, len(p) // 2) + p
+

@@ -55,6 +55,9 @@ CATALOG: dict = {
     "net_suspicious_executable_socket": R(nature="pattern", logic="A socket with an external peer, or a listener on all interfaces, owned by a process whose "
                                           "executable is deleted, memfd-backed or under /tmp, /var/tmp, /dev/shm or /run/shm.", thresholds="none",
                                           benign="Services whose package was upgraded while running; test builds", limits="Point-in-time /proc/net snapshot of one network namespace: short connections are missed; unowned sockets (no root) are not judged; a kernel rootkit can hide sockets."),
+    "recycle_executable_deleted": R(nature="record_fact", logic="A Recycle Bin $I file whose original path ends in an executable or script extension; "
+                                    "medium severity when the path is user-writable.", thresholds="none", benign="Users deleting installers and scripts",
+                                    limits="One $I file per evidence item; the deleting account (folder SID) and the $R content are not read."),
     "utmp_failed_login_burst": R(nature="pattern", logic="Five or more LOGIN_PROCESS records with the same remote source (the records the login stack writes "
                                  "to btmp for failed logins).", thresholds="5 records per source, whole file",
                                  benign="A user mistyping a password repeatedly; monitoring probes", limits="btmp keeps what PAM/sshd chose to log; rotation drops older records; no time window is applied."),

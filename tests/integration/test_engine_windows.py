@@ -165,6 +165,16 @@ class Windows(_ti.Investigate):
         kinds = {e["kind"] for e in rep["timeline"]}
         self.assertTrue({"win.usn_create", "win.usn_delete"} <= kinds)
 
+    def test_recycle_bin_record(self):
+        ts, rep = self._go(W.recycle_i("C:\\Users\\alice\\AppData\\Local\\Temp\\svc.exe", 73_728, W.ft(2024, 6, 1, 3, 4, 5, 0)))
+        self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "windows_recycle_bin")
+        self.assertEqual(ts["e0.windows"]["state"], "completed")
+        f = [f for f in rep["findings"] if f["rule"]]
+        self.assertEqual([(x["rule"], x["severity"]) for x in f], [("recycle_executable_deleted", "medium")])
+        self.assertTrue(f[0]["explanation"]["catalogued"])
+        tl = [e for e in rep["timeline"] if e["kind"] == "win.recycled"]
+        self.assertEqual([e["when_utc"][:19] for e in tl], ["2024-06-01T03:04:05"])
+
     def test_mam_compressed_prefetch_is_reported_unsupported_not_guessed(self):
         self.start()
         ev = self.upload(b"MAM\x04" + struct.pack("<I", 4000) + os.urandom(200), "w10.pf")
