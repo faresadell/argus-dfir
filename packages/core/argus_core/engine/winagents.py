@@ -16,6 +16,7 @@ from .parsers import lnk as LK
 from .parsers import mft as MF
 from .parsers import cfb as CF
 from .parsers import customdest as CD
+from .parsers import pshistory as PS
 from .parsers import jumplist as JL
 from .parsers import ovba as OV
 from .parsers import recyclebin as RB
@@ -129,7 +130,9 @@ def register_windows_tools(tools: ToolRegistry, svc: Any) -> None:
             ("windows.compound", "Opens a Compound File Binary (OLE2) file read-only: lists its storages and streams and decides its kind; Jump Lists "
              "(*.automaticDestinations-ms) are parsed (DestList and LNK streams). Nothing is executed.", "compound", MAX_MFT, compound_fn, "windows.compound.analyze", True),
             ("windows.customdest", "Parses a custom destinations Jump List (*.customDestinations-ms): categories, user tasks and their Shell Link entries "
-             "(target, arguments redacted, target times). Nothing is executed.", "customdest", MAX_SMALL, customdest_fn, "windows.customdest.analyze", True)):
+             "(target, arguments redacted, target times). Nothing is executed.", "customdest", MAX_SMALL, customdest_fn, "windows.customdest.analyze", True),
+            ("windows.pshistory", "Reads a PowerShell PSReadLine history file (ConsoleHost_history.txt): commands, continuation lines joined, pattern classes; "
+             "command text redacted. Nothing is executed or decoded.", "pshistory", MAX_SMALL, PS.parse, "windows.pshistory.analyze", True)):
         tools.register(ToolSpec(name, name.replace(".", " "), "1.0.0", desc, _IN, _out(key), frozenset({cap}), _guard(make(name, name, key, limit, fn, whole)),
                                 permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=120, restrictions={**reg, "max_bytes": limit}))
 
@@ -720,6 +723,54 @@ def run_customdest(self, ctx: ExecutionContext) -> Result:
     return r
 
 
+PSHIST_TEXT = {"credential_access": "credential theft (LSASS dumps, SAM/SECURITY hive export, Mimikatz-style commands, Kerberos ticket tools)",
+               "anti_forensics": "removal of evidence (event log clearing, history deletion or disabling, shadow copy or journal deletion)",
+               "defense_evasion": "weakening of defences (Defender settings or exclusions, AMSI tampering, firewall off, execution policy bypass)",
+               "in_memory_execution": "in-memory execution (Invoke-Expression / IEX, reflective assembly load)",
+               "download": "downloads (WebClient, Invoke-WebRequest, BITS, certutil)",
+               "encoded_command": "encoded commands (-EncodedCommand, FromBase64String)",
+               "lateral_movement": "remote execution on other hosts (PowerShell remoting, PsExec, WMI process creation, WinRS)",
+               "persistence": "persistence (scheduled tasks, services, Run keys)",
+               "account_change": "account or group changes (local user creation, group membership)",
+               "discovery": "domain and privilege discovery (net group /domain, nltest, AD cmdlets, BloodHound collectors)"}
+PSHIST_CONF = {"high": 0.7, "medium": 0.55, "low": 0.4}
+
+
+def run_pshistory(self, ctx: ExecutionContext) -> Result:
+    ev = ctx.inputs["evidence_id"]
+    out = ctx.tools.invoke("windows.pshistory", {"evidence_id": ev}).output
+    h, sha = out["pshistory"], out["evidence_sha256"]
+    whole = EvidenceRef(ev, sha)
+    r = Result("ok", f"PowerShell history: {h['commands']} command(s), {h['flagged_total']} matching a pattern class",
+               output={"counts": {"commands": h["commands"], "flagged": h["flagged_total"]}}, evidence_refs=[whole])
+    ips = sorted({i for f in h["flagged"] for i in f["ips"]})
+    r.observation(f"PowerShell PSReadLine history with {h['commands']} command(s); pattern classes: "
+                  + (", ".join(f"{k} ({n})" for k, n in sorted(h["class_counts"].items())) or "none"), basis=[whole],
+                  data={"artifact": "powershell_history", "class_counts": h["class_counts"], "ips": ips[:50]})
+    first: dict = {}
+    for f in h["flagged"]:
+        for k in f["classes"]:
+            first.setdefault(k, f)
+    both = next((f for f in h["flagged"] if "download" in f["classes"] and "in_memory_execution" in f["classes"]), None)
+    for k, f in first.items():
+        sev = PS.SEVERITY[k]
+        if k in ("download", "in_memory_execution") and both is not None:
+            sev, f = "high", both
+        n = h["class_counts"][k]
+        r.finding(f"PowerShell history shows {PSHIST_TEXT[k].split(' (')[0]}: {n} command(s), first at line {f['line']}", basis=[EvidenceRef(ev, sha, f"line {f['line']}")],
+                  severity=sev, confidence=PSHIST_CONF[sev],
+                  detail=f"Command (redacted): {f['command'][:300]}. Class: {PSHIST_TEXT[k]}. The history records what was typed, not whether it succeeded; "
+                         "administrators run some of these commands too.",
+                  data={"rule": f"pshist_{k}", "line": f["line"], "commands": n, "command": f["command"][:300], "ips": f["ips"][:20]})
+    if h["truncated"]:
+        r.warnings.append(f"History longer than {PS.MAX_LINES} lines: only the first {PS.MAX_LINES} were read")
+    if h["flagged_total"] > len(h["flagged"]):
+        r.warnings.append(f"{h['flagged_total']} commands matched a class; the first {len(h['flagged'])} are kept in the stored output")
+    r.warnings.append("PSReadLine history has no time, user or host of its own, so nothing is placed on the timeline; commands typed with a leading space "
+                      "or judged sensitive by PSReadLine may be missing, and the file can be cleared by its user")
+    return r
+
+
 VBA_RISKY = ("shell", "process_creation", "download", "powershell", "api_declare", "obfuscation")
 
 
@@ -758,9 +809,9 @@ def _run_vba(ev, sha, whole, c) -> Result:
     return r
 
 
-WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "windows_scheduled_task", "ole_compound_file", "windows_custom_destinations"]}}, ["evidence_id", "evidence_type"])
-_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle, "windows_scheduled_task": run_task, "ole_compound_file": run_compound, "windows_custom_destinations": run_customdest}
-_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin", "windows_scheduled_task": "windows.schtask", "ole_compound_file": "windows.compound", "windows_custom_destinations": "windows.customdest"}
+WIN_IN = _obj({"evidence_id": _ID, "evidence_type": {"type": "string", "enum": ["evtx", "registry_hive", "windows_lnk", "windows_prefetch", "ntfs_mft", "ntfs_usnjrnl", "windows_recycle_bin", "windows_scheduled_task", "ole_compound_file", "windows_custom_destinations", "windows_powershell_history"]}}, ["evidence_id", "evidence_type"])
+_RUN = {"evtx": run_evtx, "registry_hive": run_registry, "windows_lnk": run_lnk, "windows_prefetch": run_prefetch, "ntfs_mft": run_mft, "ntfs_usnjrnl": run_usn, "windows_recycle_bin": run_recycle, "windows_scheduled_task": run_task, "ole_compound_file": run_compound, "windows_custom_destinations": run_customdest, "windows_powershell_history": run_pshistory}
+_TOOL = {"evtx": "windows.evtx", "registry_hive": "windows.registry", "windows_lnk": "windows.lnk", "windows_prefetch": "windows.prefetch", "ntfs_mft": "windows.mft", "ntfs_usnjrnl": "windows.usnjrnl", "windows_recycle_bin": "windows.recyclebin", "windows_scheduled_task": "windows.schtask", "ole_compound_file": "windows.compound", "windows_custom_destinations": "windows.customdest", "windows_powershell_history": "windows.pshistory"}
 
 
 class WindowsArtifactsAgent(Agent):

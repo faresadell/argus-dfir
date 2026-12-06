@@ -159,6 +159,7 @@ export const EVIDENCE_TYPE_LABEL: Record<string, string> = {
   windows_scheduled_task: "Scheduled task (XML)",
   ole_compound_file: "Compound file (OLE2: Jump List, legacy Office, MSI)",
   windows_custom_destinations: "Jump List (custom destinations)",
+  windows_powershell_history: "PowerShell history (PSReadLine)",
   linux_utmp: "Linux login records (utmp/wtmp/btmp)",
   windows_lnk: "Windows shortcut (LNK)",
   memory_image: "Memory image",
