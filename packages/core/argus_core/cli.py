@@ -67,7 +67,7 @@ def _auth_factory(settings: AuthSettings, env: str):
     """Returns factory(repo) -> Authenticator for the configured mode (fail closed when nothing is configured)."""
     if settings.mode == "session":
         hasher = Argon2idHasher(Argon2Params(settings.argon2_memory_kib, settings.argon2_iterations,
-                                             settings.argon2_lanes), production=(env == "production"))
+                                             settings.argon2_lanes), production=(env != "development"))
         box = None
         if settings.mfa_key_file:
             from .mfa import SecretBox
@@ -184,9 +184,9 @@ def main(argv=None) -> int:
     sub.add_parser("logout", parents=[common]); sub.add_parser("whoami", parents=[common])
     sub.add_parser("passwd", parents=[common]); sub.add_parser("users", parents=[common])
     uc = sub.add_parser("user-create", parents=[common]); uc.add_argument("--username", required=True)
-    uc.add_argument("--role", required=True, choices=["examiner", "admin"])
+    uc.add_argument("--role", required=True, choices=["examiner", "admin", "service"])
     ur = sub.add_parser("user-role", parents=[common]); ur.add_argument("--subject", required=True)
-    ur.add_argument("--role", required=True, choices=["examiner", "admin"])
+    ur.add_argument("--role", required=True, choices=["examiner", "admin", "service"])
     for name in ("user-disable", "user-enable", "user-revoke-sessions", "user-reset-password"):
         x = sub.add_parser(name, parents=[common]); x.add_argument("--subject", required=True)
     c = sub.add_parser("case-create", parents=[common]); c.add_argument("--name", required=True)

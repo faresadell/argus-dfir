@@ -1,6 +1,6 @@
 // Types mirroring the ARGUS API response models (services/api/argus_api/schemas.py). Fields the API does not declare never arrive.
 
-export type Role = "admin" | "examiner";
+export type Role = "admin" | "examiner" | "service";
 
 export interface User {
   subject_id: string;

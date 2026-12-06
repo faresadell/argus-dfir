@@ -418,3 +418,41 @@ class NoNetworkSurface(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The analysis runner's service account: written out by hand like EXPECTED. It passes the ROLE gate only for these operations, and every
+# case-scoped one is still refused because a service account is never a case member (granting it access is refused).
+EXPECTED_SERVICE = {"cancel_engine_request", "change_password", "engine_finding_reviews", "engine_list_agents", "engine_list_tools",
+                    "engine_report", "engine_run_pending", "engine_serve", "engine_tool_status", "get_engine_request", "get_engine_task",
+                    "license_status", "list_engine_requests", "logout", "mfa_activate", "mfa_disable", "mfa_enroll", "mfa_status",
+                    "submit_engine_request", "submit_investigation", "whoami"}
+
+
+class ServiceRole(AuthzBase):
+    def setUp(self):
+        super().setUp()
+        # A dev identity with the service role, added here rather than in tests/support.py (whose digest pins recorded capability evidence).
+        from argus_core.devauth import DevIdentityAuthenticator
+        from support import DEV_USERS
+        self.svc.authenticator = DevIdentityAuthenticator(
+            [dict(u) for u in DEV_USERS] + [{"username": "runner-svc", "subject_id": "u-svc", "roles": ["service"]}])
+        self.svcacct = self.svc.authenticator.authenticate({"username": "runner-svc"})
+
+    def test_policy_matches_expectation(self):
+        self.assertEqual({op for op, (perm, _) in OPS.items() if self.svcacct.can(perm)}, EXPECTED_SERVICE)
+
+    def test_everything_else_is_denied_and_audited(self):
+        for op, (perm, call) in OPS.items():
+            if op in EXPECTED_SERVICE:
+                continue
+            with self.subTest(op=op):
+                before = len(self.audit())
+                with self.assertRaises(AuthorizationError):
+                    call(self, self.svcacct)
+                self.assertEqual([e["action"] for e in self.audit()[before:]], ["authz_denied"])
+
+    def test_no_case_work_even_with_engine_submit(self):
+        for op in ("submit_engine_request", "submit_investigation", "cancel_engine_request", "get_engine_request", "get_engine_task",
+                   "list_engine_requests", "engine_report", "engine_finding_reviews"):
+            with self.subTest(op=op), self.assertRaises(AuthorizationError):
+                OPS[op][1](self, self.svcacct)

@@ -3,7 +3,7 @@ from the core configuration (ARGUS_DATABASE_URL[_FILE]).
 
   ARGUS_WORKER_ID                  default <hostname>-<pid>. Shown in audit entries and provenance.
   ARGUS_WORKER_BACKEND             runc (default) | unsafe-local
-  ARGUS_WORKER_ALLOW_UNSAFE=1      required for unsafe-local; refused when ARGUS_ENV=production. unsafe-local is NOT a sandbox.
+  ARGUS_WORKER_ALLOW_UNSAFE=1      required for unsafe-local; refused unless ARGUS_ENV=development. unsafe-local is NOT a sandbox.
   ARGUS_WORKER_ROOTFS_DIR          directory holding MANIFEST.json and rootfs/ (built by `python -m argus_worker build-rootfs`)
   ARGUS_WORKER_USERNS              0|1 (default 0): run containers in a user namespace (host ids 100000..165535). Needs a rootfs path every
                                    host user can traverse; the container self-test fails (worker refuses to start) if it does not work
@@ -81,8 +81,8 @@ class WorkerSettings:
         if backend not in BACKENDS:
             raise ConfigError(f"ARGUS_WORKER_BACKEND must be one of {BACKENDS}")
         if backend == "unsafe-local":
-            if env == "production":
-                raise ConfigError("ARGUS_WORKER_BACKEND=unsafe-local is refused when ARGUS_ENV=production "
+            if env != "development":
+                raise ConfigError(f"ARGUS_WORKER_BACKEND=unsafe-local is refused when ARGUS_ENV={env} "
                                   "(it is not a sandbox)")
             if e.get("ARGUS_WORKER_ALLOW_UNSAFE") != "1":
                 raise ConfigError("ARGUS_WORKER_BACKEND=unsafe-local needs ARGUS_WORKER_ALLOW_UNSAFE=1 "

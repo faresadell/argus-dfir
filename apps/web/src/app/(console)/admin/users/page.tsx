@@ -239,7 +239,7 @@ export default function UsersPage() {
                           <div className="small faint mono">{u.subject_id}</div>
                         </td>
                         <td>
-                          <span className={`badge ${role === "admin" ? "badge-warn" : "badge-accent"}`}>{role === "admin" ? "Administrator" : "Examiner"}</span>
+                          <span className={`badge ${role === "admin" ? "badge-warn" : role === "service" ? "badge-outline" : "badge-accent"}`}>{role === "admin" ? "Administrator" : role === "service" ? "Service (analysis runner)" : "Examiner"}</span>
                         </td>
                         <td>{u.disabled ? <StatusBadge value="failed" label="disabled" pulse={false} /> : <StatusBadge value="completed" label="active" pulse={false} />}</td>
                         <td>
@@ -248,9 +248,11 @@ export default function UsersPage() {
                         <td className="small"><Time iso={u.created_at} /></td>
                         <td>
                           <div className="row nowrap" style={{ justifyContent: "flex-end", gap: 4 }}>
-                            <button className="btn btn-ghost btn-sm" disabled={self} title={self ? "You cannot change your own role" : undefined} onClick={() => setAction({ kind: "confirm", user: u, op: "role", role: role === "admin" ? "examiner" : "admin" })}>
-                              <UserCog size={14} /> Make {role === "admin" ? "examiner" : "admin"}
-                            </button>
+                            {role !== "service" && (
+                              <button className="btn btn-ghost btn-sm" disabled={self} title={self ? "You cannot change your own role" : undefined} onClick={() => setAction({ kind: "confirm", user: u, op: "role", role: role === "admin" ? "examiner" : "admin" })}>
+                                <UserCog size={14} /> Make {role === "admin" ? "examiner" : "admin"}
+                              </button>
+                            )}
                             <button className="btn btn-ghost btn-sm" onClick={() => setAction({ kind: "reset", user: u })}>
                               <KeyRound size={14} /> Reset
                             </button>

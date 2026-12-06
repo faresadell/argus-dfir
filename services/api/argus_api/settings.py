@@ -125,6 +125,12 @@ class ApiSettings:
         for o in self.cors_origins:
             if not (o.startswith("https://") or o.startswith("http://")) or o.endswith("/"):
                 raise ConfigError(f"CORS origin must look like https://host[:port] without a path: {o!r}")
+        if env == "workstation":
+            if self.host not in LOOPBACK or self.tls_terminated_upstream or self.trusted_proxies:
+                raise ConfigError("ARGUS_ENV=workstation serves this machine only: bind the API to a loopback address, "
+                                  "without proxies")
+            if any(not (o.startswith("http://127.0.0.1:") or o.startswith("http://localhost:")) for o in self.cors_origins):
+                raise ConfigError("workstation CORS origins must be loopback")
         if env == "production":
             if not self.secure_transport:
                 raise ConfigError("production requires TLS: ARGUS_API_TLS_CERT_FILE/KEY_FILE, or "

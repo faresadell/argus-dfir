@@ -74,8 +74,8 @@ class OidcSettings:
         if not client_id or not redirect:
             raise ConfigError("ARGUS_OIDC_ISSUER requires ARGUS_OIDC_CLIENT_ID and ARGUS_OIDC_REDIRECT_URI")
         allow_http = e.get("ARGUS_OIDC_ALLOW_HTTP_LOOPBACK") == "1"
-        if allow_http and env == "production":
-            raise ConfigError("ARGUS_OIDC_ALLOW_HTTP_LOOPBACK is refused when ARGUS_ENV=production")
+        if allow_http and env != "development":
+            raise ConfigError(f"ARGUS_OIDC_ALLOW_HTTP_LOOPBACK is refused when ARGUS_ENV={env}")
         secret = None
         if e.get("ARGUS_OIDC_CLIENT_SECRET_FILE"):
             secret = read_secret(e["ARGUS_OIDC_CLIENT_SECRET_FILE"], "ARGUS_OIDC_CLIENT_SECRET_FILE").strip()
@@ -85,8 +85,8 @@ class OidcSettings:
         s = cls(issuer, client_id, redirect, secret, scopes, (e.get("ARGUS_OIDC_NAME") or "Single sign-on")[:60],
                 e.get("ARGUS_OIDC_REQUIRE_MFA") == "1", allow_http)
         s.check_url(issuer, "ARGUS_OIDC_ISSUER")
-        if env == "production" and not redirect.startswith("https://"):
-            raise ConfigError("ARGUS_OIDC_REDIRECT_URI must be https:// in production")
+        if env != "development" and not redirect.startswith("https://"):
+            raise ConfigError(f"ARGUS_OIDC_REDIRECT_URI must be https:// when ARGUS_ENV={env}")
         return s
 
     def check_url(self, url: str, what: str) -> None:

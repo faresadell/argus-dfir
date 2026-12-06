@@ -84,6 +84,17 @@ class LicenseApi(ApiTestCase):
         r = self.call("POST", "/v1/users", "root.admin", json={"username": "erin", "password": upw("erin"), "role": "admin"})
         self.assertEqual(r.status_code, 201, r.text)
         self.assertEqual(self.call("GET", "/v1/license", "alice").json()["usage"]["seats_used"], 3)
+        # the analysis runner's service account takes no seat, and can never be given case access
+        r = self.call("POST", "/v1/users", "root.admin", json={"username": "runner-svc", "password": upw("runner-svc"), "role": "service"})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(self.call("GET", "/v1/license", "alice").json()["usage"]["seats_used"], 3)
+        sid = r.json()["subject_id"]
+        case = self.call("POST", "/v1/cases", "alice", json={"name": "seat test"}).json()["id"]
+        g = self.call("POST", f"/v1/cases/{case}/members", "alice", json={"subject_id": sid})
+        self.assertEqual(g.status_code, 422, g.text)
+        self.assertIn("service account", g.json()["error"]["message"])
+        r = self.call("POST", f"/v1/users/{sid}/role", "root.admin", json={"role": "examiner"})
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (402, "license_seats"))       # service -> examiner needs a seat
 
     def test_05_expiry_turns_the_instance_read_only_without_hiding_data(self):
         CLOCK.offset = timedelta(days=8)

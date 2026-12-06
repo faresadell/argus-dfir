@@ -27,7 +27,7 @@ from .service_identity import IdentityServiceMixin
 from .service_support import SupportServiceMixin
 from .service_export import ExportServiceMixin
 from .anchors import AnchorLog, analyze as analyze_anchors
-from .auth import Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
+from .auth import NON_SEAT_ROLES, Authenticator, Permission, Principal, ROLE_PERMISSIONS, Role
 from .config import Config
 from .analysis import AdapterRegistry, default_registry, identify, run_isolated
 from .analysis.filetype import KIND_EXT
@@ -121,7 +121,7 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
             repo = PostgresRepository(cfg.database_url)
         kw.setdefault("max_bytes", cfg.max_upload_bytes)
         kw.setdefault("license_keys", licensing.trusted_keys(cfg.license_keys_file))
-        kw.setdefault("license_required", cfg.env == "production")
+        kw.setdefault("license_required", cfg.env != "development")
         kw.setdefault("retention_days", cfg.retention_days)
         svc = cls(repo, EvidenceStore(d / "store"), AnchorLog(d / "anchors"), _resolve(authenticator, repo), **kw)
         if cfg.export_key_file:
@@ -230,7 +230,7 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
             raise
 
     def _seats_in_use(self) -> int:
-        return sum(1 for u in self.repo.list_users() if not u.disabled and any(r != "admin" for r in u.roles))
+        return sum(1 for u in self.repo.list_users() if not u.disabled and any(r not in NON_SEAT_ROLES for r in u.roles))
 
     def _check_seat(self, extra: int = 1) -> None:
         st = self.license_state()
@@ -702,6 +702,13 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
             self._deny(principal, Permission.CASE_ACCESS_MANAGE, "case", case_id, "not_case_owner")
         if action == "revoke" and subject == case.created_by:
             raise ValidationError("the case creator's access cannot be revoked")
+        if action == "grant":
+            try:
+                target_user = self.repo.get_user(_ident_subject(subject_id))
+            except NotFoundError:   # ids outside the account store (development identities) carry no stored role
+                target_user = None
+            if target_user is not None and "service" in target_user.roles:
+                raise ValidationError("a service account cannot be given case access")
         self._anchor(self.repo.record_case_access(case_id=case_id, subject=subject, action=action,
                                                   by_actor=principal.actor_id, at=self.clock()))
 
@@ -1437,7 +1444,7 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
 
     @requires(Permission.USER_MANAGE, "user")
     def create_user(self, principal: Principal, username: str, password: str, role: str) -> dict:
-        if role != "admin":
+        if role not in NON_SEAT_ROLES:
             self._check_seat()
         return self._public_user(self._accounts().create_user(principal.actor_id, username, password, [role]))
 
@@ -1455,7 +1462,7 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
     def set_user_role(self, principal: Principal, subject_id: str, role: str) -> None:
         self._not_self(principal, subject_id, "cannot_change_own_role")
         u = self.repo.get_user(subject_id)
-        if role != "admin" and not u.disabled and all(r == "admin" for r in u.roles):
+        if role not in NON_SEAT_ROLES and not u.disabled and all(r in NON_SEAT_ROLES for r in u.roles):
             self._check_seat()
         self._accounts().set_roles(principal.actor_id, subject_id, [role])
 
@@ -1464,7 +1471,7 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
         self._not_self(principal, subject_id, "cannot_disable_self")
         if not disabled:
             u = self.repo.get_user(subject_id)
-            if u.disabled and any(r != "admin" for r in u.roles):
+            if u.disabled and any(r not in NON_SEAT_ROLES for r in u.roles):
                 self._check_seat()
         self._accounts().set_disabled(principal.actor_id, subject_id, bool(disabled))
 

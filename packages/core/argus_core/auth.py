@@ -35,6 +35,11 @@ _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 class Role(str, enum.Enum):
     ADMIN = "admin"
     EXAMINER = "examiner"
+    SERVICE = "service"      # the analysis runner's account: no case work, no seat (it executes each request as its requester)
+
+
+# Roles that do not occupy a licensed examiner seat.
+NON_SEAT_ROLES = frozenset({"admin", "service"})
 
 
 class Permission(str, enum.Enum):
@@ -92,6 +97,9 @@ ROLE_PERMISSIONS: Mapping[Role, frozenset] = MappingProxyType({
                               Permission.INCIDENT_READ, Permission.INCIDENT_WRITE, Permission.INCIDENT_APPROVE, Permission.LEGAL_HOLD_READ,
                               Permission.HUNT_READ, Permission.HUNT_WRITE, Permission.HUNT_RUN,
                               Permission.ENDPOINT_READ, Permission.ENDPOINT_COLLECT, Permission.COLLECTION_READ, Permission.CASE_EXPORT}),
+    # The runner logs in as a service account and needs engine.submit to take requests; every request then runs as ITS REQUESTER, whose
+    # case access is re-checked. A service account can never be granted case access (service._change_access), so it cannot do case work.
+    Role.SERVICE: frozenset({Permission.ENGINE_SUBMIT, Permission.ENGINE_READ, Permission.SELF_SERVICE}),
     Role.ADMIN: frozenset({Permission.EVIDENCE_VERIFY, Permission.CUSTODY_READ, Permission.CUSTODY_VERIFY,
                            Permission.AUDIT_VERIFY, Permission.AUDIT_READ, Permission.CASE_ACCESS_MANAGE, Permission.USER_MANAGE,
                            Permission.LICENSE_MANAGE, Permission.SELF_SERVICE, Permission.LEGAL_HOLD_READ, Permission.LEGAL_HOLD_MANAGE,

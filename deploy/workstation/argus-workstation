@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# ARGUS Workstation launcher (Linux). One examiner, this machine only: every service listens on 127.0.0.1.
+#
+#   argus-workstation init       create the data folder, keys and the two accounts (administrator + examiner)
+#   argus-workstation start      start the API, the analysis runner and the console, then open the browser (--no-browser to skip)
+#   argus-workstation stop       stop everything this launcher started
+#   argus-workstation status
+#
+# Passwords are generated into files readable only by you; they are never printed. Data lives in $ARGUS_WORKSTATION_HOME
+# (default ~/.local/share/argus-workstation), mode 0700.
+set -euo pipefail
+umask 077
+HERE="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+HOME_DIR="${ARGUS_WORKSTATION_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/argus-workstation}"
+API_PORT="${ARGUS_WORKSTATION_API_PORT:-18700}"
+WEB_PORT="${ARGUS_WORKSTATION_WEB_PORT:-18701}"
+S="$HOME_DIR/secrets" RUN="$HOME_DIR/run" LOGS="$HOME_DIR/logs"
+
+die() { echo "argus-workstation: $*" >&2; exit 1; }
+
+pick_python() {
+  for v in ${ARGUS_WORKSTATION_PYTHON:-3.13 3.12 3.11}; do
+    tag="py${v/./}"
+    if command -v "python$v" > /dev/null && [ -d "$HERE/lib/$tag" ]; then PY="python$v"; LIB="$HERE/lib/$tag"; return; fi
+  done
+  die "needs Python 3.11, 3.12 or 3.13 (python3.X on PATH); none was found"
+}
+pick_python
+export PYTHONPATH="$HERE/app/packages/core:$HERE/app/services/api:$HERE/app/services/runner:$HERE/app/packages/client:$LIB"
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+export ARGUS_ENV=workstation ARGUS_AUTH=session ARGUS_DB_BACKEND=sqlite ARGUS_DATA_DIR="$HOME_DIR/data"
+export ARGUS_MFA_KEY_FILE="$S/mfa.key" ARGUS_EXPORT_SIGNING_KEY_FILE="$S/export-signing.pem"
+[ -n "${ARGUS_WORKSTATION_LICENSE_KEYS:-}" ] && export ARGUS_LICENSE_PUBLIC_KEYS="$ARGUS_WORKSTATION_LICENSE_KEYS"   # test builds only; refused by release builds
+cli() { "$PY" -I -c 'import sys; sys.path[:0] = __import__("os").environ["PYTHONPATH"].split(":"); from argus_core.cli import main; sys.exit(main())' "$@"; }
+pyrun() { "$PY" -I -c 'import os, runpy, sys; sys.path[:0] = os.environ["PYTHONPATH"].split(":"); m = sys.argv.pop(1); runpy.run_module(m, run_name="__main__", alter_sys=True)' "$@"; }
+newpass() { "$PY" -I -c 'import secrets; print("Ws-" + secrets.token_urlsafe(18) + "-7!")' > "$1"; }
+running() { [ -f "$RUN/$1.pid" ] && kill -0 "$(cat "$RUN/$1.pid")" 2> /dev/null; }
+port_free() { ! (exec 3<> "/dev/tcp/127.0.0.1/$1") 2> /dev/null; }
+
+cmd_init() {
+  [ -e "$HOME_DIR/initialised" ] && die "already initialised: $HOME_DIR"
+  mkdir -p "$HOME_DIR" "$S" "$RUN" "$LOGS" "$HOME_DIR/data" "$HOME_DIR/engine"
+  chmod 700 "$HOME_DIR" "$S" "$RUN" "$LOGS" "$HOME_DIR/data" "$HOME_DIR/engine"
+  "$PY" -I -c 'import secrets; print(secrets.token_hex(32))' > "$S/mfa.key"
+  (cd "$S" && pyrun argus_core.export keygen --out "$S/export-signing.pem" > "$S/export-fingerprint.json")
+  newpass "$S/admin-password"; newpass "$S/examiner-password"; newpass "$S/runner-password"
+  ARGUS_PASSWORD_FILE="$S/admin-password" cli bootstrap-admin --username admin > /dev/null
+  ARGUS_SESSION_FILE="$S/admin.session" ARGUS_PASSWORD_FILE="$S/admin-password" cli login --username admin > /dev/null
+  ARGUS_SESSION_FILE="$S/admin.session" ARGUS_PASSWORD_FILE="$S/examiner-password" cli user-create --username examiner --role examiner > /dev/null
+  ARGUS_SESSION_FILE="$S/admin.session" ARGUS_PASSWORD_FILE="$S/runner-password" cli user-create --username argus-runner --role service > /dev/null
+  ARGUS_SESSION_FILE="$S/admin.session" cli logout > /dev/null 2>&1 || true
+  rm -f "$S/admin.session"
+  touch "$HOME_DIR/initialised"
+  cat << MSG
+ARGUS Workstation is initialised in $HOME_DIR
+
+  Administrator (licence, accounts):  admin     password in $S/admin-password
+  Examiner (cases and evidence):      examiner  password in $S/examiner-password
+
+Change both passwords after the first sign-in. Install your licence as the administrator (System > Licence):
+without one, ARGUS opens read-only. Then run: argus-workstation start
+MSG
+}
+
+wait_http() {
+  for _ in $(seq 1 60); do
+    "$PY" -I -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=2)' "$1" 2> /dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+cmd_start() {
+  [ -e "$HOME_DIR/initialised" ] || die "run 'argus-workstation init' first"
+  for svc in api runner web; do running "$svc" && die "already running ($svc); use 'argus-workstation stop'"; done
+  port_free "$API_PORT" || die "port $API_PORT is in use (set ARGUS_WORKSTATION_API_PORT)"
+  port_free "$WEB_PORT" || die "port $WEB_PORT is in use (set ARGUS_WORKSTATION_WEB_PORT)"
+  ARGUS_API_HOST=127.0.0.1 ARGUS_API_PORT="$API_PORT" setsid "$PY" -I -c \
+    'import os, runpy, sys; sys.path[:0] = os.environ["PYTHONPATH"].split(":"); runpy.run_module("argus_api", run_name="__main__")' \
+    >> "$LOGS/api.log" 2>&1 < /dev/null & echo $! > "$RUN/api.pid"
+  wait_http "http://127.0.0.1:$API_PORT/readyz" || { cmd_stop; die "the API did not start; see $LOGS/api.log"; }
+  ARGUS_RUNNER_USERNAME=argus-runner ARGUS_RUNNER_PASSWORD_FILE="$S/runner-password" ARGUS_RUNNER_STATE_DIR="$HOME_DIR/engine" setsid "$PY" -I -c \
+    'import os, runpy, sys; sys.path[:0] = os.environ["PYTHONPATH"].split(":"); sys.argv = ["argus_runner", "serve"]; runpy.run_module("argus_runner", run_name="__main__")' \
+    >> "$LOGS/runner.log" 2>&1 < /dev/null & echo $! > "$RUN/runner.pid"
+  ARGUS_API_URL="http://127.0.0.1:$API_PORT" ARGUS_COOKIE_SECURE=0 HOSTNAME=127.0.0.1 PORT="$WEB_PORT" NODE_ENV=production \
+    setsid "$HERE/node/bin/node" "$HERE/web/server.js" >> "$LOGS/web.log" 2>&1 < /dev/null & echo $! > "$RUN/web.pid"
+  wait_http "http://127.0.0.1:$WEB_PORT/api/health" || { cmd_stop; die "the console did not start; see $LOGS/web.log"; }
+  echo "ARGUS Workstation is running: http://127.0.0.1:$WEB_PORT"
+  if [ "${1:-}" != "--no-browser" ] && command -v xdg-open > /dev/null; then xdg-open "http://127.0.0.1:$WEB_PORT" > /dev/null 2>&1 || true; fi
+}
+
+cmd_stop() {
+  for svc in web runner api; do
+    if running "$svc"; then
+      pid="$(cat "$RUN/$svc.pid")"
+      kill -TERM -- "-$pid" 2> /dev/null || kill -TERM "$pid" 2> /dev/null || true
+      for _ in $(seq 1 20); do kill -0 "$pid" 2> /dev/null || break; sleep 0.5; done
+      kill -0 "$pid" 2> /dev/null && { kill -KILL -- "-$pid" 2> /dev/null || kill -KILL "$pid" 2> /dev/null || true; }
+    fi
+    rm -f "$RUN/$svc.pid"
+  done
+  echo "stopped"
+}
+
+cmd_status() {
+  rc=0
+  for svc in api runner web; do
+    if running "$svc"; then echo "$svc: running (pid $(cat "$RUN/$svc.pid"))"; else echo "$svc: stopped"; rc=3; fi
+  done
+  return $rc
+}
+
+case "${1:-}" in
+  init) cmd_init ;;
+  start) shift; cmd_start "${1:-}" ;;
+  stop) cmd_stop ;;
+  status) cmd_status ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

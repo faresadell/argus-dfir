@@ -96,11 +96,11 @@ class PasswordChangeIn(In):
 class UserCreateIn(In):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
-    role: Literal["examiner", "admin"]
+    role: Literal["examiner", "admin", "service"]
 
 
 class RoleIn(In):
-    role: Literal["examiner", "admin"]
+    role: Literal["examiner", "admin", "service"]
 
 
 class ResetPasswordIn(In):

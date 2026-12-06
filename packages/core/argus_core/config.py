@@ -1,7 +1,9 @@
 """Configuration from environment variables. No credentials are ever hardcoded or defaulted.
 
 Variables (see .env.example):
-  ARGUS_ENV                 development (default) | production
+  ARGUS_ENV                 development (default) | production | workstation
+                            workstation = one examiner on their own machine: every production rule except that SQLite is allowed;
+                            accounts (ARGUS_AUTH=session) and a licence are required, and the API must bind to loopback (docs/WORKSTATION.md)
   ARGUS_DB_BACKEND          sqlite | postgres   (required in production; sqlite is refused there)
   ARGUS_DATA_DIR            evidence store + anchors (+ SQLite file in development)  [required]
   ARGUS_DATABASE_URL        postgresql://user@host:port/db?sslmode=verify-full
@@ -28,7 +30,12 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from .errors import ConfigError
 
-ENVS = ("development", "production")
+ENVS = ("development", "production", "workstation")
+
+
+def strict(env: str) -> bool:
+    """Production and workstation share every security rule; only development relaxes them."""
+    return env != "development"
 BACKENDS = ("sqlite", "postgres")
 SECURE_SSLMODES = ("require", "verify-ca", "verify-full")
 DEFAULT_MAX_UPLOAD = 64 * 1024**3
@@ -62,9 +69,9 @@ class AuthSettings:
         if mode not in ("none", "session"):
             raise ConfigError("ARGUS_AUTH must be 'none' or 'session'")
         if e.get("ARGUS_DEV_AUTH") == "1":
-            if env == "production":
+            if strict(env):
                 raise ConfigError("development identity authentication (ARGUS_DEV_AUTH=1) is refused when "
-                                  "ARGUS_ENV=production")
+                                  f"ARGUS_ENV={env}")
             if mode == "session":
                 raise ConfigError("ARGUS_DEV_AUTH=1 and ARGUS_AUTH=session are mutually exclusive")
             mode = "dev"
@@ -87,7 +94,9 @@ class AuthSettings:
                   num("ARGUS_ARGON2_ITERATIONS", d.argon2_iterations, 1, 10),
                   num("ARGUS_ARGON2_LANES", d.argon2_lanes, 1, 16),
                   e.get("ARGUS_MFA_KEY_FILE") or None)
-        if env == "production" and (out.argon2_memory_kib < 19 * 1024 or out.argon2_iterations < 2):
+        if env == "workstation" and mode != "session":
+            raise ConfigError("ARGUS_ENV=workstation requires ARGUS_AUTH=session (accounts and passwords)")
+        if strict(env) and (out.argon2_memory_kib < 19 * 1024 or out.argon2_iterations < 2):
             raise ConfigError("Argon2 parameters are below the production floor (memory >= 19456 KiB, iterations >= 2)")
         return out
 
@@ -174,7 +183,7 @@ class Config:
             raise ConfigError("database URL must use the postgresql:// scheme")
         if not parts.path.strip("/"):
             raise ConfigError("database URL must name a database")
-        if env == "production":
+        if strict(env):
             q = parse_qs(parts.query)
             unix_socket = any(h.startswith("/") for h in q.get("host", [])) or (parts.hostname or "").startswith("/")
             if not unix_socket and q.get("sslmode", [""])[0] not in SECURE_SSLMODES:

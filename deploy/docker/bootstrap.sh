@@ -13,14 +13,14 @@ out="$(ARGUS_PASSWORD_FILE=/run/argus-secrets/admin_password $CLI bootstrap-admi
     *) echo "bootstrap: $out" >&2; exit 1 ;;
   esac; }
 
-# The runner account (examiner, member of no case). Needs an administrator session to create it.
+# The runner account (role "service": no case work, no licensed seat). Needs an administrator session to create it.
 if ARGUS_SESSION_FILE="$SESSION" ARGUS_PASSWORD_FILE=/run/argus-secrets/admin_password \
      $CLI login --username "${ARGUS_BOOTSTRAP_ADMIN:-admin}" > /dev/null 2>&1; then
   if ARGUS_SESSION_FILE="$SESSION" $CLI users 2>/dev/null | grep -q "\"${ARGUS_RUNNER_USERNAME}\""; then
     echo "bootstrap: runner account '${ARGUS_RUNNER_USERNAME}' exists"
   else
     ARGUS_SESSION_FILE="$SESSION" ARGUS_PASSWORD_FILE=/run/argus-secrets/runner_password \
-      $CLI user-create --username "$ARGUS_RUNNER_USERNAME" --role examiner > /dev/null
+      $CLI user-create --username "$ARGUS_RUNNER_USERNAME" --role service > /dev/null
     echo "bootstrap: runner account '${ARGUS_RUNNER_USERNAME}' created"
   fi
   ARGUS_SESSION_FILE="$SESSION" $CLI logout > /dev/null 2>&1 || true

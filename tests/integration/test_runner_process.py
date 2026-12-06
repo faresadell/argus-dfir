@@ -37,7 +37,7 @@ class RunnerProcess(unittest.TestCase):
         auth.bootstrap_admin("root.admin", PW)
         self.admin = auth.login("root.admin", PW).principal
         self.svc.create_user(self.admin, "alice.examiner", "Brisk-meadow-compass-55", "examiner")
-        self.svc.create_user(self.admin, "svc-engine", SVC_PW, "examiner")
+        self.svc.create_user(self.admin, "svc-engine", SVC_PW, "service")   # the role a real deployment uses
         self.alice = auth.login("alice.examiner", "Brisk-meadow-compass-55").principal
         self.case = self.svc.create_case(self.alice, "runner", "").id
         self.state = self.tmp / "run"
@@ -104,6 +104,36 @@ class RunnerProcess(unittest.TestCase):
         return out
 
     # -- check --------------------------------------------------------------------------------------------------------------------------
+    def test_waits_for_a_licence_instead_of_crashing(self):
+        """A licence-enforcing deployment (here ARGUS_ENV=workstation) with no licence is read-only: the runner must stay up, report
+        that it is waiting, take no work, and start serving by itself once a licence is installed."""
+        from datetime import datetime, timedelta, timezone
+
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        from argus_core import licensing
+        key = Ed25519PrivateKey.generate()
+        keys = self.tmp / "keys.txt"
+        keys.write_text(licensing.public_key_line("runner-test", key.public_key()) + "\n")
+        rid = self.submit()[0]
+        p = self.spawn(ARGUS_ENV="workstation", ARGUS_ARGON2_MEMORY_KIB="19456", ARGUS_ARGON2_ITERATIONS="2",
+                       ARGUS_LICENSE_PUBLIC_KEYS=str(keys), ARGUS_RUNNER_LICENCE_RETRY_S="0.3")
+        self.wait_for(lambda: '"waiting_for_licence"' in (self.state / "heartbeat.json").read_text()
+                      if (self.state / "heartbeat.json").exists() else False, "the runner to report it is waiting for a licence", 30)
+        time.sleep(1)
+        self.assertIsNone(p.poll(), "the runner must not exit without a licence")
+        self.assertEqual(self.status_code(), 3)
+        self.assertEqual(self.status(rid), "queued", "no work is taken while read-only")
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        self.svc.license_keys = {"runner-test": key.public_key()}
+        self.svc.install_license(self.admin, json.dumps(licensing.sign(
+            {"license_id": "RUN-1", "customer": "test", "plan": "individual", "deployment": "workstation", "issued_at": now.isoformat(),
+             "not_before": (now - timedelta(minutes=1)).isoformat(), "not_after": (now + timedelta(days=1)).isoformat()}, key, "runner-test")))
+        self.wait_for(lambda: self.status(rid) == "completed", "the queued request to complete after the licence was installed", 60)
+        self.assertEqual(self.status_code(), 0)
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(p.wait(30), 0)
+
     def test_check_validates_database_login_and_permission_without_serving(self):
         r = self.run_cmd("check")
         self.assertEqual(r.returncode, 0, r.stderr)
