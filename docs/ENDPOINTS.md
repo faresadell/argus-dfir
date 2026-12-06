@@ -7,7 +7,7 @@ ARGUS can collect files from enrolled endpoints into a case. The scope is delibe
 - Collected files become ordinary evidence of the case: they are hashed, checked against the hash the agent declared, and recorded in chain
   of custody with the endpoint, profile and source path.
 
-**Not built:** live response beyond file collection (process lists, memory acquisition), containment actions such as host isolation, and
+**Not built:** live response beyond file collection and the read-only Linux process snapshot (memory acquisition, network connections), containment actions such as host isolation, and
 signed agent packages. See "What this does not do" below.
 
 ## Flow
@@ -89,6 +89,32 @@ Unknown keys are refused. Globs have three rules:
 | `windows_event_logs` | Windows | no | Security, System, Application, Sysmon, PowerShell, Task Scheduler and RDP session EVTX |
 | `windows_prefetch` | Windows | no | Prefetch files |
 | `macos_logs` | macOS | no | system.log and rotations, install.log (not the unified log) |
+| `linux_process_list` | Linux | **yes** | read-only process snapshot built by the agent from /proc (see "Snapshots") |
+
+### Snapshots
+
+A profile may add `snapshots: [process_list]`. A snapshot is a record the agent builds itself with fixed code; the profile only switches it on.
+No command or script is ever named or run.
+
+`process_list` (Linux only) reads, for each process:
+- `/proc/<pid>/stat`: name, state, parent, start time (boot time + start ticks, UTC);
+- `/proc/<pid>/status`: user ID and thread count;
+- `/proc/<pid>/cmdline`: at most 4 KiB per process;
+- the `exe` and `cwd` links, with readlink.
+
+It never reads `environ`, memory or file descriptors. Fields it cannot read stay null with the reason. It records at most 8,192 processes. It
+is uploaded as one JSON file under the exact path `snapshot:process_list.json`, which no glob can produce, and the server accepts that path only
+for a profile that declares the snapshot. It is not taken with `--root`, since a mounted image has no running processes.
+
+The engine classifies it as `process_list` and the Linux artifacts agent applies the `proc_*` rules:
+- memfd or deleted executables;
+- executables in world-writable directories;
+- kernel-thread masquerade;
+- a shell started by a service process;
+- the shell-history command patterns.
+
+Command lines are redacted in tool output and reports; the collected file keeps them as recorded, which is why the profile needs a second
+examiner's approval.
 
 `GET /v1/collection-profiles` lists them with the SHA-256 of each file. A test checks that no shipped profile can reach `/etc/shadow`, SSH
 private keys or the SAM hive.
@@ -150,7 +176,8 @@ path reported to the server is still the profile's path.
 
 ## What this does not do
 
-- No remote shell, command execution, script execution or process listing. There is no way to add one through a profile.
+- No remote shell, command execution or script execution. There is no way to add one through a profile. A profile can switch on only a
+  snapshot the agent itself implements (today: `process_list`, read from /proc); it cannot name a command.
 - No memory acquisition.
 - No containment or other actions on endpoints. The `endpoint.action` licence permission exists but nothing implements it.
 - No VSS or raw-disk reads, so locked files are not collected, and no registry hive or journal collection.
@@ -178,6 +205,11 @@ path reported to the server is still the profile's path.
   - refusal of out-of-profile uploads, approval;
   - the agent refusing tampered, misaddressed and catalogue-mismatched jobs;
   - plain HTTP to a remote host refused, revocation.
+- `tests/unit/test_process_list.py`: the agent's procfs reader on a fake /proc (environments never read), a REAL /proc snapshot of the test
+  host parsed by the engine, the snapshot profile and path rules, and the parser's flags and redaction.
+- `tests/api/test_api_endpoints.py::test_06b`: the real agent takes a live snapshot after a second examiner's approval; under `--root` it
+  refuses and reports why.
+- `tests/integration/test_engine_linux.py::test_process_list_snapshot`: the `proc_*` rules end to end, secrets absent from the report.
 - `tests/security/test_authorization.py`: the permission matrix for the 13 fleet operations.
 - PostgreSQL:
   - migration 0016, append-only triggers, single-use constraint and check constraints;

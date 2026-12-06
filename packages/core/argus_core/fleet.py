@@ -78,7 +78,7 @@ def validate_profile(p: Any, source: str) -> dict:
     need = {"id", "version", "title", "platform", "description", "requires_approval", "max_files", "max_file_bytes", "max_total_bytes", "items"}
     if need - set(p):
         raise ValidationError(f"{source}: missing {sorted(need - set(p))}")
-    extra = set(p) - need - {"privacy_note", "limitations"}
+    extra = set(p) - need - {"privacy_note", "limitations", "snapshots"}
     if extra:
         raise ValidationError(f"{source}: unknown keys {sorted(extra)}")
     if not isinstance(p["id"], str) or not _ID.match(p["id"]):
@@ -90,9 +90,15 @@ def validate_profile(p: Any, source: str) -> dict:
     for k, lo, hi in (("max_files", 1, 10000), ("max_file_bytes", 1, 4 << 30), ("max_total_bytes", 1, 16 << 30)):
         if isinstance(p[k], bool) or not isinstance(p[k], int) or not lo <= p[k] <= hi:
             raise ValidationError(f"{source}: {k} must be an integer {lo}..{hi}")
+    snaps = p.get("snapshots", [])
+    if not isinstance(snaps, list) or len(set(map(str, snaps))) != len(snaps) or any(s not in SNAPSHOTS for s in snaps):
+        raise ValidationError(f"{source}: snapshots is a list of distinct names from {sorted(SNAPSHOTS)}")
+    for s in snaps:
+        if p["platform"] not in SNAPSHOTS[s]:
+            raise ValidationError(f"{source}: snapshot {s} is implemented only for {SNAPSHOTS[s]}")
     items = p["items"]
-    if not isinstance(items, list) or not 1 <= len(items) <= 50:
-        raise ValidationError(f"{source}: 1..50 items")
+    if not isinstance(items, list) or not (0 if snaps else 1) <= len(items) <= 50:
+        raise ValidationError(f"{source}: 1..50 items (0..50 when the profile takes a snapshot)")
     for it in items:
         if not isinstance(it, Mapping) or set(it) - {"glob", "description"} or "glob" not in it:
             raise ValidationError(f"{source}: an item is {{glob, description}}")
@@ -114,9 +120,21 @@ def load_catalog(directory: Optional[Path] = None) -> dict:
     return out
 
 
+# A snapshot is a read-only record the agent builds itself, never a command it runs: the agent has a fixed implementation per name, and a profile
+# can only switch one on. It is uploaded under an exact logical path that no glob can produce (globs are absolute paths).
+SNAPSHOTS = {"process_list": ("linux",)}
+SNAPSHOT_PREFIX = "snapshot:"
+
+
+def snapshot_path(name: str) -> str:
+    return f"{SNAPSHOT_PREFIX}{name}.json"
+
+
 def path_allowed(profile: Mapping, path: Any) -> bool:
     """True when `path` (the logical path on the endpoint, forward slashes) matches one of the profile's globs segment by segment: `*` never
     crosses a directory. Windows paths compare case-insensitively."""
+    if isinstance(path, str) and path.startswith(SNAPSHOT_PREFIX):
+        return any(path == snapshot_path(s) for s in profile.get("snapshots", []))
     if not isinstance(path, str) or not 2 <= len(path) <= 1024 or "\\" in path or "\x00" in path:
         return False
     segs = _segments(path)

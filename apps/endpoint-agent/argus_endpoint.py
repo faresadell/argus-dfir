@@ -7,6 +7,9 @@ What it does, and nothing else:
   * runs a job only if the job is signed by the job key pinned at enrollment, is addressed to this endpoint, has not expired, and names a
     profile whose SHA-256 and version match the local copy.
 
+  * when a profile switches on a SNAPSHOT (only `process_list`, Linux), builds that record itself from /proc (stat, status, cmdline and the
+    exe/cwd links read with readlink) and uploads it as one JSON file. No command is run to do so, and process environments are never read.
+
 What it never does: execute anything (commands, scripts, evidence), follow symbolic links, read special files, open a listening socket, or
 talk to any host but the configured server. Plain HTTP is refused except to a loopback address (local testing).
 
@@ -41,6 +44,9 @@ AGENT_VERSION = "1.0.0"
 JOB_FORMAT = "argus-collection-job/1"
 DEFAULT_CATALOG = Path(__file__).resolve().parents[2] / "deploy" / "collectors"
 CHUNK = 1 << 20
+SNAPSHOT_PREFIX = "snapshot:"
+PROC_MAX = 8192                 # processes recorded at most
+CMDLINE_MAX = 4096              # bytes of one command line kept
 
 
 class AgentError(Exception):
@@ -212,6 +218,83 @@ def spool_copy(fs: str, spool_dir: str, max_bytes: int) -> tuple:
             raise
 
 
+# ---- snapshots: fixed, read-only records built by the agent (never commands) ---------------------------------------------------------
+def _read(path: str, n: int = 65536) -> bytes:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as f:
+        return f.read(n)
+
+
+def process_list(proc: str = "/proc") -> dict:
+    """One record per process from procfs. Fields that cannot be read (another user's process without privilege, a process that exited while
+    being read) are left null with the reason, never filled in. Times are UTC, computed from the boot time and the start tick count."""
+    taken = datetime.now(timezone.utc)
+    errors: list = []
+    btime = None
+    try:
+        for ln in _read(os.path.join(proc, "stat")).decode("ascii", "replace").splitlines():
+            if ln.startswith("btime "):
+                btime = int(ln.split()[1])
+    except (OSError, ValueError) as e:
+        errors.append(f"boot time unavailable: {getattr(e, 'strerror', None) or e}")
+    tick = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    pids = sorted(int(d) for d in os.listdir(proc) if d.isdigit())
+    out = []
+    for pid in pids[:PROC_MAX]:
+        base = os.path.join(proc, str(pid))
+        rec = {"pid": pid, "ppid": None, "uid": None, "name": None, "state": None, "start_time": None, "exe": None, "exe_error": None, "cwd": None,
+               "cmdline": [], "cmdline_truncated": False, "threads": None}
+        try:
+            st = _read(os.path.join(base, "stat")).decode("utf-8", "replace")
+            l, r = st.find("("), st.rfind(")")
+            rec["name"] = st[l + 1:r][:64]
+            f = st[r + 2:].split()
+            rec["state"], rec["ppid"] = f[0], int(f[1])
+            if btime is not None:
+                rec["start_time"] = datetime.fromtimestamp(btime + int(f[19]) / tick, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for ln in _read(os.path.join(base, "status")).decode("utf-8", "replace").splitlines():
+                if ln.startswith("Uid:"):
+                    rec["uid"] = int(ln.split()[1])
+                elif ln.startswith("Threads:"):
+                    rec["threads"] = int(ln.split()[1])
+            raw = _read(os.path.join(base, "cmdline"), CMDLINE_MAX + 1)
+            rec["cmdline_truncated"] = len(raw) > CMDLINE_MAX
+            rec["cmdline"] = [a.decode("utf-8", "replace") for a in raw[:CMDLINE_MAX].split(b"\0") if a][:256]
+        except FileNotFoundError:
+            continue                                                   # exited while being read: not recorded
+        except (OSError, ValueError, IndexError) as e:
+            rec["exe_error"] = rec["exe_error"] or f"partial: {getattr(e, 'strerror', None) or e}"
+        for k in ("exe", "cwd"):
+            try:
+                rec[k] = os.readlink(os.path.join(base, k))[:1024]
+            except OSError as e:
+                if k == "exe":
+                    rec["exe_error"] = rec["exe_error"] or (e.strerror or "unreadable")
+        out.append(rec)
+    return {"format": "argus.process_list/1", "host": socket.gethostname()[:255], "taken_at": taken.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "boot_time": datetime.fromtimestamp(btime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if btime is not None else None,
+            "kernel": platform.release()[:100], "source": "procfs", "agent_version": AGENT_VERSION, "euid": os.geteuid() if hasattr(os, "geteuid") else None,
+            "truncated": len(pids) > PROC_MAX, "processes_seen": len(pids), "errors": errors[:20], "processes": out}
+
+
+SNAPSHOTS = {"process_list": process_list}
+
+
+def take_snapshot(name: str, root: str | None, spool_dir: str, max_bytes: int) -> tuple:
+    if root:
+        raise AgentError("a snapshot describes the live system and is not taken with --root")
+    fn = SNAPSHOTS.get(name)
+    if fn is None or this_os() != "linux":
+        raise AgentError(f"snapshot {name!r} is not implemented on {this_os()}")
+    body = json.dumps(fn(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")      # 'format' stays the first key
+    if len(body) > max_bytes:
+        raise AgentError("exceeds the profile's max_file_bytes")
+    tfd, tpath = tempfile.mkstemp(dir=spool_dir, prefix="snap-")
+    with os.fdopen(tfd, "wb") as f:
+        f.write(body)
+    return tpath, hashlib.sha256(body).hexdigest(), len(body)
+
+
 def run_job(client: Client, st: dict, entry: dict, item: dict, root: str | None, spool_dir: str) -> dict:
     job, prof = item["job"], entry["profile"]
     already = {u["path"]: u["sha256"] for u in item.get("uploaded") or []}
@@ -265,6 +348,32 @@ def run_job(client: Client, st: dict, entry: dict, item: dict, root: str | None,
                 errors.append({"path": lp, "reason": f"upload refused: {e}"})
             finally:
                 os.unlink(tpath)
+    for name in prof.get("snapshots") or []:
+        lp = f"{SNAPSHOT_PREFIX}{name}.json"
+        if lp in seen:
+            continue
+        if count + 1 > prof["max_files"]:
+            skipped.append({"path": lp, "reason": "profile file-count or total-size limit reached"})
+            continue
+        try:
+            tpath, digest, size = take_snapshot(name, root, spool_dir, prof["max_file_bytes"])
+        except (OSError, AgentError) as e:
+            errors.append({"path": lp, "reason": f"snapshot not taken: {getattr(e, 'strerror', None) or e}"})
+            continue
+        try:
+            if total + size > prof["max_total_bytes"]:
+                skipped.append({"path": lp, "reason": "profile file-count or total-size limit reached"})
+                continue
+            with open(tpath, "rb") as f:
+                client.request("POST", f"/v1/agent/jobs/{job['job_id']}/artifacts", data=f, length=size,
+                               params={"path": lp, "declared_sha256": digest, "mtime": datetime.now(timezone.utc).isoformat()}, timeout=3600)
+            collected.append({"path": lp, "sha256": digest})
+            count += 1
+            total += size
+        except AgentError as e:
+            errors.append({"path": lp, "reason": f"upload refused: {e}"})
+        finally:
+            os.unlink(tpath)
     return client.request("POST", f"/v1/agent/jobs/{job['job_id']}/complete",
                           body={"collected": collected, "skipped": skipped, "errors": errors})
 

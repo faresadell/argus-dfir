@@ -466,7 +466,7 @@ export interface AttackCoverage {
 export interface CollectionProfile {
   id: string; version: string; title: string; platform: "linux" | "windows" | "macos"; description: string; requires_approval: boolean;
   privacy_note: string; limitations: string; max_files: number; max_file_bytes: number; max_total_bytes: number;
-  items: { glob: string; description: string }[]; sha256: string;
+  items: { glob: string; description: string }[]; snapshots?: string[]; sha256: string;
 }
 export interface EnrollmentToken {
   id: string; label: string; created_by: string; created_at: string; expires_at: string; state?: "active" | "used" | "revoked" | "expired";

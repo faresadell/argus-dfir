@@ -49,6 +49,18 @@ CATALOG: dict = {
                              limits="Authorisation is not visible in the event."),
     "autorun_user_writable": R(nature="record_fact", logic="A Run/RunOnce value whose command points to a user-writable location.", thresholds="none",
                                benign="Per-user software installs", limits="The command is quoted, not resolved or executed."),
+    "proc_memfd_executable": R(nature="record_fact", logic="A process whose /proc exe link points to an anonymous memory file ('/memfd:').", thresholds="none",
+                               benign="Container runtimes (runc) and some packers", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
+    "proc_deleted_executable": R(nature="record_fact", logic="A process whose /proc exe link ends in ' (deleted)'.", thresholds="none",
+                                 benign="A package upgrade replaced the binary of a running service", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
+    "proc_world_writable_executable": R(nature="record_fact", logic="A process whose executable is under /tmp, /var/tmp, /dev/shm or /run/shm.", thresholds="none",
+                                        benign="Build, test and installer jobs", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
+    "proc_kernel_thread_masquerade": R(nature="pattern", logic="argv[0] in brackets like a kernel thread name while the parent PID is neither 0 nor 2 (kthreadd).",
+                                       thresholds="none", benign="Rare; some daemons rename themselves for display", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
+    "proc_shell_under_service": R(nature="pattern", logic="A shell or network relay (sh, bash, nc, socat, ...) whose parent is a web, database, mail or similar "
+                                  "service process.", thresholds="none", benign="Applications that run helper scripts through a shell", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
+    "proc_suspicious_cmdline": R(nature="pattern", logic="A process command line matching the shell-history pattern classes (reverse shell, download and "
+                                 "execute, encoded payload, anti-forensics, ...).", thresholds="none", benign="Administrators and deployment scripts", limits="Point-in-time /proc snapshot: short-lived processes are missed; a kernel rootkit can hide processes; unreadable links (no root) are not judged."),
     "mft_timestomp_si_before_fn": R(nature="pattern", logic="An $MFT file record whose $STANDARD_INFORMATION creation time is more than one second earlier "
                                     "than its $FILE_NAME creation time.", thresholds="> 1 s difference",
                                     benign="Installers, archive tools and copy utilities that restore original times on new files",

@@ -87,7 +87,7 @@ function RequestCollection({ endpoints, profiles, onDone }: { endpoints: Endpoin
           <option value="">Select a profile…</option>
           {usable.map((p) => <option key={p.id} value={p.id}>{p.title}{p.requires_approval ? " (needs approval)" : ""}</option>)}
         </select>
-        {prof && <small className="help">{prof.description} Files: {prof.items.map((i) => i.glob).join(", ")}.</small>}
+        {prof && <small className="help">{prof.description}{prof.items.length > 0 && <> Files: {prof.items.map((i) => i.glob).join(", ")}.</>}{(prof.snapshots ?? []).length > 0 && <> Read-only snapshot built by the agent: {(prof.snapshots ?? []).join(", ")} (no command is run).</>}</small>}
         {prof?.privacy_note && <Notice tone="warn">{prof.privacy_note}</Notice>}
       </div>
       <div className="field"><label htmlFor="rc-reason">Reason</label>
@@ -228,7 +228,7 @@ export default function EndpointsPage() {
                 <tr key={p.id}>
                   <td><b>{p.title}</b><div className="small muted">{p.description}</div>{p.limitations && <div className="small faint">Limitation: {p.limitations}</div>}</td>
                   <td>{p.platform}</td>
-                  <td className="small mono">{p.items.map((i) => <div key={i.glob}>{i.glob}</div>)}</td>
+                  <td className="small mono">{p.items.map((i) => <div key={i.glob}>{i.glob}</div>)}{(p.snapshots ?? []).map((n) => <div key={n}>snapshot: {n}</div>)}</td>
                   <td className="small">{p.max_files} files, {bytes(p.max_file_bytes)} each, {bytes(p.max_total_bytes)} total</td>
                   <td>{p.requires_approval ? <span className="badge badge-warn">second examiner</span> : <span className="faint">—</span>}</td>
                 </tr>))}</tbody>

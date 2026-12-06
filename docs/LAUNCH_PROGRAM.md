@@ -111,7 +111,8 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B w
 | Collected files enter as evidence through the normal ingest path: declared hash checked, custody names endpoint, profile and source path; manifest compared with what arrived | V | `endpoint_upload`, `endpoint_complete` | — |
 | Reference agent: reads files only, no listening socket, no symlink following, private spool, HTTPS (HTTP only to loopback) | I | `apps/endpoint-agent/argus_endpoint.py`; exercised on Linux by the API test and web e2e | Tested on Linux only. Windows and macOS runs, service installation and packaged binaries are not done |
 | Signed agent packages and updates | M | — | Needs the owner's signing key (final signing phase), same rule as the release key |
-| Live response beyond file collection (process lists, memory acquisition) | M | — | Not built. There is deliberately no remote shell |
+| Live response: process list (read-only snapshot) | I | `argus_endpoint.py` (`process_list`), `fleet.py` (`snapshots`), `parsers/proclist.py`, `linuxagents.py` | Linux only; built from /proc by the agent with no command run and no environments read; needs a second examiner's approval. Windows/macOS not built |
+| Live response: memory acquisition, network connections, containment | M | — | Not built. There is deliberately no remote shell |
 | Endpoint isolation and other high-impact actions behind policy and two-person approval | P | Approval model is V (L2); `endpoint.action` is licensed but has no implementation | No action is dispatched to endpoints. Needs a reviewed, OS-specific design before it is built |
 
 ## 8. Enterprise

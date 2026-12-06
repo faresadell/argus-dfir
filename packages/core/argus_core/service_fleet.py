@@ -93,7 +93,7 @@ class FleetServiceMixin:
             out.append({"id": p["id"], "version": str(p["version"]), "title": p["title"], "platform": p["platform"], "description": p["description"],
                         "requires_approval": p["requires_approval"], "privacy_note": p.get("privacy_note", ""), "limitations": p.get("limitations", ""),
                         "max_files": p["max_files"], "max_file_bytes": p["max_file_bytes"], "max_total_bytes": p["max_total_bytes"],
-                        "items": p["items"], "sha256": e["sha256"]})
+                        "items": p["items"], "snapshots": p.get("snapshots", []), "sha256": e["sha256"]})
         return out
 
     # ---- enrollment tokens (admin) --------------------------------------------------------------------------------------------------
@@ -284,7 +284,7 @@ class FleetServiceMixin:
             acq = {"method": "endpoint_collection", "endpoint_id": ep["id"], "hostname": ep["hostname"], "endpoint_os": ep["os"], "collection_id": job_id,
                    "profile_id": prof["id"], "profile_version": str(prof["version"]), "profile_sha256": entry["sha256"], "source_path": path,
                    "source_mtime": mtime, "requested_by": row["requested_by"]}
-            rec = self._ingest_as(f"endpoint:{ep['id']}", row["case_id"], upload_path, original_filename=path.rsplit("/", 1)[-1] or "collected",
+            rec = self._ingest_as(f"endpoint:{ep['id']}", row["case_id"], upload_path, original_filename=(path[len(F.SNAPSHOT_PREFIX):] if path.startswith(F.SNAPSHOT_PREFIX) else path.rsplit("/", 1)[-1]) or "collected",
                                   source_description=f"Collected from {ep['hostname']} ({ep['id']}) path {path} by profile {prof['id']} "
                                                      f"v{prof['version']}, collection {job_id}",
                                   acquisition=acq, declared_sha256=declared_sha256.lower(), declared_size=size)

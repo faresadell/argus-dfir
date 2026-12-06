@@ -138,6 +138,33 @@ class EndpointsApi(ApiTestCase):
         d = self.call("POST", f"/v1/collections/{jid}/decision", "bob", json={"decision": "reject", "note": "not proportionate"})
         self.assertEqual(d.json()["state"], "rejected")
 
+    def test_06b_process_list_snapshot_from_the_live_system(self):
+        """REAL: the agent subprocess reads this container's own /proc. Needs a second examiner's approval; refused under --root."""
+        r = self.call("POST", f"/v1/cases/{S['case']}/collections", "alice",
+                      json={"endpoint_id": S["endpoint"], "profile_id": "linux_process_list", "reason": "running processes during the incident"})
+        jid = r.json()["id"]
+        self.assertEqual(r.json()["state"], "pending_approval")
+        self.assertEqual(self.call("POST", f"/v1/collections/{jid}/decision", "bob", json={"decision": "approve", "note": "proportionate"}).json()["state"], "ready")
+        under_root = self.agent("run", "--once", "--state", str(self.state), "--root", str(self.fsroot))
+        self.assertEqual(under_root.returncode, 0, under_root.stderr)
+        c = self.call("GET", f"/v1/collections/{jid}", "alice").json()
+        self.assertEqual((c["state"], c["artifacts"]), ("completed", []))
+        self.assertIn("not taken with --root", c["manifest"]["errors"][0]["reason"])
+        r = self.call("POST", f"/v1/cases/{S['case']}/collections", "alice",
+                      json={"endpoint_id": S["endpoint"], "profile_id": "linux_process_list", "reason": "live snapshot"})
+        jid = r.json()["id"]
+        self.call("POST", f"/v1/collections/{jid}/decision", "bob", json={"decision": "approve", "note": "ok"})
+        live = self.agent("run", "--once", "--state", str(self.state))
+        self.assertEqual(live.returncode, 0, live.stderr)
+        c = self.call("GET", f"/v1/collections/{jid}", "alice").json()
+        self.assertEqual(c["state"], "completed", c)
+        self.assertEqual([a["path"] for a in c["artifacts"]], ["snapshot:process_list.json"])
+        ev = self.call("GET", f"/v1/evidence/{c['artifacts'][0]['evidence_id']}", "alice").json()
+        self.assertEqual(ev["original_filename"], "process_list.json")
+        self.assertEqual(ev["sha256"], c["artifacts"][0]["sha256"])
+        self.assertGreater(ev["size_bytes"], 100)
+        self.assertEqual(c["manifest"]["collected"], [{"path": "snapshot:process_list.json", "sha256": ev["sha256"]}])
+
     def test_07_agent_refuses_tampered_or_misaddressed_jobs(self):
         mod = load_agent_module()
         st = json.loads((self.state / "agent-state.json").read_text())
