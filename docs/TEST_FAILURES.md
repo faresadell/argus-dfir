@@ -69,6 +69,10 @@ every configuration (23 × 3 = 69). Execution limits are unchanged: at most 16 t
 and conditional tasks whose condition is not met are skipped without running. The planner still refuses a plan over the cap explicitly, with
 the computed bound, and never truncates it.
 
+**Revised 2026-12-06 (L5b).** The email and network-log specialists add one task each per item: 24 tasks, or 25 with Volatility configured.
+The cap is now **78** (25 × 3 = 75), for the same reason and with the same unchanged execution limits. The planner test for the 3-item
+promise still runs against the cap.
+
 ## Pinned tools from verified sources (2026-12-04)
 
 `scripts/build_forensic_tools.sh` now builds TSK 4.14.0, qpdf 11.9.0 and ExifTool 13.59 as well as YARA. Each source is checked before use

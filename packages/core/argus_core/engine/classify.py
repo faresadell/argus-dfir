@@ -10,12 +10,15 @@ SECTOR = 512
 _FS_BOOT_MARKS = ((3, 8, b"NTFS    "), (3, 8, b"EXFAT   "), (3, 8, b"MSDOS5.0"), (3, 8, b"MSWIN4.1"), (82, 8, b"FAT32   "), (54, 8, b"FAT16   "),
                   (54, 8, b"FAT12   "))
 EVIDENCE_TYPES = ("pdf", "disk_image", "pcap", "evtx", "registry_hive", "archive", "executable", "sqlite_db", "image", "filesystem_image", "linux_auth_log",
-                  "windows_lnk", "windows_prefetch", "memory_image", "office_document", "linux_passwd", "linux_crontab", "linux_shell_history", "cloud_audit_log", "unknown")
+                  "windows_lnk", "windows_prefetch", "memory_image", "office_document", "linux_passwd", "linux_crontab", "linux_shell_history", "cloud_audit_log",
+                  "email_message", "email_mbox", "network_log", "unknown")
 
 WINDOWS_TYPES = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch")
 LINUX_TYPES = ("linux_auth_log", "linux_passwd", "linux_crontab", "linux_shell_history")
 DOCUMENT_TYPES = ("pdf", "office_document", "image")
 CLOUD_TYPES = ("cloud_audit_log",)
+EMAIL_TYPES = ("email_message", "email_mbox")
+NETLOG_TYPES = ("network_log",)
 
 
 def _mbr_entries(sector: bytes) -> list:
@@ -68,6 +71,10 @@ def _sig(head: bytes, size: int):
     if head and b"\x00" not in head[:512]:
         from .parsers import cloudlogs
         c = cloudlogs.detect(head)
+        if c:
+            return c
+        from .parsers import mailmsg, netlogs
+        c = mailmsg.detect(head) or netlogs.detect(head)
         if c:
             return c
     return _linux_text(head)

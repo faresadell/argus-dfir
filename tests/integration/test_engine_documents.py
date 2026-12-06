@@ -19,7 +19,7 @@ class Documents(_ti.Investigate):
         rid = rid.json()["id"]
         done = self.runner().run_request(rid)
         ts = self.tasks_of(rid)
-        self.assertEqual(done["status"], "completed", {n: (t["state"], t.get("error_code")) for n, t in ts.items() if t["state"] not in ("completed", "cancelled")})
+        self.assertEqual(done["status"], "completed", {n: (t["state"], t.get("error_code"), t.get("error_message")) for n, t in ts.items() if t["state"] not in ("completed", "cancelled")})
         rep = self.call("GET", f"/v1/engine/requests/{rid}/report", "alice").json()
         self.assertTrue(verify_report(rep))
         return ts, rep

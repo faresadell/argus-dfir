@@ -44,9 +44,9 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B w
 | PCAP (native + tshark) | I | `parsers/pcap.py`, `netanalysis.py` | tshark (GPL) redistribution is LR |
 | Executables: PE/ELF, capa, FLOSS, YARA, ATT&CK mapping | V | `parsers/executable.py`, `engine/flare.py`, `malware.py` | No malware corpus, so false negatives are unmeasured |
 | Documents (PDF/qpdf, ExifTool) | V | `docagents.py`, `analysis/qpdf.py` | — |
-| Email (EML/MBOX) | M | — | L5b |
+| Email (EML/MBOX) | I (synthetic fixtures) | `parsers/mailmsg.py`, `emailagents.py`, `docs/EMAIL_NETWORK_LOGS.md` | Real mail-store validation missing; PST/OST and `.msg` not supported; attachments hashed and identified, not extracted |
 | Cloud and identity logs (CloudTrail, GCP audit, Google Workspace, Okta, Entra sign-in and audit, Azure Activity, M365 UAL) | I (synthetic fixtures in each documented export shape) | `parsers/cloudlogs.py`, `cloudagents.py`, `docs/CLOUD_FORENSICS.md` | Offline exports only (no live API connectors: they need a credential vault); real-tenant export validation missing |
-| VPN, firewall, DNS, proxy logs | M | — | L5b |
+| VPN, firewall, DNS, proxy logs (Zeek, BIND, Squid, netfilter, Cisco ASA, FortiGate, OpenVPN) | I (synthetic fixtures in each documented layout) | `parsers/netlogs.py`, `netlogagents.py`, `docs/EMAIL_NETWORK_LOGS.md` | Real device-export validation missing; other vendors (Palo Alto, Check Point, Windows DNS debug, W3C proxy) not supported |
 
 ## 3. Investigation engine and agents
 
@@ -167,7 +167,7 @@ ARGUS is **not launch-ready** until every row in sections 1–12 is V, D, or B w
 2. **L2** Incident response: incidents, playbooks, tasks, an approval model for actions, legal hold and retention.
 3. **L3** Threat hunting: hunts over the normalized artifacts, IOC sets, ATT&CK coverage.
 4. **L4** Endpoints: enrollment, collectors, signed jobs, and approved actions through the L2 approval model.
-5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts. **Done** (offline exports). **L5b**: email (EML/MBOX) and VPN, firewall, DNS and proxy logs.
+5. **L5** Cloud, SaaS and identity logs as evidence types, with identity detections. They feed L3 hunts. **Done** (offline exports). **L5b Done**: email (EML/MBOX) and VPN, firewall, DNS and proxy logs as evidence types with record-referenced rules, timeline events, 3 hunts and IOC coverage (`docs/EMAIL_NETWORK_LOGS.md`).
 6. **L6** (done: manager review, explanation records, verified/inferred labels; dynamic-analysis VM interface not built, see INVESTIGATION_MANAGER.md) Investigation manager (coverage and missing evidence), unified graph labels, explanation records, dynamic-analysis VM backend interface.
 7. **L7** MFA/OIDC/orgs, website, desktop shell, billing provider, SBOM, backup/restore test, support bundle. **L7a done**: TOTP MFA and OIDC single sign-on (docs/MFA_SSO.md). **L7b done**: restore drill (docs/DOCKER.md) and SBOM (docs/SBOM.md). **L7c done**: support bundle without evidence (docs/SUPPORT_BUNDLE.md). **L7d done**: signed case export (docs/EXPORT.md) and a gating PostgreSQL CI job. **L7e done**: Paddle billing webhooks and licence issuance (docs/BILLING.md). Organisations: deferred by decision (one install per customer). **L7f**: website built from the ledger (docs/WEBSITE.md). **L7g**: Linux workstation bundle, `workstation` mode, a seatless `service` role for the runner, and a runner that waits for a licence instead of crashing (docs/WORKSTATION.md).
 

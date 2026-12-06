@@ -24,9 +24,11 @@ WINDOWS = ("evtx", "registry_hive", "windows_lnk", "windows_prefetch")
 SIGNIN_LINUX = ("ssh_success_after_failures",)
 SIGNIN_WIN = ("win_logon_after_failures",)
 SIGNIN_CLOUD = ("cloud_success_after_failures", "cloud_password_spray", "cloud_mfa_fatigue")
+SIGNIN_VPN = ("netlog_vpn_success_after_failures", "netlog_vpn_password_spray", "netlog_vpn_multiple_sources")
+PHISH = ("email_auth_failure", "email_display_name_spoof", "email_link_text_mismatch", "email_reply_to_mismatch")
 MALWARE_HIGH = ("injection_imports", "high_entropy_code_section", "yara", "capa", "floss_obfuscated_strings", "deleted_executable_content")
 LOG_GAP = ("win_log_cleared", "cloud_logging_disabled")
-PIVOT_KEYS = ("ip", "ips", "src", "dst", "user", "account", "accounts", "sha256", "sha1", "host", "hosts", "source_host", "principal")
+PIVOT_KEYS = ("ip", "ips", "assigned_ips", "src", "dst", "user", "account", "accounts", "sha256", "sha1", "host", "hosts", "source_host", "principal")
 MAX_PIVOTS = 50
 
 
@@ -97,6 +99,16 @@ def recommendations(cov: list, findings: list, timeline_unplaced: int) -> list:
     if ids(SIGNIN_CLOUD):
         _rec(out, "collect", "Sign-in attacks are recorded. Collect the identity provider's audit log and the affected accounts' activity (mailbox, file and admin "
                              "audit) for the same period, and check whether the source addresses appear in other tenants' logs.", findings=ids(SIGNIN_CLOUD))
+    if ids(SIGNIN_VPN):
+        _rec(out, "collect", "VPN login attacks or unusual VPN logins are recorded. Collect the VPN concentrator's session and address-assignment logs and the "
+                             "endpoint and identity logs for the affected accounts and assigned addresses for the period after the login.", findings=ids(SIGNIN_VPN))
+    if ids(("email_risky_attachment",)):
+        _rec(out, "collect", "A risky attachment was identified by its hash and signature only. Export it from the mail store (match the listed SHA-256) and "
+                             "ingest it as separate evidence for static analysis; check the recipients' endpoints for the same hash.",
+             findings=ids(("email_risky_attachment",)))
+    if ids(PHISH) and "network_log" not in types:
+        _rec(out, "collect", "Messages show impersonation or deceptive links. Collect proxy and DNS logs for the recipients' hosts to see whether any linked "
+                             "domain was visited, and the mailbox audit log for replies or forwarding.", findings=ids(PHISH))
     mal = ids(MALWARE_HIGH)
     if mal and "memory_image" not in types:
         _rec(out, "collect", "Static analysis flagged an executable. If the host is still running, acquire its memory before any reboot, and collect its event logs "

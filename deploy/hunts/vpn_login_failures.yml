@@ -1,0 +1,19 @@
+id: vpn_login_failures
+version: "1"
+title: Failed VPN logins
+hypothesis: Someone is guessing or spraying passwords against the remote-access VPN.
+attack: [T1110, T1133]
+requires:
+  - {source: event, type: net.vpn_auth}
+query:
+  source: event
+  type: net.vpn_auth
+  all:
+    - {field: data.outcome, op: eq, value: failure}
+false_positives: Users with expired or mistyped passwords, clients retrying a stale saved password.
+next_steps: Group the failures by source address and account, look for a success from the same address afterwards, and check the address against other evidence.
+validation:
+  positive:
+    - {fields: {kind: net.vpn_auth, data: {outcome: failure, user: bob, ip: 198.51.100.8}}}
+  negative:
+    - {fields: {kind: net.vpn_auth, data: {outcome: success, user: bob}}}

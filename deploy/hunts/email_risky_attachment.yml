@@ -1,0 +1,19 @@
+id: email_risky_attachment
+version: "1"
+title: Email with a risky attachment
+hypothesis: A phishing message delivered an executable, script, macro document or encrypted archive.
+attack: [T1566.001]
+requires:
+  - {source: event, type: email.received}
+query:
+  source: event
+  type: email.received
+  all:
+    - {field: data.risky_attachments, op: gte, value: 1}
+false_positives: Software distribution by email, legitimate macro workbooks shared internally.
+next_steps: Export the attachment by its SHA-256 for static analysis, list every recipient, and check their endpoints for the same hash or file name.
+validation:
+  positive:
+    - {fields: {kind: email.received, data: {risky_attachments: 1, sender: billing@evil.test}}}
+  negative:
+    - {fields: {kind: email.received, data: {risky_attachments: 0}}}

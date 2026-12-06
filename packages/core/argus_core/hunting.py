@@ -282,20 +282,25 @@ def run_query(q: Mapping, records: Iterable[Mapping]) -> dict:
 # ---- IOC matching ---------------------------------------------------------------------------------------------------------------
 # ioc type -> [(source, type pattern, field, assurance)]
 IOC_FIELDS: dict[str, list] = {
-    "sha256": [("artifact", "file", "sha256", "exact"), ("indicator", "sha256", "value", "exact")],
+    "sha256": [("artifact", "file", "sha256", "exact"), ("indicator", "sha256", "value", "exact"), ("event", "*", "data.attachment_sha256", "exact"),
+               ("finding", "*", "data.sha256", "exact")],
     "sha1": [("artifact", "file", "sha1", "exact"), ("indicator", "sha1", "value", "exact")],
     "md5": [("artifact", "file", "md5", "exact"), ("indicator", "md5", "value", "exact")],
     "ip": [("artifact", "network_connection", "remote_ip", "exact"), ("artifact", "network_connection", "local_ip", "exact"),
            ("artifact", "ip_address", "address", "exact"), ("indicator", "ip", "value", "exact"), ("event", "*", "data.ip", "exact"),
-           ("event", "*", "data.source_host", "exact"), ("finding", "*", "data.ip", "exact"), ("finding", "*", "data.ips", "exact")],
-    "domain": [("indicator", "domain", "value", "exact"), ("event", "*", "data.source_host", "exact"), ("event", "*", "description", "text"),
+           ("event", "*", "data.source_host", "exact"), ("event", "*", "data.dst_ip", "exact"), ("event", "*", "data.assigned_ip", "exact"),
+           ("finding", "*", "data.ip", "exact"), ("finding", "*", "data.ips", "exact")],
+    "domain": [("indicator", "domain", "value", "exact"), ("event", "*", "data.source_host", "exact"), ("event", "*", "data.from_domain", "exact"),
+               ("event", "*", "data.url_hosts", "exact"), ("event", "*", "description", "text"),
                ("finding", "*", "title", "text")],
     "url": [("indicator", "url", "value", "exact"), ("event", "*", "description", "text"), ("finding", "*", "detail", "text")],
     "filename": [("artifact", "file", "name", "exact"), ("indicator", "filename", "value", "exact"), ("event", "*", "data.file", "exact"),
+                 ("event", "*", "data.attachment_names", "exact"),
                  ("event", "*", "data.executable", "exact"), ("finding", "*", "data.image_path", "text")],
     "user": [("artifact", "user_account", "name", "exact"), ("artifact", "process", "user", "exact"), ("event", "*", "data.user", "exact"),
              ("finding", "*", "data.user", "exact")],
-    "email": [("indicator", "email", "value", "exact"), ("finding", "*", "detail", "text")],
+    "email": [("indicator", "email", "value", "exact"), ("event", "*", "data.sender", "exact"), ("event", "*", "data.reply_to", "exact"),
+              ("finding", "*", "detail", "text")],
 }
 _CI = ("domain", "filename", "user", "email", "url")
 
