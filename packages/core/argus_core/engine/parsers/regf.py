@@ -200,7 +200,7 @@ def parse(data: bytes) -> dict:
     h = Hive(data)
     root = h.root()
     out: dict = {"hive_name": h.name, "version": h.version, "last_written": h.last_written, "checksum_ok": h.checksum_ok, "dirty": h.dirty, "root_key": root["name"],
-                 "root_subkeys": [c["name"] for c in h.children(root)][:200], "amcache": None, "autoruns": [], "shimcache": None, "errors": []}
+                 "root_subkeys": [c["name"] for c in h.children(root)][:200], "amcache": None, "autoruns": [], "shimcache": None, "shellbags": None, "errors": []}
     try:
         for rel in RUN_KEYS:
             k = h.find(rel)
@@ -223,5 +223,18 @@ def parse(data: bytes) -> dict:
         out["shimcache"] = shimcache.from_hive(h)
     except ValueError as e:
         out["errors"].append(f"AppCompatCache: {str(e)[:120]}")
+    try:
+        from . import shellbags
+        sb = shellbags.from_hive(h)
+        if sb is not None:
+            pick = sorted(range(len(sb["entries"])), key=lambda i: sb["entries"][i]["item"]["kind"] != "network")[:500]
+            keep = [sb["entries"][i] for i in sorted(pick)]                  # network locations first into the 500, original order kept
+            out["shellbags"] = {"root": sb["root"], "errors": sb["errors"], "truncated": sb["truncated"], "entries_total": len(sb["entries"]),
+                                "entries": [{"path": e["path"], "kind": e["item"]["kind"], "key_path": e["key_path"], "key_last_written": e["key_last_written"],
+                                             "parent_last_written": e["parent_last_written"], "modified": e["item"].get("modified"),
+                                             "created": e["item"].get("created"), "accessed": e["item"].get("accessed"),
+                                             "mft_entry": e["item"].get("mft_entry")} for e in keep]}
+    except ValueError as e:
+        out["errors"].append(f"ShellBags: {str(e)[:120]}")
     out["autoruns"] = out["autoruns"][:500]
     return out

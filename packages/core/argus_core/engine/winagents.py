@@ -292,6 +292,7 @@ def run_registry(self, ctx: ExecutionContext) -> Result:
                       detail="Amcache lists files the compatibility infrastructure saw; an entry shows the file existed and was inventoried, NOT that it was executed.",
                       data={"rule": "amcache_user_writable", "path": e["path"], "sha1": e["sha1"], "key_last_written": e["key_last_written"]})
     _shimcache(r, h.get("shimcache"), ev, sha, whole)
+    _shellbags(r, h.get("shellbags"), ev, sha, whole)
     if h["dirty"]:
         r.warnings.append("hive sequence numbers differ: it was not cleanly flushed and its .LOG transaction logs are not applied here, so the newest changes may be missing")
     if not h["checksum_ok"]:
@@ -300,6 +301,38 @@ def run_registry(self, ctx: ExecutionContext) -> Result:
         r.warnings.append(f"structural problem: {h['errors'][0]}")
     r.warnings.append("NOT examined: deleted/unallocated keys and values, big-data values, other hive contents (SAM/SECURITY secrets are never extracted)")
     return r
+
+
+def _shellbags(r: Result, sb, ev: str, sha: str, whole) -> None:
+    """ShellBags: folders shown in Explorer for the hive's user. Presence of a folder, never a claim about files in it (see parsers/shellbags.py)."""
+    if not sb:
+        return
+    es = sb["entries"]
+    hosts = sorted({m.group(1) for e in es for m in [UNC_HOST.match(e["path"])] if m})
+    ips = [h for h in hosts if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", h)]
+    r.observation(f"ShellBags under {sb['root']}: {sb['entries_total']} folder entr(y/ies); network host(s): {', '.join(hosts[:20]) or 'none'}", basis=[whole],
+                  data={"artifact": "shellbags", "root": sb["root"], "entries": sb["entries_total"], "hosts": hosts[:50], "ips": ips[:50],
+                        "items": [e["path"] for e in es[:100]]})
+    seen = set()
+    for e in es:
+        m = ADMIN_SHARE.match(e["path"])
+        if not m:
+            continue
+        share = f"\\\\{m.group(1)}\\{m.group(2)}".lower()
+        if share in seen:
+            continue
+        seen.add(share)
+        r.finding(f"ShellBags show a folder on an administrative share: {e['path'][:200]}", basis=[EvidenceRef(ev, sha, f"{sb['root']}\\{e['key_path']}")],
+                  severity="medium", confidence=0.55,
+                  detail=f"The user's Explorer showed {m.group(2).upper()} of {m.group(1)}. Browsing another host's C$/ADMIN$ share is typical of lateral "
+                         "movement and of administrators. The BagMRU key last changed at " + str(e["key_last_written"] or e["parent_last_written"]) + ".",
+                  data={"rule": "shellbag_admin_share", "path": e["path"][:300], "host": m.group(1), "ip": m.group(1) if m.group(1) in ips else None})
+    if sb["errors"]:
+        r.warnings.extend(f"ShellBags: {x}" for x in sb["errors"][:10])
+    if sb["entries_total"] > len(es):
+        r.warnings.append(f"ShellBags: {sb['entries_total']} entries, {len(es)} kept in the stored output (network locations first)")
+    r.warnings.append("ShellBags show that a folder was displayed for this user, not which files were opened; their FAT times describe the folder, "
+                      "and which child a BagMRU key's last-write time refers to is not recorded, so no ShellBag time is placed on the timeline")
 
 
 def _shimcache(r: Result, sc, ev: str, sha: str, whole) -> None:

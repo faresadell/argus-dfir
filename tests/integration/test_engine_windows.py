@@ -13,6 +13,7 @@ import test_engine_forensics as _tf  # noqa: E402
 import test_engine_investigate as _ti  # noqa: E402
 import test_engine_malware as _tm  # noqa: E402
 import cfbfix as CF  # noqa: E402
+import shellfix as SF  # noqa: E402
 import winfix as W  # noqa: E402
 from argus_core.engine.report import verify_report  # noqa: E402
 
@@ -217,6 +218,21 @@ class Windows(_ti.Investigate):
     def test_powershell_history_routine_admin_is_quiet(self):
         _, rep = self._go(b"Get-Process\nGet-Service\nGet-ChildItem C:\\Temp\nSet-Location C:\\\nGet-Date\n")
         self.assertEqual([x["rule"] for x in rep["findings"] if x["rule"]], [])
+
+    def test_shellbags_admin_share(self):
+        hive = SF.bagmru([(SF.root(), [(SF.volume("C:\\"), [(SF.folder("Users"), [])])]),
+                          (SF.network("\\\\10.0.0.5\\C$"), [(SF.folder("Windows"), [(SF.folder("Temp"), [])])])])
+        ts, rep = self._go(hive)
+        self.assertEqual(ts["e0.classify"]["result"]["result"]["output"]["evidence_type"], "registry_hive")
+        f = [x for x in rep["findings"] if x["rule"] == "shellbag_admin_share"]
+        self.assertEqual(len(f), 1)                                                           # one finding per share, not per folder
+        self.assertEqual(f[0]["basis"][0]["locator"], "Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\\value 1")
+        self.assertTrue(f[0]["explanation"]["catalogued"])
+        self.assertTrue(any("ShellBags show that a folder was displayed" in w for w in rep["limitations"]))
+
+    def test_shellbags_local_folders_are_quiet(self):
+        _, rep = self._go(SF.bagmru([(SF.root(), [(SF.volume("D:\\"), [(SF.folder("Projects"), [])])])]))
+        self.assertEqual([x["rule"] for x in rep["findings"] if x["rule"] and x["rule"].startswith("shellbag")], [])
 
     def test_scheduled_tasks(self):
         ts, rep = self._go(W.task_xml(command="C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", hidden=True, date="2024-06-01T03:04:05Z",
