@@ -24,12 +24,16 @@ def cfg(**kw):
     c = json.loads((ROOT / "site" / "site.json").read_text())
     c["legal_reviewed"] = False        # tests start from the unreviewed state; the real flag lives in site.json
     c.update(company="[Company legal name]", contact_email="[sales@your-domain]", support_email="[support@your-domain]",
-             jurisdiction="[Governing law jurisdiction]")   # tests start from the unset state; real values live in site.json
+             jurisdiction="[Governing law jurisdiction]", portal_url="")   # tests start from the unset state; real values live in site.json
     c.update(kw)
     return c
 
 
 class Site(unittest.TestCase):
+    def test_the_real_site_json_points_at_the_https_portal(self):
+        u = json.loads((ROOT / "site" / "site.json").read_text())["portal_url"]
+        self.assertRegex(u, r"^https://[a-z0-9.-]+$")
+
     def test_real_claims_are_all_backed_by_verified_rows(self):
         rows = B.parse_ledger((ROOT / "docs" / "LAUNCH_PROGRAM.md").read_text())
         B.check_claims(json.loads((ROOT / "site" / "claims.json").read_text()), rows)
