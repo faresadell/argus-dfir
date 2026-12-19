@@ -1143,17 +1143,17 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
 
     @requires(Permission.ENGINE_SUBMIT, "case", "case_id")
     def submit_director(self, principal: Principal, case_id: str, evidence_ids: list, goal: Optional[str] = None, objective: Optional[str] = None,
-                        budget: Optional[dict] = None, preserve_recovered: bool = False) -> dict:
+                        budget: Optional[dict] = None, preserve_recovered: bool = False, team_review: bool = False) -> dict:
         """The rule-based Director (engine/director.py): a goal (or a sentence mapped to one by keyword rules, no model) becomes a budgeted task graph for the
         evidence of THIS case and goes through the normal submission path (same validation, scope, grants and authorization). The audit entry records the goal,
         the task count and the budget; the examiner's sentence is not stored in it, only its length."""
         from .engine.director import direct
         agents, tools = self.engine_registries()
-        request, plan = direct(evidence_ids, agents=agents, tools=tools, goal=goal, objective=objective, budget=budget, preserve_recovered=preserve_recovered)
+        request, plan = direct(evidence_ids, agents=agents, tools=tools, goal=goal, objective=objective, budget=budget, preserve_recovered=preserve_recovered, team_review=team_review)
         rec = self.submit_engine_request(principal, case_id, request)
         d = plan["director"]
         self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_director_planned", "engine_request", rec["id"],
-                                            {"goal": d["goal"], "selected_by": "examiner" if goal else "keyword_rule", "objective_chars": len(objective or ""),
+                                            {"goal": d["goal"], "team_review": team_review, "selected_by": "examiner" if goal else "keyword_rule", "objective_chars": len(objective or ""),
                                              "evidence": len(evidence_ids), "tasks": plan["task_count"], "budget": d["budget"],
                                              "left_out": [x["capability"] for x in d["left_out"]], "unplanned": [u["capability"] for u in plan["unplanned"]]}))
         return {**rec, "plan": plan}
@@ -1163,10 +1163,9 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
         from .engine.director import progress
         return progress(self._engine_request_view(request_id))
 
-    @requires(Permission.ENGINE_SUBMIT, "case", "case_id")
-    def submit_engine_request(self, principal: Principal, case_id: str, request: dict) -> dict:
+    def _validated_engine_plan(self, principal, case_id, request, registries=None):
         from .engine.orchestrator import plan
-        agents, tools = self.engine_registries()
+        agents, tools = registries or self.engine_registries()
         try:
             params, tasks = plan(request, case_id=case_id, requester_permissions=self._engine_requester_permissions(principal), agents=agents, tools=tools)
         except ValidationError:
@@ -1181,6 +1180,28 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
                 self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "engine_request_rejected", "case", case_id,
                                                     {"reason": "evidence_not_in_case"}))
                 raise ValidationError("evidence not found in this case")
+        return params, tasks
+
+    @requires(Permission.ENGINE_SUBMIT, "case", "case_id")
+    def preview_director(self, principal: Principal, case_id: str, evidence_ids: list, goal=None, objective=None,
+                         budget=None, preserve_recovered=False, team_review=False) -> dict:
+        """Validate the candidate graph without creating a request or reserving a runner."""
+        from .engine.director import direct
+        agents, tools = self.engine_registries()
+        request, plan = direct(evidence_ids, agents=agents, tools=tools, goal=goal, objective=objective,
+                               budget=budget, preserve_recovered=preserve_recovered, team_review=team_review)
+        _, tasks = self._validated_engine_plan(principal, case_id, request, (agents, tools))
+        director = plan["director"]
+        rows = [{"node": t["node"], "capability": t["capability"], "depends_on": t["spec"]["depends_on"],
+                 "agents": [a.spec.id for a in agents.discover(t["capability"])],
+                 "timeout_s": t["timeout_s"], "attempts": t["max_attempts"]} for t in tasks]
+        return {"goal": director["goal"], "title": director["goal_title"], "rule": director["selection"]["rule"],
+                "seconds": sum(t["timeout_s"] * t["attempts"] for t in rows), "tasks": rows,
+                "unavailable": [u["capability"] for u in plan["unplanned"]]}
+
+    @requires(Permission.ENGINE_SUBMIT, "case", "case_id")
+    def submit_engine_request(self, principal: Principal, case_id: str, request: dict) -> dict:
+        params, tasks = self._validated_engine_plan(principal, case_id, request)
         rid = str(uuid.uuid4())
         self._anchor(self.repo.create_engine_request(request_id=rid, case_id=case_id, requested_by=principal.actor_id, at=self.clock(),
                                                      params=params, tasks=tasks, max_pending=self.max_pending_engine))
@@ -1200,6 +1221,110 @@ class EvidenceService(IncidentServiceMixin, RetentionServiceMixin, HuntServiceMi
     @requires(Permission.ENGINE_READ, "engine_request", "request_id")
     def get_engine_request(self, principal: Principal, request_id: str) -> dict:
         return self._engine_request_view(request_id)
+
+    @requires(Permission.AI_MANAGE)
+    def ai_settings(self, principal: Principal) -> dict:
+        from . import ai_config
+        box = getattr(self.authenticator, "mfa_box", None)
+        return ai_config.load(self.store.root.parent, box).public(box)
+
+    @requires(Permission.AI_MANAGE)
+    def configure_ai(self, principal: Principal, provider: str, model: str = "", api_key: str = "") -> dict:
+        from . import ai_config
+        box = getattr(self.authenticator, "mfa_box", None)
+        config = ai_config.Config(provider, model, api_key).validate()
+        self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "ai_settings_requested", "service", "assistant",
+                                            {"provider": provider}))
+        ai_config.save(self.store.root.parent, box, config)
+        self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "ai_settings_changed", "service", "assistant",
+                                            {"provider": provider, "model": model}))
+        return config.public(box)
+
+    @requires(Permission.ENGINE_READ, "case", "case_id")
+    def case_assistant(self, principal: Principal, case_id: str, *, view: str = "all", query: str = "", consent_model: str = "",
+                       consent_provider: str = "local", request_id: str = "", ai_team: bool = False, adapter=None) -> dict:
+        from .engine import assistant as A
+        if view not in A.VIEWS or not isinstance(query, str) or len(query) > 160 or not isinstance(consent_model, str):
+            raise ValidationError("invalid assistant search")
+        if ai_team and not consent_model:
+            raise ValidationError("team review requires explicit provider and model consent")
+        owner = self.repo.get_case(case_id).created_by == principal.actor_id
+        from . import ai_config
+        config = ai_config.Config()
+        if owner and adapter:
+            try:
+                config = ai_config.load(self.store.root.parent, getattr(self.authenticator, "mfa_box", None))
+            except ValidationError:
+                if consent_model:
+                    raise
+        model = config.model
+        if consent_model:
+            if not owner:
+                self._deny(principal, Permission.ENGINE_READ, "case", case_id, "not_case_owner")
+            if model != consent_model or config.provider != consent_provider:
+                raise ValidationError("provider or model disabled or changed, refresh the search")
+        if view == "hunts":
+            if request_id:
+                raise ValidationError("hunts are case-wide")
+            out = A.hunt_search(self.list_case_hunts(principal, case_id), query)
+        else:
+            if request_id:
+                req = self.repo.get_engine_request(request_id)
+                if req["case_id"] != case_id:
+                    raise NotFoundError("engine request not found")
+                requests = [req]
+            else:
+                requests = self.repo.list_engine_requests(case_id, A.WINDOW + 1)
+            out = A.retrieve(requests, view, query, self.repo.list_engine_tasks)
+        out.update(local_model=model if config.provider == "local" else "", model=model, provider=config.provider,
+                   suggestion=None, model_status="off", ai_reviews=[])
+        metrics = {}
+        if consent_model and out["hits"]:
+            import json
+            agents = {a["id"] for a in self.engine_list_agents(principal)}
+            batch = uuid.uuid4().hex
+            def audit(action, details):
+                self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, action, "case", case_id, details))
+
+            def invoke(role, messages, hits, eligible=None):
+                # Recheck access and configuration between model calls. Never follow a changed destination.
+                self.check_access(principal, Permission.ENGINE_READ, "case", case_id)
+                if view == "hunts":
+                    self.check_access(principal, Permission.HUNT_READ, "case", case_id)
+                current = ai_config.load(self.store.root.parent, getattr(self.authenticator, "mfa_box", None))
+                if current != config:
+                    raise ValidationError("provider changed during review")
+                digest = hashlib.sha256(json.dumps(messages, sort_keys=True).encode()).hexdigest()
+                info = {"batch": batch, "role": role, "prompt_sha256": digest, "provider": config.provider, "model": model}
+                audit("assistant_model_consent", {**info, "records": len(hits), "max_calls": 3 if ai_team else 1})
+                client = adapter(config)
+                result = (A.dispatch(messages, client, eligible) if eligible is not None else
+                          A.suggest(hits, client, agents, messages=messages))
+                info["usage"] = getattr(client, "usage", {})
+                if eligible is not None:
+                    audit("assistant_dispatch", {**info, "roles": result})
+                elif result:
+                    audit("assistant_hypothesis", {**info, **result})
+                else:
+                    audit("assistant_model_unavailable", info)
+                return result, info
+
+            hits = out["hits"]
+            if ai_team:
+                eligible = A.assignments(hits)
+                roles, metrics = invoke("executive", A.dispatch_prompt(eligible, agents), hits, eligible)
+                for role in roles:
+                    subset = eligible[role]
+                    draft, _ = invoke(role, A.specialist_prompt(role, subset, agents), subset)
+                    out["ai_reviews"].append({"role": role, "name": A.SPECIALISTS[role][0], "suggestion": draft})
+                ok = any(r["suggestion"] for r in out["ai_reviews"])
+            else:
+                out["suggestion"], metrics = invoke("advisor", A.prompt(hits, agents), hits)
+                ok = bool(out["suggestion"])
+            out["model_status"] = "suggested" if ok else "unavailable"
+        self._anchor(self.repo.append_audit(self.clock(), principal.actor_id, "case_assistant_read", "case", case_id,
+                                            {**metrics, "view": view, "matches": out["matches"], "model_status": out["model_status"]}))
+        return out
 
     @requires(Permission.ENGINE_READ, "case", "case_id")
     def list_engine_requests(self, principal: Principal, case_id: str, limit: int = 50) -> list:

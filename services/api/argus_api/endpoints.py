@@ -413,6 +413,15 @@ def h_user_reset(c: Ctx):
 
 
 # ---- cases ---------------------------------------------------------------------------------------------------------------
+def h_ai_settings(c: Ctx):
+    return _one(S.AiSettingsOut, c.svc.ai_settings(c.principal))
+
+
+def h_configure_ai(c: Ctx):
+    return _one(S.AiSettingsOut, c.svc.configure_ai(c.principal, c.body.provider, c.body.model,
+                                                   c.body.api_key.get_secret_value() if c.body.api_key else ""))
+
+
 def h_license(c: Ctx):
     return _one(S.LicenseStatusOut, c.svc.license_status(c.principal))
 
@@ -567,7 +576,20 @@ def h_evidence_upload(c: Ctx):
     q = c.query
     rec = c.svc.ingest(c.principal, c.params["case_id"], c.upload_path, original_filename=q.get("filename") or "unnamed",
                        source_description=q.get("source_description", ""), declared_sha256=q.get("declared_sha256"))
-    return _one(S.EvidenceOut, rec)
+    item = _one(S.EvidenceOut, rec)
+    if q.get("triage") != "full":
+        return item
+    # Preserve a successful acquisition even if the subsequent, independently authorized plan is refused.
+    item.update(triage_status="unavailable", triage_request_id=None)
+    if rec.state == "available":
+        from argus_core.errors import QueueFullError, QuotaExceededError
+        try:
+            run = c.svc.submit_director(c.principal, c.params["case_id"], [rec.id], goal="full_triage", team_review=True,
+                                        budget={"max_tasks": 78})
+            item.update(triage_status="submitted", triage_request_id=run["id"])
+        except (ValidationError, QueueFullError, QuotaExceededError, AuthorizationError):
+            item["triage_status"] = "refused"
+    return _one(S.EvidenceUploadOut, item)
 
 
 def h_evidence_list(c: Ctx):
@@ -901,15 +923,27 @@ def h_director_goals(c: Ctx):
     return [S.DirectorGoalOut.model_validate(g).model_dump(mode="json") for g in c.svc.director_goals(c.principal)]
 
 
+def h_director_preview(c: Ctx):
+    options = c.body.model_dump(exclude_none=True)
+    options["preserve_recovered"] = options.pop("preserve_recovered_files")
+    return _one(S.DirectorPreviewOut, c.svc.preview_director(c.principal, c.params["case_id"], **options))
+
+
 def h_director(c: Ctx):
     budget = c.body.budget.model_dump(exclude_none=True) if c.body.budget else None
     return S.EngineInvestigationOut.model_validate(c.svc.submit_director(c.principal, c.params["case_id"], list(c.body.evidence_ids), goal=c.body.goal,
-                                                                         objective=c.body.objective, budget=budget,
+                                                                         objective=c.body.objective, budget=budget, team_review=c.body.team_review,
                                                                          preserve_recovered=bool(c.body.preserve_recovered_files))).model_dump(mode="json")
 
 
 def h_engine_verify(c: Ctx):
     return S.VerificationOut.model_validate(c.svc.engine_verify(c.principal, c.params["request_id"])).model_dump(mode="json")
+
+
+def h_case_assistant(c: Ctx):
+    from .local_chat import adapter
+    result = c.svc.case_assistant(c.principal, c.params["case_id"], adapter=adapter, **c.body.model_dump())
+    return S.AssistantOut.model_validate(result).model_dump(mode="json")
 
 
 def h_engine_advise(c: Ctx):
@@ -996,6 +1030,10 @@ ENDPOINTS: list[Endpoint] = [
     E("POST", "/v1/auth/password", "change_password", "Change own password; revokes all own sessions", "auth",
       h_password, body=S.PasswordChangeIn, status=204, rate="sensitive"),
     # accounts
+    E("GET", "/v1/admin/ai", "ai_settings", "Read provider configuration without credentials (admin)", "engine",
+      h_ai_settings, response=S.AiSettingsOut),
+    E("POST", "/v1/admin/ai", "ai_configure", "Replace or disable a provider (admin)", "engine",
+      h_configure_ai, body=S.AiSettingsIn, response=S.AiSettingsOut, rate="sensitive"),
     E("GET", "/v1/license", "license_status", "Licence state, plan, entitlements and usage (verified offline; never phones home)", "license",
       h_license, response=S.LicenseStatusOut),
     E("POST", "/v1/license", "license_install", "Install a vendor-signed licence (admin); the signature is verified before it is recorded",
@@ -1163,9 +1201,10 @@ ENDPOINTS: list[Endpoint] = [
     # evidence
     E("POST", "/v1/cases/{case_id}/evidence", "evidence_upload",
       "Ingest evidence: raw bytes as application/octet-stream (streamed, size-capped, hashed)", "evidence",
-      h_evidence_upload, upload=True, status=201, response=S.EvidenceOut, rate="sensitive",
+      h_evidence_upload, upload=True, status=201, response=S.EvidenceUploadOut, rate="sensitive",
       query=(("filename", "original file name (sanitised server-side)"), ("source_description", "free text"),
-             ("declared_sha256", "if present, the upload is rejected unless it matches")),
+             ("declared_sha256", "if present, the upload is rejected unless it matches"),
+             ("triage", "full submits executive triage for this upload only")),
       precheck=(P.EVIDENCE_INGEST, "case", "case_id")),
     E("GET", "/v1/cases/{case_id}/evidence", "evidence_list", "List evidence of a case", "evidence", h_evidence_list,
       response=S.EvidenceOut, is_list=True),
@@ -1277,6 +1316,13 @@ ENDPOINTS: list[Endpoint] = [
       precheck=(P.ENGINE_SUBMIT, "case", "case_id")),
     E("GET", "/v1/engine/director/goals", "director_goals", "Goals the rule-based Director can plan (no model is used)", "engine",
       h_director_goals, response=S.DirectorGoalOut, is_list=True),
+    E("POST", "/v1/cases/{case_id}/engine/assistant", "case_assistant",
+      "Search recent case results and optionally request a goal suggestion with named provider consent", "engine",
+      h_case_assistant, body=S.AssistantIn, response=S.AssistantOut, rate="sensitive",
+      precheck=(P.ENGINE_READ, "case", "case_id")),
+    E("POST", "/v1/cases/{case_id}/engine/director/preview", "director_preview",
+      "Validate a Director plan without creating a request", "engine", h_director_preview, body=S.DirectorIn,
+      response=S.DirectorPreviewOut, rate="sensitive", precheck=(P.ENGINE_SUBMIT, "case", "case_id")),
     E("POST", "/v1/cases/{case_id}/engine/director", "director_submit",
       "State a goal (an id, or a sentence mapped to one by keyword rules) and submit the budgeted task graph the Director plans for it. Rule-based: no model, "
       "no tool is run here, and a plan that does not fit the budget is refused", "engine",

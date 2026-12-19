@@ -31,7 +31,7 @@ even with a correct code. Ravnir fails closed: it never skips a factor the user 
 ### For users (Account page)
 
 1. Enter your password and choose **Set up an authenticator app**.
-2. Add the key shown to your authenticator app (time-based, 6 digits, 30 seconds), or open the link on a phone. The key is shown only once.
+2. Scan the QR code generated locally in your browser, add the key shown to your authenticator app (time-based, 6 digits, 30 seconds), or open the link on a phone. The key is shown only once.
 3. Enter a code from the app to turn the factor on.
 4. Save the 10 recovery codes. They are shown only once, and each one works once.
 5. All your sessions end. Sign in again with your password and a code.
@@ -130,7 +130,6 @@ the account's factor state. Runner accounts should not have a factor.
 
 - A policy that **requires** a second factor for a role (for example, every administrator). Today each user opts in.
 - WebAuthn / passkeys, and push approval.
-- A QR code on the setup screen. The key is shown as text, together with an `otpauth://` link.
 - SAML. Automatic provisioning (SCIM) and group-to-role mapping are deliberately not built: roles stay local.
 - Single sign-on for the CLI. The CLI uses password sign-in, with `otp` when the account has a factor.
 - Testing against a real tenant of a named identity provider.

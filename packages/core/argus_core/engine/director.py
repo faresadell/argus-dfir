@@ -59,6 +59,18 @@ GOALS: dict = {
                         ("browser", "history", "chrome", "firefox", "downloads", "visited")),
 }
 DEFAULT_GOAL = "full_triage"
+ARABIC_KEYWORDS = {
+    "windows_triage": ("ويندوز", "الويندوز", "سجل الأحداث", "الريجستري", "تسجيل الدخول"),
+    "linux_triage": ("لينكس", "لينوكس", "ماك", "سجل الأوامر"),
+    "malware_triage": ("ملف مشبوه", "برمجيات خبيثة", "البرمجيات الخبيثة", "ملف تنفيذي"),
+    "network_review": ("الشبكة", "شبكة", "الترافيك", "الحزم", "جدار الحماية"),
+    "disk_overview": ("القرص", "الهارد", "الديسك", "الملفات المحذوفة", "نظام الملفات"),
+    "cloud_identity": ("السحابة", "السحابية", "الهوية", "المصادقة المتعددة"),
+    "email_phishing": ("البريد", "الإيميل", "الايميل", "التصيد", "تصيد", "المرفقات"),
+    "document_review": ("مستند", "المستندات", "المستند", "البيانات الوصفية"),
+    "memory_review": ("الرام", "الذاكرة", "صورة ذاكرة"),
+    "browser_history": ("المتصفح", "التصفح", "التنزيلات", "كروم", "فايرفوكس"),
+}
 
 
 def goals() -> list:
@@ -74,6 +86,7 @@ def suggest_goal(objective: str) -> dict:
         if gid == DEFAULT_GOAL:
             continue
         hits = [k for k in kws if re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", text)]
+        hits.extend(k for k in ARABIC_KEYWORDS.get(gid, ()) if re.search(r"(?<!\w)" + re.escape(k) + r"(?!\w)", text))
         if len(hits) > len(best_hits):
             best, best_hits = gid, hits
     if best is None:
@@ -101,7 +114,7 @@ def _budget(budget: Optional[Mapping[str, Any]]) -> dict:
 
 
 def direct(evidence_ids: list, *, agents: AgentRegistry, tools: ToolRegistry, goal: Optional[str] = None, objective: Optional[str] = None,
-           budget: Optional[Mapping[str, Any]] = None, preserve_recovered: bool = False) -> tuple:
+           budget: Optional[Mapping[str, Any]] = None, preserve_recovered: bool = False, team_review: bool = False) -> tuple:
     """(engine request dict, plan description). Raises ValidationError for an unknown goal, a bad budget or a plan that does not fit the budget."""
     if goal is not None and goal not in GOALS:
         raise ValidationError("unknown goal; known goals: " + ", ".join(GOALS))
@@ -133,19 +146,24 @@ def direct(evidence_ids: list, *, agents: AgentRegistry, tools: ToolRegistry, go
                     left_out[t["capability"]] = left_out.get(t["capability"], 0) + 1
                     changed = True
     kept = [t for t in tasks if t["node"] not in removed]
+    if team_review:
+        from .team import review_tasks
+        kept.extend(review_tasks(kept))
     if len(kept) > b["max_tasks"]:
         raise ValidationError(f"the plan for goal '{gid}' needs {len(kept)} tasks but the budget allows {b['max_tasks']}: "
                               f"investigate fewer evidence items or raise max_tasks (at most {MAX_TASKS_PER_REQUEST})")
     worst = 0.0
     described: list = []
     for t in kept:
-        cap_t = max((c.timeout_s for a in agents.discover(t["capability"]) for c in [a.spec.capability(t["capability"])] if c), default=60.0)
+        specs = [a.spec.capability(t["capability"]) for a in agents.discover(t["capability"])]
+        cap_t = min(MAX_TASK_TIMEOUT_HARD_CAP_S, max((c.timeout_s for c in specs if c), default=60.0))
+        attempts = min(MAX_ATTEMPTS_HARD_CAP, max((c.max_attempts for c in specs if c), default=1))
         limit = min(cap_t, b["max_task_timeout_s"]) if b["max_task_timeout_s"] else cap_t
         if b["max_task_timeout_s"]:
             t["timeout_s"] = float(limit)
         if b["max_attempts"]:
             t["max_attempts"] = int(b["max_attempts"])
-        worst += limit * (b["max_attempts"] or 1)
+        worst += limit * min(attempts, b["max_attempts"] or attempts)
         described.append({"node": t["node"], "capability": t["capability"],
                           "why": "always runs: integrity and classification come first" if t["capability"] in BASE else f"needed by the goal '{title}'"})
     if b["max_total_runtime_s"] and worst > b["max_total_runtime_s"]:
@@ -154,7 +172,7 @@ def direct(evidence_ids: list, *, agents: AgentRegistry, tools: ToolRegistry, go
     keep_nodes = {t["node"] for t in kept}
     items = [{**i, "planned_capabilities": [c for c in i["planned_capabilities"] if keep_caps is None or c in keep_caps]} for i in full["evidence"]]
     out_req = {"tasks": kept, "evidence_ids": list(evidence_ids)}
-    plan = {"director": {"rule_based": True, "ai_assisted": False, "goal": gid, "goal_title": title, "selection": pick,
+    plan = {"director": {"team_review": team_review, "rule_based": True, "ai_assisted": False, "goal": gid, "goal_title": title, "selection": pick,
                          "left_out": [{"capability": c, "tasks": n, "reason": f"not needed by the goal '{title}'"} for c, n in sorted(left_out.items())],
                          "budget": {**b, "worst_case_serial_seconds": int(worst), "tasks": len(kept)}},
             "tasks": described, "evidence": items, "unplanned": full["unplanned"], "task_count": len(kept), "fls_slots": full["fls_slots"],

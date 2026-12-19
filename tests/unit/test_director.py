@@ -38,6 +38,14 @@ class Rules(unittest.TestCase):
         self.assertEqual(D.suggest_goal("exe")["goal"], "malware_triage")                    # whole words only: "exe" does not match inside "executed"
         self.assertEqual(D.suggest_goal("executed")["goal"], "full_triage")
 
+    def test_arabic_objectives(self):
+        self.assertEqual(set(D.ARABIC_KEYWORDS), set(D.GOALS) - {D.DEFAULT_GOAL})
+        for goal, keywords in D.ARABIC_KEYWORDS.items():
+            for keyword in keywords:
+                self.assertEqual(D.suggest_goal("راجع " + keyword + "؟")["goal"], goal)
+        self.assertEqual(D.suggest_goal("افحص شبكة")["goal"], "network_review")
+        self.assertEqual(D.suggest_goal("شبكات")["goal"], D.DEFAULT_GOAL)
+
     def test_budget_validation(self):
         for bad in ({"max_tasks": 0}, {"max_tasks": 79}, {"max_tasks": True}, {"max_task_timeout_s": -1}, {"max_attempts": 4}, {"nope": 1},
                     {"max_tasks": 1.5}):

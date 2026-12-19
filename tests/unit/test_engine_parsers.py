@@ -180,11 +180,21 @@ class ExtFs(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.d, ignore_errors=True)
 
+    @staticmethod
+    def _dump_header(img):
+        import os
+        # Resolve the very same binary as the prerequisite check, including relocatable tool installs.
+        env = {"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
+        if os.environ.get("LD_LIBRARY_PATH"):
+            env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+        return subprocess.run([shutil.which("dumpe2fs"), "-h", str(img)], capture_output=True,
+                              text=True, env=env, check=True).stdout
+
     def test_superblock_matches_dumpe2fs(self):
         from datetime import datetime, timezone
         from argus_core.engine.parsers import extfs as XF
         sb = XF.parse(self.img.read_bytes()[:4096])
-        dump = subprocess.run(["dumpe2fs", "-h", str(self.img)], capture_output=True, text=True, env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}).stdout
+        dump = self._dump_header(self.img)
         g = lambda k: next(l.split(":", 1)[1].strip() for l in dump.splitlines() if l.startswith(k + ":"))   # noqa: E731
         self.assertEqual((sb["label"], sb["uuid"]), (g("Filesystem volume name"), g("Filesystem UUID")))
         self.assertEqual((sb["block_size"], sb["blocks"], sb["inodes"]), (int(g("Block size")), int(g("Block count")), int(g("Inode count"))))
@@ -206,8 +216,7 @@ class ExtFs(unittest.TestCase):
                 img = Path(self.d) / "f.img"
                 r = subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-O", opts, str(img), "16M"], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                dump = subprocess.run(["dumpe2fs", "-h", str(img)], capture_output=True, text=True,
-                                      env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}).stdout
+                dump = self._dump_header(img)
                 real = next(ln.split(":", 1)[1].split() for ln in dump.splitlines() if ln.startswith("Filesystem features:"))
                 parsed = set(XF.parse(img.read_bytes()[:4096])["features"])
                 self.assertEqual(parsed, set(real) & known)
@@ -268,6 +277,30 @@ class TsharkFields(unittest.TestCase):
         self.assertEqual(d["talkers"][0], {"src": "10.0.0.2", "dst": "93.184.216.34", "packets": 3})
         self.assertEqual((d["dns_names"], d["http_hosts"], d["tls_sni"]), ({"evil.example": 1}, {"evil.example": 1}, {"cdn.bad.example": 1}))
         self.assertEqual(d["protocol_chains"]["eth:ethertype:ip:tcp:tls"], 1)
+
+    def test_packet_references_are_numeric_and_smb_is_a_protocol_token(self):
+        from argus_core.engine.parsers import tshark_fields as TF
+        def line(number, chain, dns=""):
+            return "\t".join([number, "1", chain, "", "", "", "", dns, "", ""])
+        d = TF.parse("\n".join([line("9", "eth:ip:tcp:smb2"), line("12", "tcp:smb2"),
+                                line("13", "tcp:notsmb"), line("2 || tcp", "udp:dns", "invalid"),
+                                line("20", "udp:dns", "demo.example")]))
+        self.assertEqual(d["smb_protocols"], {"smb2": 2})
+        self.assertEqual(d["first_frames"], {"smb_protocols": {"smb2": 9}, "dns_names": {"demo.example": 20}})
+
+    def test_agent_emits_a_frame_locator_and_filter(self):
+        from unittest.mock import Mock
+        from argus_core.engine.netanalysis import TsharkAgent
+        from argus_core.engine.parsers import tshark_fields as TF
+        ctx = Mock(inputs={"evidence_id": "synthetic"})
+        d = TF.parse("\t".join(["42", "1", "eth:ip:tcp:smb2", "", "", "", "", "", "", ""]))
+        ctx.tools.invoke.return_value.output = {"dissection": d, "evidence_sha256": "a" * 64,
+                                                "input_truncated": False, "tshark_version": "fixture", "isolation": {}}
+        result = TsharkAgent(Mock()).run(ctx)
+        obs = result.items[-1]
+        self.assertEqual(obs.kind, "observation")
+        self.assertEqual(obs.basis[0].locator, "frame 42")
+        self.assertEqual(obs.data["display_filter"], "frame.number == 42")
 
     def test_argv_is_fixed_and_contains_no_caller_input(self):
         from argus_core.engine import netanalysis as NA

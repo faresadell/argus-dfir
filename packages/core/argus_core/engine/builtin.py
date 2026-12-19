@@ -627,4 +627,6 @@ def default_engine(svc: Any) -> tuple:
     agents.register(EmailAgent(tools))
     from .netlogagents import NetworkLogAgent
     agents.register(NetworkLogAgent(tools))
+    from .team import register as register_team
+    register_team(agents, tools, svc)
     return agents, tools

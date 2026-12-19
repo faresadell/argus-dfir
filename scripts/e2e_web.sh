@@ -23,6 +23,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Optional isolated CI fixture. Abort if it cannot bind. Never use an existing inference server.
+if [ "${E2E_SYNTHETIC_REVIEW:-0}" = "1" ]; then
+  python3 -I "$ROOT/tests/fixtures/review_provider.py" "$WORK/model-ready" > "$WORK/model.log" 2>&1 &
+  PIDS+=($!)
+  for _ in $(seq 1 50); do [ -f "$WORK/model-ready" ] && break; sleep 0.1; done
+  [ -f "$WORK/model-ready" ] || { echo "e2e: could not start synthetic review fixture"; exit 1; }
+fi
+
 for p in "$API_PORT" "$WEB_PORT"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then echo "e2e: port $p is already in use"; exit 1; fi
 done
@@ -46,7 +54,7 @@ python3 "$ROOT/scripts/synthetic_evidence.py" "$WORK/evidence" > /dev/null
 ARGUS_API_PORT="$API_PORT" python3 -m argus_api > "$WORK/api.log" 2>&1 & PIDS+=($!)
 # exec the interpreter directly (not the cli() function): backgrounding a function forks a subshell, $! would be that subshell, and cleanup
 # would leave the real runner orphaned with a database handle into the deleted temp dir.
-ARGUS_SESSION_FILE="$WORK/runner.session" python3 -m argus_core.cli engine-serve --max-requests 2 --idle-poll 0.5 > "$WORK/runner.log" 2>&1 & PIDS+=($!)
+ARGUS_SESSION_FILE="$WORK/runner.session" python3 -m argus_core.cli engine-serve --max-requests 3 --idle-poll 0.5 > "$WORK/runner.log" 2>&1 & PIDS+=($!)
 # The console is built with output: "standalone"; run that server exactly as the container does.
 SA="$ROOT/apps/web/.next/standalone"
 [ -f "$SA/server.js" ] || { echo "e2e: build the console first (cd apps/web && npm ci && npm run build)"; exit 1; }
@@ -59,13 +67,17 @@ for _ in $(seq 1 60); do
   curl -fsS "http://127.0.0.1:$WEB_PORT/api/health" > /dev/null 2>&1 && break
   sleep 1
 done
-curl -fsS "http://127.0.0.1:$WEB_PORT/api/health" > /dev/null || { echo "e2e: stack did not become healthy"; tail -20 "$WORK/api.log" "$WORK/web.log"; exit 1; }
+curl -fsS "http://127.0.0.1:$WEB_PORT/api/health" > /dev/null || { echo "e2e: stack did not become healthy"; tail -n 20 "$WORK/api.log" "$WORK/web.log"; exit 1; }
 
 set +e
 E2E_BASE="http://127.0.0.1:$WEB_PORT" E2E_ADMIN_PW_FILE="$WORK/admin.pw" E2E_EXAMINER_PW_FILE="$WORK/examiner.pw" \
   E2E_EVIDENCE_DIR="$WORK/evidence" E2E_SHOTS="${E2E_SHOTS:-}" E2E_API_URL="http://127.0.0.1:$API_PORT" \
   E2E_AGENT="$ROOT/apps/endpoint-agent/argus_endpoint.py" node "${E2E_SCRIPT:-$ROOT/apps/web/e2e/console.e2e.mjs}"
 rc=$?
+if [ "$rc" = 0 ] && [ "${E2E_SYNTHETIC_REVIEW:-0}" = "1" ] && [ "$(grep -c '^review request validated$' "$WORK/model.log")" != 3 ]; then
+  echo "e2e: expected exactly one executive and two specialist calls"
+  rc=1
+fi
 set -e
 if [ $rc -ne 0 ]; then
   echo "---- api.log (tail)"; tail -30 "$WORK/api.log"

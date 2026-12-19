@@ -1,5 +1,7 @@
 # Ravnir Workstation (Windows, macOS, Linux)
 
+[دليل البدء بالعربية](QUICKSTART_AR.md) is also included under docs in each archive.
+
 One examiner, one machine. The API, the analysis runner and the console run as the user's own processes and listen on `127.0.0.1` only.
 The console opens in the user's browser. There is no native window shell yet.
 
@@ -9,7 +11,7 @@ The console opens in the user's browser. There is no native window shell yet.
 | macOS 11+ (Apple silicon) | `ravnir-workstation-<v>-macos-arm64.tar.gz` | `bin/ravnir-workstation ...` |
 | Linux x86-64 (glibc 2.17+) | `ravnir-workstation-<v>-linux-x86_64.tar.gz` | `bin/ravnir-workstation ...` |
 
-macOS on Intel (`macos-x86_64`) is supported by the packaging script but not built in CI yet.
+The Intel macOS job uses macos-15-intel. Choose the artifact for your CPU (X64 or ARM64).
 
 ## Build and test
 
@@ -21,8 +23,8 @@ python scripts/package_workstation.py              # dist/workstation/ravnir-wor
 python scripts/workstation_smoke.py dist/workstation/ravnir-workstation-*.(zip|tar.gz)
 ```
 
-CI (`.github/workflows/workstation.yml`) does exactly this on `windows-latest`, `macos-latest` and `ubuntu-latest` for every push, and
-keeps the three archives as build artifacts for 14 days. It also runs `tests/unit/test_compat.py` on each platform.
+CI (`.github/workflows/workstation.yml`) does exactly this on `windows-latest`, `macos-latest` `macos-15-intel` and `ubuntu-latest` for every push, and
+keeps successful archives as build artifacts for 14 days. It also runs `tests/unit/test_compat.py` on each platform.
 
 The bundle is self-contained; nothing has to be installed on the examiner's machine:
 

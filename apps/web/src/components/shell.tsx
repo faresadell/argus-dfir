@@ -86,6 +86,7 @@ export function Shell({ children }: { children: ReactNode }) {
       section: t("nav.administration"),
       items: [
         { href: "/admin/users", label: t("nav.users"), icon: <Users size={17} />, show: isAdmin(me) },
+        { href: "/admin/ai", label: "AI providers", icon: <Cpu size={17} />, show: isAdmin(me) },
         { href: "/admin/audit", label: t("nav.audit"), icon: <ScrollText size={17} />, show: isAdmin(me) },
         { href: "/admin/retention", label: t("nav.retention"), icon: <Archive size={17} />, show: isAdmin(me) },
         { href: "/license", label: t("nav.license"), icon: <FileKey2 size={17} />, show: true },

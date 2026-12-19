@@ -37,3 +37,10 @@ record.
 - Real findings from a real run pass (checked on an auth-log investigation). The blocking cases are exercised by deliberately broken findings and by damaging the
   report builder's input. The stored result of a finished request cannot be edited (the database refuses), and that control was not weakened to test this.
 - The check runs when a report is requested, not continuously.
+
+## Correlation provenance
+
+For new investigations the runner records the in-process correlation pass as a request-scoped step with ID
+`<request_id>:correlate`. The recorded version identifies the correlation implementation. Increment it when its logic changes.
+The report reads the stored run. No provenance is reconstructed for older results. If their correlation findings lack
+support, the gate still blocks the report. Run a fresh investigation on the preserved evidence to obtain a new record.

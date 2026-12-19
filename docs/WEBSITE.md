@@ -12,8 +12,8 @@ Palette ("flare"): navy night `#050816` / `#0a1030` / `#111a44`, and one warm gr
 
 The home page, in order:
 
-1. **Entry intro**, on every page (3D, about 3.5 s): the mark flies in from depth and settles, the name rises letter by letter over a moving
-   perspective grid, then the overlay clears. `intro.js` runs before the first paint and plays it whenever the site is opened from
+1. **Entry intro**, on every page (3D, about 3.5 s): the mark flies in from depth and settles, the name rises letter by letter over the original
+   brand glow, then the overlay clears. `intro.js` runs before the first paint and plays it whenever the site is opened from
    outside (a link, a search, a typed address, a reload), not when moving between our pages. Under reduced motion it is a still title card. It
    uses only `document.referrer` (the site sends a referrer to itself only, `Referrer-Policy: same-origin`) and the navigation type;
    nothing is stored. It can be skipped with the button, a click or Escape, and removes itself after 6 s whatever happens.

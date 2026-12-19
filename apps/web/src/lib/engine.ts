@@ -47,8 +47,8 @@ export function coverage(tasks: TaskSummary[]): Coverage {
   const c: Coverage = { completed: [], skipped: [], failed: [], pending: [] };
   for (const t of tasks) {
     if (t.state === "completed") c.completed.push(t);
-    else if (t.state === "cancelled") c.skipped.push(t);
-    else if (t.state === "failed" || t.state === "timed_out") c.failed.push(t);
+    else if (t.state === "cancelled" && (t.error_code === "condition_not_met" || t.error_code === "dependency_skipped")) c.skipped.push(t);
+    else if (t.state === "cancelled" || t.state === "failed" || t.state === "timed_out") c.failed.push(t);
     else c.pending.push(t);
   }
   return c;

@@ -70,7 +70,7 @@ export const api = {
 export function uploadEvidence(
   caseId: string,
   file: File,
-  meta: { source_description?: string; declared_sha256?: string },
+  meta: { source_description?: string; declared_sha256?: string; triage?: "full" },
   onProgress: (fraction: number) => void,
 ): { promise: Promise<unknown>; abort: () => void } {
   const xhr = new XMLHttpRequest();

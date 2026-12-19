@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from support_api import ApiTestCase  # noqa: E402
 
 from argus_core.engine.runtime import EngineRunner  # noqa: E402
@@ -28,6 +29,91 @@ class DirectorApi(ApiTestCase):
 
     def submit(self, who="alice", **body):
         return self.call("POST", f"/v1/cases/{self.case}/engine/director", who, json={"evidence_ids": [self.ev], **body})
+
+    def test_full_triage_verifies_multi_source_report(self):
+        from synthetic_evidence import LOG, PCAP
+        ids = []
+        for name, data in (("synthetic-auth.log", LOG.encode()), ("synthetic-capture.pcap", PCAP)):
+            r = self.call("POST", f"/v1/cases/{self.case}/evidence", "alice", data=data, headers=H, params={"filename": name})
+            self.assertEqual(r.status_code, 201, r.text)
+            ids.append(r.json()["id"])
+        run = self.call("POST", f"/v1/cases/{self.case}/engine/director", "alice",
+                        json={"evidence_ids": ids, "goal": "full_triage", "budget": {"max_tasks": 78}}).json()
+        self.assertEqual(self.runner().run_request(run["id"])["status"], "completed")
+        check = self.call("GET", f"/v1/engine/requests/{run['id']}/verification", "alice").json()
+        self.assertGreater(check["checked"], 0)
+        self.assertEqual(check["verdict"], "passed", check["problems"])
+
+    def test_preview_is_case_scoped_and_never_queues(self):
+        base = f"/v1/cases/{self.case}/engine"
+        path = base + "/director/preview"
+        body = {"evidence_ids": [self.ev], "objective": "Linux authentication", "budget": {"max_attempts": 3}}
+        r = self.call("POST", path, "alice", json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        preview = r.json()
+        self.assertEqual(preview["goal"], "linux_triage")
+        self.assertTrue(preview["tasks"])
+        self.assertTrue(all(t["agents"] for t in preview["tasks"]))
+        self.assertEqual(self.call("POST", path, "alice", json=dict(body, budget={"max_tasks": 1})).status_code, 422)
+        self.assertIn(self.call("POST", path, "bob", json=body).status_code, (403, 404))
+        self.assertEqual(self.call("GET", base + "/requests", "alice").json(), [])
+        actual = self.submit(**{k: v for k, v in body.items() if k != "evidence_ids"}).json()
+        self.assertEqual({t["node"] for t in actual["tasks"]}, {t["node"] for t in preview["tasks"]})
+        self.assertEqual(actual["plan"]["director"]["budget"]["worst_case_serial_seconds"], preview["seconds"])
+        self.assertEqual(preview["seconds"], sum(t["timeout_s"] * t["max_attempts"] for t in actual["tasks"]))
+
+    def test_executive_review_is_budgeted_and_read_only(self):
+        from synthetic_evidence import LOG
+        up = self.call("POST", f"/v1/cases/{self.case}/evidence", "alice", data=LOG.encode(), headers=H, params={"filename": "ssh.log"})
+        self.ev = up.json()["id"]
+        path = f"/v1/cases/{self.case}/engine/director/preview"
+        base = self.call("POST", path, "alice", json={"evidence_ids": [self.ev]}).json()
+        self.assertEqual(self.submit(team_review=True, budget={"max_tasks": len(base["tasks"])}).status_code, 422)
+        self.assertIn(self.submit(who="bob", team_review=True).status_code, (403, 404))
+        before = self.call("GET", "/v1/collections", "alice")
+        self.assertEqual(before.status_code, 200)
+        r = self.submit(team_review=True, budget={"max_tasks": 78})
+        self.assertEqual(r.status_code, 202, r.text)
+        req = r.json()
+        self.assertEqual(len(req["tasks"]), len(base["tasks"]) + 6)
+        self.runner().run_request(req["id"])
+        tasks = self.svc.repo.list_engine_tasks(req["id"])
+        self.assertFalse([(t["node"], t["error_code"], t["error_message"]) for t in tasks if t["state"] in ("failed", "timed_out")])
+        team = {t["node"]: t for t in tasks if t["node"].startswith("team.")}
+        self.assertEqual(team["team.brief"]["agent_id"], "executive.agent")
+        self.assertEqual(team["team.brief"]["state"], "completed")
+        for key in ("hunting", "endpoint", "incident"):
+            task = team["team." + key]
+            self.assertEqual(task["state"], "completed")
+            self.assertEqual(task["spec"]["grant"]["tools"], ["catalog." + key])
+            out = task["result"]["result"]
+            self.assertEqual(out["items"], [])
+            self.assertTrue(all(row["proposed_only"] for row in out["output"]["recommendations"]))
+        self.assertGreater(team["team.brief"]["result"]["result"]["output"]["counts"]["hunting"], 0)
+        self.assertEqual(self.call("GET", "/v1/collections", "alice").json(), before.json())
+
+    def test_upload_can_submit_one_scoped_executive_run(self):
+        from unittest.mock import patch
+        from argus_core.errors import ValidationError
+        url = f"/v1/cases/{self.case}/evidence"
+        def upload(mode="full", who="alice", **opts):
+            return self.call("POST", url, who, data=AUTH_LOG, headers=H, params={"filename": "auth.log", "triage": mode, **opts})
+        self.assertEqual(upload("other").status_code, 422)
+        self.assertIn(upload(who="bob").status_code, (403, 404))
+        self.assertEqual(len(self.call("GET", url, "alice").json()), 1)
+        self.assertEqual(self.svc.repo.list_engine_requests(self.case), [])
+        with patch.object(self.svc, "submit_director", side_effect=ValidationError("budget")):
+            saved = upload()
+            self.assertEqual(saved.status_code, 201)
+            self.assertEqual(saved.json()["triage_status"], "refused")
+            self.assertEqual(self.svc.repo.list_engine_requests(self.case), [])
+        ev = upload().json()
+        self.assertEqual(ev["triage_status"], "submitted")
+        rid = ev["triage_request_id"]
+        self.assertEqual([r["id"] for r in self.svc.repo.list_engine_requests(self.case)], [rid])
+        self.assertEqual(self.svc.repo.get_engine_request(rid)["params"]["scope"]["evidence_ids"], [ev["id"]])
+        self.assertEqual(self.runner().run_request(rid)["status"], "completed")
+        self.assertIn("team.brief", [t["node"] for t in self.svc.repo.list_engine_tasks(rid)])
 
     def test_goals_are_listed(self):
         r = self.call("GET", "/v1/engine/director/goals", "alice")

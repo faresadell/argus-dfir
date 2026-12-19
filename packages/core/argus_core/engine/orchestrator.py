@@ -164,7 +164,7 @@ def plan(request: Mapping[str, Any], *, case_id: str, requester_permissions: fro
 SKIPPED = ("condition_not_met", "dependency_skipped")
 
 
-def consolidate(request_status: str, tasks: list) -> dict:
+def consolidate(request_status: str, tasks: list, *, request_id: str = "") -> dict:
     """One structured result for the whole request. Findings, hypotheses, observations and indicators are kept in separate lists and every item
     carries its source (node, task id, agent) so nothing is detached from where it came from.
 
@@ -221,4 +221,4 @@ def consolidate(request_status: str, tasks: list) -> dict:
     out["timeline_unplaced"] = sorted((e for e in events.values() if e["normalized_utc"] is None), key=lambda e: (e["source_timestamp"], e["event_id"]))
     out["counts"] = counts
     from .correlate import apply_correlations
-    return apply_correlations(out)
+    return apply_correlations(out, request_id=request_id)

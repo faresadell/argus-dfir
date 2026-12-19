@@ -24,6 +24,7 @@ from .agents import Agent, AgentRegistry
 from .contracts import (SHUTDOWN_REASON, CancelToken, EngineError, ExecutionContext, Grant, OutputInvalid, Scope, Task, TaskCancelled, TaskRejected, TaskState,
                         TaskTimedOut, ToolUnavailable)
 from .orchestrator import consolidate
+from .team import ready_to_review
 from .results import Result, resolve_ref, validate_result
 from .schema import canonical, validate_instance
 from .tools import ToolRegistry, ToolResult
@@ -241,13 +242,19 @@ class EngineRunner:
                         continue
                     states = [tasks[d]["state"] for d in deps]
                     bad = [(d, tasks[d]) for d in deps if tasks[d]["state"] in ("failed", "timed_out", "cancelled")]
-                    if bad:
+                    # Read-only review joins wait for every branch. Normal dependencies retain strict skip propagation.
+                    join = False
+                    if bad and t["capability"].startswith("review."):
+                        if any(s not in ("completed", "cancelled", "timed_out", "failed") for s in states):
+                            continue
+                        join = ready_to_review(t, [tasks[d] for d in deps])
+                    if bad and not join:
                         skipped = all(b["state"] == "cancelled" and b["error_code"] in ("condition_not_met", "dependency_skipped") for _, b in bad)
                         if skipped:
                             progressed |= self._settle(t, S.CANCELLED, "dependency_skipped", f"dependency {bad[0][0]} was skipped")
                         else:
                             progressed |= self._settle(t, S.FAILED, "dependency_failed", f"dependency {bad[0][0]} did not complete ({bad[0][1]['state']})")
-                    elif all(s == "completed" for s in states) and len(running) < self.max_parallel and self._abandoned_count() < MAX_ABANDONED:
+                    elif (join or all(s == "completed" for s in states)) and len(running) < self.max_parallel and self._abandoned_count() < MAX_ABANDONED:
                         token = CancelToken()
                         th = threading.Thread(target=self._worker, args=(rid, t, dict(tasks), token), name=f"engine-{t['node']}", daemon=True)
                         running[node] = _Running(th, token, node)
@@ -284,7 +291,7 @@ class EngineRunner:
             status = "cancelled"
         else:
             status = "completed"
-        self.repo.finish_engine_request(rid, self.owner, status=status, result=consolidate(status, tasks_final), at=self.clock())
+        self.repo.finish_engine_request(rid, self.owner, status=status, result=consolidate(status, tasks_final, request_id=rid), at=self.clock())
 
     def _settle(self, t: dict, to: TaskState, code: str, message: str) -> bool:
         """Move a task that is still `queued` (never started) to a terminal state."""

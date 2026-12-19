@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from argus_core.auth import Permission
 from argus_core.licensing import LicenseError
 from argus_core.errors import (ArgusError, AuthenticationError, AuthorizationError, EvidenceDisposedError, EvidenceIntegrityError,
                                NotFoundError, QueueFullError, QuotaExceededError, ToolUnavailableError, ValidationError)
@@ -200,6 +201,10 @@ class Api:
             if ep.precheck:  # refuse BEFORE reading a body or queueing work
                 perm, kind, arg = ep.precheck
                 await run_in_threadpool(self.svc.check_access, principal, perm, kind, params[arg])
+            if ep.op == "evidence_upload" and "triage" in query:
+                if query["triage"] != "full":
+                    raise ApiError(422, "validation_error", "triage must be full or omitted")
+                await run_in_threadpool(self.svc.check_access, principal, Permission.ENGINE_SUBMIT, "case", params["case_id"])
             body = await self.read_json(request, ep.body) if ep.body else None
             if ep.upload:
                 upload_path = await self.spool_upload(request)

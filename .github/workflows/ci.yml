@@ -97,6 +97,9 @@ jobs:
           python3 -I -m unittest discover -s tests/portal -p "test_portal.py"
           python3 -I -m unittest discover -s tests/unit -p "test_sbom.py"
           python3 -I -m unittest discover -s tests/unit -p "test_vuln_gate.py"
+          python3 -I -m unittest discover -s tests/api -p "test_case_assistant.py"
+          python3 -I -m unittest discover -s tests/api -p "test_api_director.py"
+          python3 -I -m unittest discover -s tests/unit -p "test_review_team.py"
           python3 -I -m unittest discover -s tests/unit -p "test_site.py"
           python3 -I -m unittest discover -s tests/unit -p "test_workstation_mode.py"
           python3 -I -m unittest discover -s tests/integration -p "test_engine_cloud.py"
@@ -529,6 +532,8 @@ jobs:
       - name: Install web dependencies
         working-directory: apps/web
         run: npm ci
+      - name: Verify PCAP and Autopsy handling
+        run: node --experimental-strip-types --test apps/web/e2e/interop.test.mjs
       - name: Typecheck
         working-directory: apps/web
         run: npm run typecheck
@@ -541,4 +546,4 @@ jobs:
           npm install --no-save playwright@1.63.0
           npx playwright install --with-deps chromium
       - name: End-to-end
-        run: scripts/e2e_web.sh
+        run: E2E_SYNTHETIC_REVIEW=1 scripts/e2e_web.sh

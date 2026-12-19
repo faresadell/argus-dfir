@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Bot, Boxes, ShieldCheck, Wrench } from "lucide-react";
 import { Async, Card, Empty, Notice, PageHeader, StatusBadge } from "@/components/ui";
@@ -20,6 +21,7 @@ function Specialists() {
             <Card key={a.id} title={<span className="row"><Bot size={15} /> {a.name}</span>} hint={<code>{a.id} v{a.version}</code>} actions={<StatusBadge value={a.status === "active" ? "available" : a.status} label={a.status} pulse={false} />}>
               <div className="stack-sm">
                 <p className="small muted">{a.description}</p>
+                <Link href={`/tools/${encodeURIComponent(a.id)}`}>Agent reference</Link>
                 <div className="pill-list">
                   {a.capabilities.map((c, i) => {
                     const name = String(c.name ?? c.capability ?? c.id ?? i);
@@ -43,27 +45,41 @@ function Specialists() {
 }
 
 function EngineTools() {
+  const agents = useApi<EngineAgent[]>("/engine/agents");
   const q = useApi<EngineTool[]>("/engine/tools");
-  const [only, setOnly] = useState<"all" | "available" | "unavailable">("all");
+  const [only, setOnly] = useState("all");
+  const [query, setQuery] = useState("");
   return (
     <Async q={q}>
       {(tools) => {
-        const rows = tools.filter((t) => only === "all" || (only === "available") === (t.availability === "available"));
+        const states = [...new Set(tools.map(t => t.availability))].sort();
+        const needle = query.trim().toLowerCase();
+        const rows = tools.filter(t => (only === "all" || only === t.availability) &&
+          [t.id, t.name, t.description, ...t.capabilities,
+            ...(agents.data ?? []).filter(a => a.permissions.includes("tool.invoke:" + t.id)).flatMap(a => [a.name,a.id])
+          ].some(field => field.toLowerCase().includes(needle)));
         return (
           <Card
             title="Engine tools"
             hint="Every tool call is authorised per task (deny by default) and recorded in the task's hash-chained events"
             flush
             actions={
-              <div className="seg">
-                {(["all", "available", "unavailable"] as const).map((k) => (
-                  <button key={k} aria-pressed={only === k} onClick={() => setOnly(k)}>
-                    {k}
-                  </button>
-                ))}
+              <div className="row">
+                <input type="search" aria-label="Search engine tools" className="input" placeholder="Tool, capability or agent"
+                  value={query} onChange={e=>setQuery(e.target.value)} />
+                <select aria-label="Tool availability" className="input" value={only} onChange={e=>setOnly(e.target.value)}>
+                  <option value="all">All states ({tools.length})</option>
+                  {states.map(k=><option key={k} value={k}>{k.replaceAll("_"," ")} ({tools.filter(t=>t.availability===k).length})</option>)}
+                </select>
               </div>
             }
           >
+            <svg aria-hidden="true" width="0" height="0" style={{position:"absolute"}}>
+              <defs><linearGradient id="tool-ready" x2="1" y2="1">
+                <stop stopColor="var(--ok)" /><stop offset="1" stopColor="#559cf9" />
+              </linearGradient></defs>
+            </svg>
+            {rows.length===0 && <p role="status">No tools match these filters.</p>}
             <div className="table-wrap">
               <table className="table">
                 <thead>
@@ -79,13 +95,16 @@ function EngineTools() {
                   {rows.map((t) => (
                     <tr key={t.id}>
                       <td style={{ maxWidth: 300 }}>
-                        <div style={{ fontWeight: 600 }}>{t.name}</div>
-                        <div className="small faint"><code>{t.id}</code> v{t.version}{t.intrusive && <span className="badge badge-warn" style={{ marginInlineStart: 6 }}>intrusive</span>}</div>
+                        <div className="row"><Wrench size={24} color={t.availability === "available" ? "url(#tool-ready)" : "var(--muted)"} /> <strong>{t.name}</strong></div>
+                        {agents.data?.filter(a => a.permissions.includes("tool.invoke:" + t.id)).map(a => (
+                          <div key={a.id} className="small">Authorized · <Link href={`/tools/${encodeURIComponent(a.id)}`}>{a.name}</Link></div>
+                        ))}
+                        <div className="small faint"><code>{t.id}</code> · adapter v{t.version}{t.intrusive && <span className="badge badge-warn" style={{ marginInlineStart: 6 }}>intrusive</span>}</div>
                         <div className="small muted">{t.description}</div>
                       </td>
                       <td>
                         <StatusBadge value={t.availability} pulse={false} />
-                        {t.availability !== "available" && <div className="small faint" style={{ maxWidth: 260 }}>{t.availability_detail}</div>}
+                        {t.availability_detail && <div className="small faint" style={{ maxWidth: 260 }}>{t.availability_detail}</div>}
                       </td>
                       <td className="small">{t.capabilities.map(capLabel).join(", ")}</td>
                       <td className="small muted" style={{ maxWidth: 240 }}>
@@ -120,7 +139,7 @@ function Analyzers() {
               <tr>
                 <th>Tool</th>
                 <th>State</th>
-                <th>Version</th>
+                <th>Reported version</th>
                 <th>Inputs</th>
                 <th>Sandbox</th>
                 <th>Licence</th>
@@ -135,7 +154,7 @@ function Analyzers() {
                     {t.reason && <div className="small faint">{t.reason}</div>}
                     <div className="small faint">{t.workers_reporting ?? 0} worker(s) reporting</div>
                   </td>
-                  <td className="small mono">{t.version || "—"}</td>
+                  <td className="small mono">{t.version || "Not reported"}</td>
                   <td className="small">{(t.kinds || []).join(", ")}</td>
                   <td className="small">{t.sandboxed ? <span className="row"><ShieldCheck size={13} color="var(--ok)" /> {t.backend}</span> : t.backend || "—"}</td>
                   <td className="small muted" style={{ maxWidth: 260 }}>{t.license_note}</td>

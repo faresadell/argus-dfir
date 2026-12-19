@@ -37,6 +37,22 @@ class Parse(unittest.TestCase):
         self.assertEqual((c["time"], c["time_text"], c["src_ip"], c["src_port"], c.get("priority")), (None, "03/01-10:17:00.000001", "fe80::1", None, None))
         self.assertEqual(p["unrecognised_lines"], 1)
 
+    def test_eve_strict_shape_time_and_payload_minimisation(self):
+        import json
+        event = dict(timestamp="2026-03-04T12:30:45.500000+0200", event_type="alert", proto="TCP",
+                     src_ip="2001:db8::4", dest_ip="2001:db8::5", payload="PRIVATE", dest_port=443,
+                     alert=dict(gid="1", signature_id="123", rev="2", severity="1", signature="Test"))
+        data = json.dumps(event).encode()
+        self.assertEqual(N.detect(data)[1], "netlog_suricata_eve")
+        row = N.parse(data)["events"][0]
+        self.assertEqual((row["signature_id"], row["time_zone"], row["dst_port"]), ("1:123:2", "offset", 443))
+        self.assertNotIn("PRIVATE", str(row))
+        for invalid in (dict(timestamp="unknown"), dict(dest_port=65536), dict(alert=[]), dict(src_ip="bad"),
+                        dict(alert={**event["alert"], "signature_id": True}), dict(event_type="flow")):
+            bad = json.dumps({**event, **invalid}).encode()
+            self.assertFalse(N.parse(bad)["events"])
+            self.assertIsNone(N.detect(bad))
+
     def test_ipv6_with_port_and_compressed(self):
         self.assertEqual(N._ids_addr("2001:df1:c200:c:0:0:0:35:60884"), ("2001:df1:c200:c::35", 60884))
         self.assertEqual(N._ids_addr("2001:db8::1"), ("2001:db8::1", None))

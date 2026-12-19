@@ -436,3 +436,76 @@ time, code, .mono, .hash { unicode-bidi: isolate; direction: ltr; }
 .lang-picker option { color: var(--text); background: var(--surface); }
 .login-panel { position: relative; }
 .login-lang { position: absolute; top: 18px; inset-inline-end: 18px; }
+
+.task-cube {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  margin: 6px;
+  transform-style: preserve-3d;
+  transform: rotateX(-24deg) rotateY(35deg);
+}
+.task-cube i {
+  position: absolute;
+  inset: 0;
+  border: 1px solid currentColor;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  transform: translateZ(8px);
+}
+.task-cube i:nth-child(2) { transform: rotateY(90deg) translateZ(8px); }
+.task-cube i:nth-child(3) { transform: rotateY(180deg) translateZ(8px); }
+.task-cube i:nth-child(4) { transform: rotateY(270deg) translateZ(8px); }
+.task-cube i:nth-child(5) { transform: rotateX(90deg) translateZ(8px); }
+.task-cube i:nth-child(6) { transform: rotateX(-90deg) translateZ(8px); }
+@media (prefers-reduced-motion: no-preference) {
+  .task-cube { animation: task-turn 5s linear infinite; }
+}
+@keyframes task-turn { to { transform: rotateX(-24deg) rotateY(395deg); } }
+
+.team-space {
+  display: block;
+  width: 100%;
+  max-height: 440px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  margin-block: 14px;
+}
+.team-space [role="button"] { cursor: pointer; }
+.team-space [role="button"]:focus-visible circle:first-of-type,
+.team-space [role="button"]:hover circle:first-of-type { stroke: var(--text); stroke-width: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .team-running { animation: team-beat 1.5s ease-in-out infinite; }
+}
+@keyframes team-beat { 50% { opacity: 0.5; transform: scale(1.45); } }
+
+.ops { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:16px; overflow:hidden; container-type:inline-size; }
+.ops header,.ops-detail { padding:14px 18px; gap:10px; display:flex; justify-content:space-between; flex-wrap:wrap; align-items:center; border-bottom:1px solid var(--border) }
+.ops-caption,.ops small { font-size:12px; color:var(--text-muted) }
+.ops-control,.ops-label,.ops-task { color:inherit; background:var(--surface-2); border:1px solid var(--border-strong); cursor:pointer; border-radius:9px; padding:7px 12px; font:inherit; font-size:13px }
+.ops-control { display:inline-flex; align-items:center }
+.ops button[aria-pressed=true],.ops button:hover { border-color:var(--accent); background:var(--accent-soft) }
+.ops-floor {position:relative; background:var(--surface); aspect-ratio:5/3;max-height:590px;max-width:984px;margin:auto}
+.ops canvas { display:block; width:100%;height:100% }
+.ops-label {position:absolute;transform:translate(-50%,-12%);display:grid;align-items:center;grid-template-columns:8px 1fr;gap:2px 7px;text-align:left;box-shadow:var(--shadow);font-weight:600;min-width:110px}
+.ops-label span {width:7px;height:7px;border-radius:50%}
+.ops small {display:block;font-weight:400;grid-column:2;font-size:11px;line-height:1.4}
+.ops-label small {text-transform:capitalize}
+.ops-detail {border-top:1px solid var(--border)}
+.ops-queue {overflow:auto;max-height:205px; padding:8px 16px 14px}
+.ops-task {width:100%;background:none;display:flex;justify-content:space-between;align-items:center;gap:6px;text-align:start;border-color:transparent;border-bottom-color:var(--border)}
+.ops[data-render=list] .ops-floor {aspect-ratio:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));padding:10px;gap:8px}
+.ops[data-render=list] canvas {display:none}
+.ops[data-render=list] .ops-label {position:static;transform:none}
+@container(max-width:640px){
+ .ops-label {font-size:11px;min-width:0;padding:3px 5px;gap:2px 4px}
+ .ops-label small {font-size:10px}
+ .ops header,.ops-detail,.ops-queue {padding:8px}
+ .ops .ops-floor {margin-bottom:20px}
+ .ops input[type=range] {width:80px}
+}
+@container(max-width:415px){
+ .ops-label {grid-template-columns:6px 1fr;transform:translate(-50%,-14%);font-size:10px}
+ .ops-label small {display:none}
+ .ops-label span {width:5px;height:5px}
+}

@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 
 class In(BaseModel):
@@ -245,6 +245,11 @@ class EvidenceOut(Out):
     uploaded_by: str
     uploaded_at: str
     state: Literal["available", "quarantined"]
+
+
+class EvidenceUploadOut(EvidenceOut):
+    triage_status: Optional[Literal["submitted", "unavailable", "refused"]] = None
+    triage_request_id: Optional[str] = None
 
 
 class IntegrityOut(Out):
@@ -651,6 +656,7 @@ class DirectorBudgetIn(In):
 
 
 class DirectorIn(In):
+    team_review: bool = Field(default=False, description="Include executive dispatch and read-only specialist proposals in the budget")
     evidence_ids: list[str] = Field(min_length=1, max_length=3, description="Evidence of THIS case (1..3)")
     goal: Optional[str] = Field(default=None, max_length=40, description="A goal id from GET /v1/engine/director/goals. If absent, `objective` is mapped to one by keyword rules")
     objective: Optional[str] = Field(default=None, max_length=300, description="The goal in a sentence; mapped to a goal by deterministic keyword rules (no model)")
@@ -659,6 +665,24 @@ class DirectorIn(In):
 
 
 REQUEST_MODELS.append(DirectorIn)
+
+
+class PreviewTaskOut(Out):
+    node: str
+    capability: str
+    depends_on: list[str]
+    agents: list[str]
+    timeout_s: float
+    attempts: int
+
+
+class DirectorPreviewOut(Out):
+    goal: str
+    title: str
+    rule: str
+    seconds: float
+    tasks: list[PreviewTaskOut]
+    unavailable: list[str]
 
 
 class DirectorGoalOut(Out):
@@ -677,6 +701,73 @@ class DirectorProgressOut(Out):
     counts: dict[str, int]
     skipped: list[str]
     failed: list[dict[str, Any]]
+
+
+class AiSettingsIn(In):
+    provider: Literal["none", "local", "xai", "openai", "anthropic"]
+    model: str = Field(default="", max_length=96)
+    api_key: Optional[SecretStr] = Field(default=None, repr=False)
+
+
+REQUEST_MODELS.append(AiSettingsIn)
+
+
+class AiSettingsOut(Out):
+    provider: str
+    model: str
+    key_configured: bool
+    encryption_available: bool
+
+
+class AssistantIn(In):
+    ai_team: bool = False
+    consent_provider: Literal["local", "xai", "openai", "anthropic"] = "local"
+    request_id: str = Field(default="", max_length=128)
+    view: Literal["hunts", "gaps", "all", "findings", "timeline", "observations", "correlations", "hypotheses"] = "all"
+    query: str = Field(default="", max_length=160)
+    consent_model: str = Field(default="", max_length=96)
+
+
+REQUEST_MODELS.append(AssistantIn)
+
+
+class AssistantHitOut(Out):
+    request_id: str
+    record_id: str
+    group: str
+    title: str
+    detail: str
+    severity: Optional[str]
+    agent: Optional[str]
+
+
+class GoalSuggestionOut(Out):
+    group: str
+    kind: Literal["ai_hypothesis"]
+    narrative: str
+    goal: str
+    title: str
+    request_id: str
+    record_id: str
+
+
+class AIReviewOut(Out):
+    role: str
+    name: str
+    suggestion: Optional[GoalSuggestionOut]
+
+
+class AssistantOut(Out):
+    ai_reviews: list[AIReviewOut]
+    matches: int
+    runs: int
+    older_requests: bool
+    hits: list[AssistantHitOut]
+    provider: str
+    model: str
+    local_model: str
+    model_status: Literal["off", "suggested", "unavailable"]
+    suggestion: Optional[GoalSuggestionOut]
 
 
 class AdviceOut(Out):

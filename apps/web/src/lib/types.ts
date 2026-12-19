@@ -238,6 +238,7 @@ export interface EngineRequest {
 }
 
 export interface InvestigationPlan {
+  director?: { goal_title: string; selection: { rule: string }; budget: { worst_case_serial_seconds: number } };
   evidence: { evidence_id: string; node_prefix: string; planned_capabilities: string[] }[];
   unplanned: { capability: string; reason: string }[];
   task_count: number;

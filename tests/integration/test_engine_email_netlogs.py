@@ -64,6 +64,20 @@ class EmailAndNetworkLogs(_td.Documents):
         self.assertIn("probed 25 ports on 10.0.0.5", f["netlog_port_scan"]["title"])
         self.assertFalse([e for e in rep["timeline"] if e["kind"].startswith("net.")])  # local time without a zone: nothing is placed
 
+    def test_eve_direct_and_forwarded_alerts(self):
+        import json
+        row = dict(timestamp="2025-11-28T13:00:00.000001+0300", event_type="alert", src_ip="203.0.113.10",
+                   dest_ip="10.0.0.8", proto="TCP", src_port=3000, dest_port=443, payload="SECRET-PACKET",
+                   alert=dict(gid=1, signature_id=123, rev=2, signature="Sensor test", severity=1))
+        forwarded = dict(agent={"id": "001"}, rule={"id": "86601"}, data=row)
+        for data in (row, forwarded):
+            ts, rep = self._go((json.dumps(data) + "\n").encode())
+            self.assertEqual(ts["e0.netlog"]["state"], "completed")
+            self.assertEqual(rules(rep), ["netlog_ids_alert"])
+            self.assertIn("1:123:2", rep["findings"][0]["title"])
+            self.assertNotIn("SECRET-PACKET", str(rep))
+            self.stop_worker()  # _go starts a new worker for each format. Stop this one before the next call.
+
     def test_ids_fast_alerts(self):
         def a(i, sid, msg, src, dst, pri):
             return f"03/01/2024-10:{i:02d}:00.000001 [**] [{sid}] {msg} [**] [Classification: Misc] [Priority: {pri}] {{TCP}} {src} -> {dst}"

@@ -159,6 +159,10 @@ def add_launcher(b: Path, target: str) -> None:
     shutil.copy2(ROOT / "deploy" / "workstation" / "ravnir_workstation.py", b / "bin" / "ravnir_workstation.py")
     osname = target.split("-")[0]
     shutil.copy2(ROOT / "deploy" / "workstation" / f"README-{osname}.txt", b / "README.txt")
+    guides = b / "docs"
+    guides.mkdir(exist_ok=True)
+    for name in ("QUICKSTART_AR.md", "ASSISTANT.md", "DIRECTOR.md", "WORKSTATION.md"):
+        shutil.copy2(ROOT / "docs" / name, guides / name)
     if osname == "windows":
         (b / "ravnir-workstation.cmd").write_text('@echo off\r\n"%~dp0python\\python.exe" -I "%~dp0bin\\ravnir_workstation.py" %*\r\n',
                                                  encoding="ascii", newline="")

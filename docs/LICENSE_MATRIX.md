@@ -91,6 +91,8 @@ npm packages). Same caveat as above: an engineering record, not legal advice.
 | reportlab | 5.1.3 | PDF reports | BSD (per its `license.txt`) | ALLOWED | |
 | Next.js | 16.5.0 | web console framework (bundled into the console image) | MIT | ALLOWED | |
 | React / React DOM | 19.3.1 | web console | MIT | ALLOWED | |
+| three | 0.187.0 | procedural operations room, locally bundled | MIT | ALLOWED | preserve apps/web/public/three-license.txt |
+| qrcode.react | 4.2.0 | local authenticator setup | ISC and MIT (Nayuki) | ALLOWED | preserve apps/web/public/qrcode-notices.txt |
 | lucide-react | 1.87.0 | icons in the console | ISC | ALLOWED | |
 | Base images `python:3.13-slim`, `node:22-alpine`, `postgres:16` | as pulled 2026-12-04 | container bases | Debian / Alpine packages under their own licences (GPL, LGPL, MIT and others) | ALLOWED-WITH-CONDITIONS | publishing derived images redistributes those packages; keep the base images' notices and provide sources on request. Not audited package by package |
 | Playwright | 1.63.0 | test only (end-to-end) | Apache-2.0 | ALLOWED | not shipped |

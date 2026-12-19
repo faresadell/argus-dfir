@@ -27,9 +27,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 MAX_LINES = 1_000_000
-SOURCES = ("zeek_dns", "zeek_http", "zeek_conn", "bind_query", "squid", "netfilter", "cisco_asa", "fortigate", "openvpn", "windows_firewall", "ids_fast")
+SOURCES = ("zeek_dns", "zeek_http", "zeek_conn", "bind_query", "squid", "netfilter", "cisco_asa", "fortigate", "openvpn", "windows_firewall", "ids_fast", "suricata_eve", "wazuh_suricata")
 CATEGORY = {"zeek_dns": "dns", "bind_query": "dns", "zeek_http": "proxy", "squid": "proxy", "zeek_conn": "firewall", "netfilter": "firewall",
-            "cisco_asa": "firewall", "fortigate": "firewall", "openvpn": "vpn", "windows_firewall": "firewall", "ids_fast": "ids"}
+            "cisco_asa": "firewall", "fortigate": "firewall", "openvpn": "vpn", "windows_firewall": "firewall", "ids_fast": "ids", "suricata_eve": "ids", "wazuh_suricata": "ids"}
 _MON = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
 
 # ---- time ---------------------------------------------------------------------------------------------------------------------------------
@@ -366,6 +366,51 @@ def _ids_time(ts: str) -> dict:
     return _none()                                               # MM/DD without a year (Snort default): kept as text only
 
 
+def _eve(record: dict, line: int) -> Optional[dict]:
+    """Suricata EVE alert, direct or nested in a Wazuh JSON alert. Ignore packet, payload and extra fields."""
+    source = "suricata_eve"
+    if isinstance(record.get("data"), dict) and isinstance(record.get("rule"), dict) and isinstance(record.get("agent"), dict):
+        record, source = record["data"], "wazuh_suricata"
+    alert = record.get("alert")
+    if record.get("event_type") != "alert" or not isinstance(alert, dict):
+        return None
+    stamp = record.get("timestamp")
+    if not isinstance(stamp, str) or not _T_ISO.fullmatch(stamp):
+        return None
+    tm, _ = lead_time(stamp)
+    if tm["t"] is None:
+        return None
+    def number(value, maximum):
+        if type(value) not in (int, str) or not re.fullmatch("[0-9]{1,10}", str(value)):
+            return None
+        n = int(value)
+        return n if n <= maximum else None
+
+    ids = [number(alert.get(k), 4294967295) for k in ("gid", "signature_id", "rev")]
+    priority = number(alert.get("severity"), 255)
+    if None in ids or not ids[1] or not priority:
+        return None
+    ips, ports = [], []
+    for side in ("src", "dest"):
+        addr = record.get(side + "_ip")
+        if not isinstance(addr, str) or "%" in addr or not _ip(addr):
+            return None
+        ips.append(_ip(addr))
+        value = record.get(side + "_port")
+        port = number(value, 65535)
+        if value is not None and port is None:
+            return None
+        ports.append(port)
+    msg, category, proto = alert.get("signature"), alert.get("category", ""), record.get("proto")
+    if not all(isinstance(s, str) and s.isprintable() for s in (msg, proto)) or not msg.strip() or not proto.strip():
+        return None
+    if not isinstance(category, str) or (category and not category.isprintable()):
+        return None
+    return _ev(source, line, tm, src_ip=ips[0], src_port=ports[0], dst_ip=ips[1], dst_port=ports[1],
+               proto=proto.lower()[:16], action="alert", detail=msg[:400], signature_id=":".join(map(str, ids)),
+               signature=msg[:400], classification=category[:200], priority=priority, time_text=stamp)
+
+
 def _ids(m, line: int) -> dict:
     src, sport = _ids_addr(m.group("src"))
     dst, dport = _ids_addr(m.group("dst"))
@@ -419,8 +464,10 @@ def detect(head: bytes) -> Optional[tuple]:
         for ln in lines[:20]:
             try:
                 rec = json.loads(ln)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
+            if isinstance(rec, dict) and (eve := _eve(rec, 1)):
+                return "network_log", "netlog_" + eve["source"], "Suricata EVE alert with signature, sensor time and flow endpoints"
             if isinstance(rec, dict) and "ts" in rec and "uid" in rec and _zeek_path(rec):
                 kinds.append(_zeek_path(rec))
         if kinds:
@@ -479,9 +526,11 @@ def parse(data: bytes) -> dict:
         elif ln[:1] == "{":
             try:
                 rec = json.loads(ln)
-            except ValueError:
+            except (ValueError, RecursionError):
                 rec = None
-            if isinstance(rec, dict) and "ts" in rec and _zeek_path(rec):
+            if isinstance(rec, dict) and (eve := _eve(rec, n)):
+                recognised, e = True, eve
+            elif isinstance(rec, dict) and "ts" in rec and _zeek_path(rec):
                 recognised = True
                 e = _zeek(_zeek_path(rec), rec, n)
         else:

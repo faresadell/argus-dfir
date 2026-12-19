@@ -28,12 +28,9 @@ def clean(v: Any, n: int = 600) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def build_report(*, case: dict, evidence: list, request: dict, tasks: list, consolidated: dict, tools: list, generated_at: str, reviews: Optional[dict] = None,
-                 ai_agents: tuple = ()) -> dict:
-    """`tools`: [{id, version, availability, availability_detail}] of the registry as it is NOW (reported separately from what ran)."""
-    cons = consolidated or {}
+def task_coverage(evidence_ids, tasks):
     classes: dict = {}
-    cover: dict = {e["id"]: [] for e in evidence}
+    cover: dict = {ev: [] for ev in evidence_ids}
     ran: dict = {}
     prov_by_node: dict = {}
     for t in tasks:
@@ -47,6 +44,19 @@ def build_report(*, case: dict, evidence: list, request: dict, tasks: list, cons
         if ev in cover:
             why = t["error_message"] if t["state"] != "completed" else ""
             cover[ev].append({"node": t["node"], "capability": t["capability"], "state": t["state"], "reason": clean(t["error_code"] or "") + (": " + clean(why, 200) if why else "")})
+    return classes, cover, ran, prov_by_node
+
+
+def build_report(*, case: dict, evidence: list, request: dict, tasks: list, consolidated: dict, tools: list, generated_at: str, reviews: Optional[dict] = None,
+                 ai_agents: tuple = ()) -> dict:
+    """`tools`: [{id, version, availability, availability_detail}] of the registry as it is NOW (reported separately from what ran)."""
+    cons = consolidated or {}
+    classes, cover, ran, prov_by_node = task_coverage([e["id"] for e in evidence], tasks)
+    run = cons.get("correlation_run") or {}
+    if (run.get("task_id") == f"{request['id']}:correlate" and run.get("node") == "correlate"
+            and run.get("agent") == run.get("tool") == "engine.correlation" and run.get("version")):
+        prov_by_node["correlate"] = [run]
+        ran[(run["tool"], run["version"])] = True
     ev_rows = [{"evidence_id": e["id"], "filename": clean(e["original_filename"], 200), "size_bytes": e["size_bytes"], "sha256": e["sha256"], "sha1": e.get("sha1", ""), "md5": e.get("md5", ""),
                 "uploaded_by": e["uploaded_by"], "uploaded_at": e["uploaded_at"], "state": e["state"],
                 "classification": classes.get(e["id"], {}).get("evidence_type", "not classified"), "signature": classes.get(e["id"], {}).get("signature", ""),

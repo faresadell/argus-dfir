@@ -41,6 +41,8 @@ rate limited per endpoint (`ARGUS_RATE_AGENT_PER_MIN`, default 600).
 | GET | `/v1/auth/oidc/config` | none | Whether single sign-on is configured, and the provider's display name | - |
 | POST | `/v1/auth/oidc/start` | none | Start an OpenID Connect sign-in; returns the provider URL to open | rate:login |
 | POST | `/v1/auth/oidc/callback` | none | Finish an OpenID Connect sign-in with the provider's code and state | rate:login |
+| GET | `/v1/admin/ai` | Bearer | Admin reads provider and configured status. No key returned | - |
+| POST | `/v1/admin/ai` | Bearer | Admin replaces or disables provider settings. A hosted key is write-only | - |
 | GET | `/v1/license` | Bearer | Licence state, plan, entitlements and usage (verified offline; never phones home) | - |
 | POST | `/v1/license` | Bearer | Install a vendor-signed licence (admin); the signature is verified before it is recorded | - |
 | GET | `/v1/export/status` | Bearer | Whether signed case export is configured, and the signing key's fingerprint | - |
@@ -121,7 +123,7 @@ rate limited per endpoint (`ARGUS_RATE_AGENT_PER_MIN`, default 600).
 | GET | `/v1/cases/{case_id}/members` | Bearer | List case members | - |
 | POST | `/v1/cases/{case_id}/members` | Bearer | Grant case access (creator or admin) | rate:sensitive |
 | DELETE | `/v1/cases/{case_id}/members/{subject_id}` | Bearer | Revoke case access (creator or admin) | rate:sensitive |
-| POST | `/v1/cases/{case_id}/evidence` | Bearer | Ingest evidence: raw bytes as application/octet-stream (streamed, size-capped, hashed) | rate:sensitive, pre-check before body, octet-stream upload |
+| POST | `/v1/cases/{case_id}/evidence` | Bearer | Ingest evidence as application/octet-stream. Optional triage=full requires ENGINE_SUBMIT and adds triage_status and triage_request_id to the 201 response. Check status separately from acquisition | rate:sensitive, pre-check before body, octet-stream upload |
 | GET | `/v1/cases/{case_id}/evidence` | Bearer | List evidence of a case | - |
 | GET | `/v1/evidence/{evidence_id}` | Bearer | Evidence metadata and hashes | - |
 | POST | `/v1/evidence/{evidence_id}/verify` | Bearer | Re-hash the stored evidence and record the result (quarantines on mismatch) | rate:sensitive |
@@ -160,6 +162,8 @@ rate limited per endpoint (`ARGUS_RATE_AGENT_PER_MIN`, default 600).
 | POST | `/v1/cases/{case_id}/engine/requests` | Bearer | Submit an investigation request (task graph); recorded only, executed by the engine runner | rate:sensitive, pre-check before body |
 | POST | `/v1/cases/{case_id}/engine/investigations` | Bearer | Submit ONE investigation for 1..3 evidence items: the engine plans verify -> classify -> PDF triage / disk partition pipeline by type; returns the recorded request plus `plan` (planned and unplanned capabilities with reasons) | rate:sensitive, pre-check before body |
 | GET | `/v1/engine/director/goals` | Bearer | Goals the rule-based Director can plan (no model is used) | |
+| POST | `/v1/cases/{case_id}/engine/assistant` | Bearer | Search ten recent requests or a single case request by request_id. Use view=gaps for manager coverage or view=hunts without request_id for case hunts. The case creator can supply consent_provider and consent_model. Optional ai_team=true requests up to three model calls and returns ai_reviews. See docs/ASSISTANT.md | |
+| POST | `/v1/cases/{case_id}/engine/director/preview` | Bearer | Validate goal, limits, evidence scope and task permissions without queuing. Same input as director, including optional team_review (six additional tasks) | |
 | POST | `/v1/cases/{case_id}/engine/director` | Bearer | State a goal (an id, or a sentence mapped to one by keyword rules) and submit the budgeted task graph the Director plans: only the capabilities the goal needs, task and time budgets, refused (not truncated) when over budget; returns the recorded request plus `plan` with a `director` block | rate:sensitive, pre-check before body |
 | GET | `/v1/engine/requests/{request_id}/progress` | Bearer | How far a request has got: counts per state, skipped branches (not failures), failures, percent | |
 | GET | `/v1/engine/requests/{request_id}/verification` | Bearer | The Verifier's record for a finished request: every finding checked for evidence, hash, run, tool, rule and rating (problems block the report) | |

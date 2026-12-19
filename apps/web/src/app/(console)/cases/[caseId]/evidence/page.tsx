@@ -1,7 +1,9 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useRef, useState, type DragEvent, type FormEvent } from "react";
+import {inspectExport} from "@/lib/autopsy";
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { FileUp, HardDrive, ShieldCheck, Upload, X } from "lucide-react";
 import { useCase } from "@/components/case-context";
 import { Async, Card, Empty, Hash, Notice, StatusBadge, Time, errText, useToast } from "@/components/ui";
@@ -11,18 +13,32 @@ import { actor, bytes, evidenceTypeLabel } from "@/lib/format";
 import { useMe } from "@/lib/session";
 import type { EngineRequest, Evidence } from "@/lib/types";
 
-function UploadPanel({ onDone }: { onDone: () => void }) {
-  const { caseId } = useCase();
+function UploadPanel({ onDone, onSaved }: { onDone: () => void; onSaved: () => void }) {
+  const { caseId, requests, evidence } = useCase();
+  const router = useRouter();
+  const [auto, setAuto] = useState(false);
   const toast = useToast();
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [source, setSource] = useState("");
+  const [exportType, setExportType] = useState("");
+  const [check, setCheck] = useState("");
+  useEffect(() => {
+    let current = true;
+    setCheck("");
+    if (file && exportType) void inspectExport(file, exportType).then(summary => {
+      if (current) setCheck(summary);
+    });
+    return () => { current = false; };
+  }, [file, exportType]);
   const [declared, setDeclared] = useState("");
   const [progress, setProgress] = useState<number | null>(null);
   const [over, setOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<(() => void) | null>(null);
 
+  const note = exportType ? `Autopsy ${exportType} export | ${source.trim()}` : source.trim();
+  const invalidSource = note.length > 1000 || (!!exportType && !source.trim());
   const sha = declared.trim().toLowerCase();
   const shaInvalid = sha !== "" && !/^[0-9a-f]{64}$/.test(sha);
 
@@ -35,21 +51,31 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!file || shaInvalid) return;
+    if (!file || shaInvalid || invalidSource) return;
     setError(null);
     setProgress(0);
-    const up = uploadEvidence(caseId, file, { source_description: source.trim() || undefined, declared_sha256: sha || undefined }, setProgress);
+    const up = uploadEvidence(caseId, file, { triage: auto ? "full" : undefined, source_description: note || undefined, declared_sha256: sha || undefined }, setProgress);
     abortRef.current = up.abort;
     try {
-      const ev = (await up.promise) as Evidence;
+      const ev = (await up.promise) as Evidence & {triage_request_id?: string; triage_status?: string};
       toast("ok", `${ev.original_filename} ingested · SHA-256 ${ev.sha256.slice(0, 12)}…`);
       setFile(null);
       setSource("");
       setDeclared("");
+      setExportType("");
       if (input.current) input.current.value = "";
-      onDone();
+      if (auto) {
+        if (ev.triage_status === "submitted" && ev.triage_request_id) {
+          evidence.reload();
+          requests.reload();
+          router.push(`/cases/${caseId}/investigations/${ev.triage_request_id}`);
+        } else {
+          onSaved();
+          setError("Evidence saved. Triage was not confirmed. Check Investigations before retrying analysis.");
+        }
+      } else onDone();
     } catch (err) {
-      setError(errText(err));
+      setError((auto ? "Check Evidence and Investigations before retrying. " : "") + errText(err));
     } finally {
       setProgress(null);
       abortRef.current = null;
@@ -99,8 +125,16 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
         </div>
         <div className="grid grid-2">
           <div className="field">
-            <label htmlFor="ev-source">Source / acquisition note</label>
-            <input id="ev-source" className="input" value={source} maxLength={1000} onChange={(e) => setSource(e.target.value)} placeholder="e.g. srv01 /var/log/auth.log, imaged by J. Doe" />
+            <label htmlFor="ev-origin">Evidence origin</label>
+            <select id="ev-origin" className="input" disabled={progress !== null} value={exportType} onChange={e => setExportType(e.target.value)}>
+              <option value="">Standard upload</option>
+              <option value="CSV">Autopsy CSV export</option>
+              <option value="body file">Autopsy body file export</option>
+            </select>
+            {exportType && <p className="help">Stored as a new hashed evidence item. Enter the source case and export details. Rows are not imported as findings.</p>}
+            {file && exportType && <p role="status" className="help">{check || "Checking structure…"} Advisory only. Original bytes are preserved.</p>}
+            <label htmlFor="ev-source">Source / acquisition note{exportType && " (required)"}</label>
+            <input id="ev-source" required={!!exportType} className="input" value={source} maxLength={1000} onChange={(e) => setSource(e.target.value)} placeholder="e.g. srv01 /var/log/auth.log, imaged by J. Doe" />
           </div>
           <div className="field">
             <label htmlFor="ev-sha">Declared SHA-256 (optional)</label>
@@ -108,10 +142,11 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
             <span className="help">If given, Ravnir refuses the upload unless the computed hash matches.</span>
           </div>
         </div>
+        <label className="checkbox"><input type="checkbox" checked={auto} disabled={progress !== null} onChange={e=>setAuto(e.target.checked)} />Start full triage after upload with executive review (fixed rules)</label>
         {progress !== null && (
           <div className="stack-sm">
             <div className="row-between small">
-              <span>{progress < 1 ? "Uploading…" : "Hashing and storing on the server…"}</span>
+              <span>{progress < 1 ? "Uploading…" : auto ? "Verifying evidence and submitting triage…" : "Hashing and storing on the server…"}</span>
               <span className="muted">{Math.round(progress * 100)}%</span>
             </div>
             <div className="progress">
@@ -119,12 +154,13 @@ function UploadPanel({ onDone }: { onDone: () => void }) {
             </div>
           </div>
         )}
+        {note.length > 1000 && <Notice tone="warn">Shorten the acquisition note by {note.length - 1000} characters.</Notice>}
         {error && <Notice tone="danger">{error}</Notice>}
         <div className="row">
-          <button className="btn btn-primary" disabled={!file || shaInvalid || progress !== null}>
+          <button className="btn btn-primary" disabled={!file || shaInvalid || invalidSource || progress !== null}>
             <ShieldCheck size={15} /> Ingest evidence
           </button>
-          {progress !== null && (
+          {progress !== null && progress < 1 && (
             <button type="button" className="btn" onClick={() => abortRef.current?.()}>
               Cancel upload
             </button>
@@ -151,7 +187,7 @@ export default function EvidencePage() {
           <Upload size={15} /> {showUpload ? "Hide upload" : "Add evidence"}
         </button>
       </div>
-      {(showUpload || evidence.data?.length === 0) && <UploadPanel onDone={() => { evidence.reload(); setShowUpload(false); }} />}
+      {(showUpload || evidence.data?.length === 0) && <UploadPanel onSaved={() => { setShowUpload(true); evidence.reload(); }} onDone={() => { evidence.reload(); setShowUpload(false); }} />}
       <Card title="Evidence inventory" flush hint={latestDone ? "Content type from the latest completed investigation (classified by signature, never by file extension)" : "Run an investigation to classify items by content"}>
         <Async q={evidence}>
           {(items) =>

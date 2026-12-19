@@ -117,6 +117,12 @@ export function explainError(code: string | null | undefined, message?: string |
 }
 
 export const CAPABILITY_LABEL: Record<string, string> = {
+  "review.dispatch": "Assign specialists",
+  "review.brief": "Consolidate proposals",
+  "review.intel": "Check indicator eligibility",
+  "review.hunting": "Review hunt candidates",
+  "review.incident": "Select response playbooks",
+  "review.endpoint": "Review collection profiles",
   "evidence.verify_integrity": "Integrity verification",
   "evidence.describe": "Evidence description",
   "evidence.classify": "Content classification",

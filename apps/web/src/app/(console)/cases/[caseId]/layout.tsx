@@ -45,6 +45,7 @@ export default function CaseLayout({ children }: { children: ReactNode }) {
           { href: base, label: t("case.tabs.overview"), active: tab("") },
           { href: `${base}/evidence`, label: t("case.tabs.evidence"), active: tab("evidence"), count: evidence.data?.length },
           { href: `${base}/investigations`, label: t("case.tabs.investigations"), active: tab("investigations"), count: running ? `${running} running` : requests.data?.length },
+          { href: `${base}/assistant`, label: "Assistant", active: tab("assistant") },
           { href: `${base}/findings`, label: t("case.tabs.findings"), active: tab("findings") },
           { href: `${base}/timeline`, label: t("case.tabs.timeline"), active: tab("timeline") },
           { href: `${base}/correlation`, label: t("case.tabs.correlation"), active: tab("correlation") },

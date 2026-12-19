@@ -1,5 +1,6 @@
 "use client";
 
+import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
 import { ShieldCheck, ShieldOff, Smartphone } from "lucide-react";
 import { Card, Notice, StatusBadge, errText } from "@/components/ui";
@@ -96,9 +97,11 @@ export function MfaCard() {
         {enrol && (
           <form className="stack" onSubmit={(e) => { e.preventDefault(); activate(); }}>
             <p className="muted">
-              In your authenticator app, add an account with this key (time-based, 6 digits, 30 seconds). On a phone you can open the link
-              instead. The key is shown only now.
+              Scan this code with your authenticator or enter the key manually (time-based, 6 digits, 30 seconds).
+              The code is generated on this device. Keep both the code and key private.
             </p>
+            <QRCodeSVG role="img" aria-label="Authenticator setup QR code" value={enrol.otpauth_uri}
+              size={256} marginSize={4} level="M" style={{maxWidth:"100%",height:"auto"}} />
             <code className="code-block" aria-label="Authenticator key" style={{ fontSize: 15, letterSpacing: 1 }}>{group(enrol.secret)}</code>
             <a className="small" href={enrol.otpauth_uri}>Open in authenticator app</a>
             <div className="field">

@@ -262,9 +262,14 @@ def correlate(cons: dict) -> list:
     return [{**c, "correlation_id": k} for k, c in sorted(uniq.items())]
 
 
-def apply_correlations(cons: dict) -> dict:
+def apply_correlations(cons: dict, *, request_id: str = "") -> dict:
     """Adds `correlations` (each with its explanation and members) and one evidence-linked finding per correlation whose members all carry evidence."""
     cors = correlate(cons)
+    # One in-process consolidation pass per terminal request. Persist its identity at execution.
+    source = dict(SOURCE)
+    if request_id and cors:
+        source["task_id"] = f"{request_id}:correlate"
+        cons["correlation_run"] = {**source, "tool": "engine.correlation", "version": "1"}
     out, have = [], {f["item_id"] for f in cons["findings"]}
     for c in cors:
         items = c.pop("items")
@@ -280,6 +285,6 @@ def apply_correlations(cons: dict) -> dict:
             if fid not in have:
                 cons["findings"].append({"kind": "finding", "item_id": fid, "title": c["title"], "detail": c["explanation"] + " Not established: " + c["not_established"],
                                          "severity": c["severity"], "confidence": c["confidence"], "basis": basis,
-                                         "data": {"rule": c["rule"], "correlation_id": c["correlation_id"], "members": c["members"]}, "source": dict(SOURCE)})
+                                         "data": {"rule": c["rule"], "correlation_id": c["correlation_id"], "members": c["members"]}, "source": dict(source)})
     cons["correlations"] = out
     return cons

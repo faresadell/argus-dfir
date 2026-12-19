@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-latest]
     defaults:
       run:
         shell: bash
@@ -66,7 +66,7 @@ jobs:
           python scripts/workstation_smoke.py "$(ls dist/workstation/*.zip dist/workstation/*.tar.gz 2>/dev/null | head -1)"
       - uses: actions/upload-artifact@v4
         with:
-          name: ravnir-workstation-${{ runner.os }}-unsigned-preview
+          name: ravnir-workstation-${{ runner.os }}-${{ runner.arch }}-unsigned-preview
           path: |
             dist/workstation/*.zip
             dist/workstation/*.tar.gz

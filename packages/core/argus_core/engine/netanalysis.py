@@ -71,14 +71,14 @@ def register_netanalysis_tools(tools: ToolRegistry, svc: Any) -> None:
         v = tshark_version()
         return (AVAILABLE, f"tshark {v}") if v else (UNAVAILABLE, "tshark binary not found or not runnable")
 
-    tools.register(ToolSpec("tshark.dissect", "TShark protocol dissection (fixed arguments)", "1.0.0",
-                            "Runs the real tshark binary with a fixed field list over a private copy of the capture, bounded and without a shell; returns protocol chains, talkers, DNS names, HTTP hosts and TLS SNI.",
+    tools.register(ToolSpec("tshark.dissect", "TShark protocol dissection (fixed arguments)", "1.1.0",
+                            "Runs the real tshark binary with a fixed field list over a private copy of the capture, bounded and without a shell; returns protocol chains, talkers, DNS names, HTTP hosts, TLS SNI and SMB protocol counts.",
                             _IN, OUT, frozenset({"network.pcap.dissect"}), _guard(dissect), permissions=frozenset({"evidence.open_for_analysis"}), evidence_params=("evidence_id",), timeout_s=150,
                             availability=state, restrictions={"reads_content": True, "network": "none", "shell": False, "execution": "bounded subprocess", "max_bytes": MAX_CAPTURE}))
 
 
 class TsharkAgent(Agent):
-    spec = AgentSpec("network.tshark.agent", "TShark Agent", "1.0.0", "Dissects a capture with the real tshark binary (when installed): protocol chains, talkers, DNS/HTTP/TLS names; header-level, no payload extraction.",
+    spec = AgentSpec("network.tshark.agent", "TShark Agent", "1.1.0", "Dissects a capture with the real tshark binary (when installed): protocol chains, talkers, DNS/HTTP/TLS names and SMB protocol counts; header-level, no payload extraction.",
                      (CapabilitySpec("network.pcap.dissect", "Protocol-level dissection of a capture by tshark", _IN, SUM_OUT, timeout_s=300),),
                      frozenset({"tool.invoke:tshark.dissect", "evidence.open_for_analysis"}))
 
@@ -101,9 +101,14 @@ class TsharkAgent(Agent):
                       data={"protocol_chains": dict(list(d["protocol_chains"].items())[:20]), "isolation": out["isolation"], "first_ts": d["first_ts"], "last_ts": d["last_ts"]})
         for t in d["talkers"][:10]:
             r.observation(f"{t['src']} -> {t['dst']}: {t['packets']} packet(s)", basis=[ref], data={"artifact": "tshark_talker", **t})
-        for kind, key in (("DNS name", "dns_names"), ("HTTP host", "http_hosts"), ("TLS SNI", "tls_sni")):
+        for kind, key in (("DNS name", "dns_names"), ("HTTP host", "http_hosts"), ("TLS SNI", "tls_sni"), ("SMB protocol", "smb_protocols")):
             for name, n in list(d[key].items())[:20]:
-                r.observation(f"{kind} {name} seen in {n} packet(s)", basis=[ref], data={"artifact": f"tshark_{key}", "name": name, "packets": n})
+                frame = d["first_frames"].get(key, {}).get(name)
+                basis = EvidenceRef(ev, out["evidence_sha256"], f"frame {frame}") if frame else ref
+                data = {"artifact": f"tshark_{key}", "name": name, "packets": n}
+                if frame:
+                    data.update(first_frame=frame, display_filter=f"frame.number == {frame}")
+                r.observation(f"{kind} {name} seen in {n} packet(s)", basis=[basis], data=data)
         if d["malformed_rows"]:
             r.warnings.append(f"{d['malformed_rows']} tshark output row(s) did not match the expected columns and were ignored")
         r.warnings.append("NOT examined: encrypted content, stream reassembly contents, files carved from traffic; names come from tshark's dissectors (version-dependent)")
