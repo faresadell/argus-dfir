@@ -1048,7 +1048,9 @@ from examiners, and response tasks need approval and verification by a second pe
 <section class="band" aria-labelledby="vr-h"><div class="wrap">
 <div class="story"><div class="story-copy"><span class="bar-accent" aria-hidden="true"></span><h2 id="vr-h">Reporting a vulnerability</h2>
 <p>{report} Please do not include real case evidence in reports.</p><a class="btn pill" href="limits.html">See what is still limited {icon("arrow", "arr")}</a></div>
-<figure class="story-shot tilt"><img src="assets/media/tour/03-integrity.jpg" alt="Integrity check: real screen from {p}, synthetic evidence" loading="lazy" width="1440" height="900">{caption("03-integrity.jpg")}</figure></div>
+<div class="vr-card"><h3>What to include</h3><ul class="feat">
+<li>{icon("check")}The Ravnir version and your operating system.</li><li>{icon("check")}The steps that show the problem, on test data.</li>
+<li>{icon("check")}What you expected and what happened instead.</li></ul></div></div>
 </div></section>
 </div>"""
 

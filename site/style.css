@@ -997,3 +997,31 @@ html.js .plans .plan:nth-child(5){animation-delay:.32s}
 /* captions: what the screen above shows */
 .pshot figcaption,.story-shot figcaption{padding:.8rem 1.1rem;font-size:.9rem;line-height:1.5;color:var(--ink-2);background:rgba(5,8,22,.78);border-top:1px solid rgba(255,177,59,.18)}
 .pshot figcaption b,.story-shot figcaption b{color:#fff}
+
+/* desktop: a modest tail under each page */
+.page{padding-bottom:3rem}
+/* ---- Rhythm: no dead space between sections (the phone rule above loses to `.page .band`, so it is restated here) ---- */
+.page.product .cta,.page.product+.cta{margin-top:3rem}
+.page.product .wrap>section:last-child{padding-bottom:3rem}
+@media (max-width:760px){
+  .page .band,.band{padding:2.6rem 0}
+  .pagehead{padding:7rem 0 2.2rem}
+  .phero{padding:2.6rem 0 2rem}
+  .cta{padding:3.4rem 0}
+  .page.product .cta,.page.product+.cta{margin-top:2rem}
+  .page.product .wrap>section:last-child{padding-bottom:2rem}
+  .pintro,.psec,.pfeats{padding-top:2.6rem}
+  .sec-head{margin-bottom:1.6rem}
+  footer{padding:2.2rem 0 2rem}
+  .page.product .cta,.page.product+.cta{margin-top:0}
+  .page.product .wrap>section:last-child,.page>.band:last-child,.page>section:last-child{padding-bottom:1.4rem}
+  .pagehead+.page>.band:first-child,.pagehead~.page>.band:first-child{padding-top:1.6rem}
+  .page{padding-top:1.4rem;padding-bottom:1.2rem}
+  .subnav+.pagehead{padding-top:2.6rem}
+  .points.stack>div{grid-template-columns:1fr}
+  .points.stack .ico{grid-row:auto;margin:0 0 .4rem}
+  .points.stack .ico .r3d{width:4.2rem;height:4.2rem;margin:0}
+}
+.vr-card{align-self:center;padding:1.6rem 1.8rem;border-radius:18px;border:1px solid rgba(255,177,59,.25);background:#0b1236;
+  box-shadow:0 0 60px -20px rgba(255,107,53,.45)}
+.vr-card h3{color:#fff;margin:0 0 1rem}
