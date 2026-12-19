@@ -26,7 +26,7 @@ written). The first start on the server is the first real test.
    chmod 600 secrets/portal/* secrets/billing/*
    sudo chown -R 10002:10002 secrets/portal && sudo chown -R 10003:10003 secrets/billing
    ```
-6. **Settings**: `cp portal.env.example portal.env`, `cp billing.env.example billing.env`, edit them (SMTP host and user). Create `.env`
+6. **Settings**: `cp portal.env.example portal.env`, `cp billing.env.example billing.env`, edit them. Email: create a free Resend account, verify `ravnir.org` there (it gives you DNS records to add), create an API key and save it as `secrets/portal/resend.key` (chmod 600, owner 10002). Never paste the key anywhere else. Create `.env`
    with `RAVNIR_DOMAIN=ravnir.org`.
 7. **Start**: `docker compose up -d --build`, then `docker compose logs -f`. The portal and billing refuse to start on any unsafe
    setting and say why.

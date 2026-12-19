@@ -74,8 +74,9 @@ keeps a SQLite database.
    `packages/core/argus_core/license_keys.txt` of the release build; `python -m argus_portal trial-public-key` prints it. Until a
    release carries that line, installed copies reject the portal's trial licences.
 2. **MFA key**: `python3 -c "import os; print(os.urandom(32).hex())" > mfa.key && chmod 600 mfa.key`.
-3. **Email**: an SMTP account at a sending provider (Resend, Postmark, Amazon SES, Mailgun and others). Put the password or API key
-   in a 0600 file. The sending domain needs SPF, DKIM and DMARC records, or the activation emails will land in spam.
+3. **Email**: **Resend** over its HTTPS API (`ARGUS_PORTAL_MAIL=resend`, key in a 0600 file named by `ARGUS_PORTAL_RESEND_KEY_FILE`), or any SMTP
+   provider (Postmark, Amazon SES, Mailgun...) with `ARGUS_PORTAL_MAIL=smtp`. Messages use one branded template (`emails.py`) with a plain-text
+   twin, no remote images and no tracking. The sending domain needs SPF, DKIM and DMARC records, or the activation emails will land in spam.
 4. **Configuration**, all in the environment (full list in `config.py`):
 
    ```sh

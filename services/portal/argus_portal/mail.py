@@ -1,16 +1,20 @@
 """Outgoing email. Two transports:
 
 - OutboxMailer writes each message as an .eml file into a directory (development, tests, and a manual fallback);
-- SmtpMailer sends through any SMTP provider (Resend, Postmark, Amazon SES, Mailgun, Google Workspace...) over TLS.
+- SmtpMailer sends through any SMTP provider (Postmark, Amazon SES, Mailgun, Google Workspace...) over TLS;
+- ResendMailer sends through Resend's HTTPS API (https://api.resend.com/emails) with an API key kept in an owner-only file.
 
 Links in messages carry single-use tokens; the token is never logged."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 import smtplib
 import ssl
 import time
+import urllib.error
+import urllib.request
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
@@ -63,3 +67,34 @@ class SmtpMailer:
             except smtplib.SMTPException:
                 pass
         log.info("mail to %s sent (%s)", msg["To"], msg["Subject"])
+
+
+class MailError(Exception):
+    pass
+
+
+class ResendMailer:
+    """Resend HTTPS API. The key goes only in the Authorization header; it is never logged and never part of an error message."""
+    URL = "https://api.resend.com/emails"
+
+    def __init__(self, api_key: str, *, timeout: float = 20, url: str = URL) -> None:
+        if not api_key.startswith("re_"):
+            raise ValueError("a Resend API key starts with re_")
+        self._key, self.timeout, self.url = api_key, timeout, url
+
+    def send(self, msg: EmailMessage) -> None:
+        text = msg.get_body(("plain",))
+        html = msg.get_body(("html",))
+        payload = {"from": msg["From"], "to": [msg["To"]], "subject": msg["Subject"],
+                   "text": text.get_content() if text else "", "html": html.get_content() if html else ""}
+        req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), method="POST",
+                                     headers={"Authorization": f"Bearer {self._key}", "Content-Type": "application/json",
+                                              "User-Agent": "ravnir-portal/1"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:      # noqa: S310 - fixed https URL
+                r.read(65536)
+        except urllib.error.HTTPError as ex:
+            raise MailError(f"Resend answered HTTP {ex.code}") from None
+        except (urllib.error.URLError, OSError) as ex:
+            raise MailError(f"Resend could not be reached: {type(ex).__name__}") from None
+        log.info("mail to %s sent through Resend (%s)", msg["To"], msg["Subject"])

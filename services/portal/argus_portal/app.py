@@ -33,6 +33,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from . import views as V
+from . import emails as EM
 from .mail import build_message
 from . import checkout as CK
 from .store import Store, iso
@@ -151,26 +152,16 @@ def create_app(p: Portal) -> Starlette:
         except Exception as ex:  # noqa: BLE001 - the user sees a neutral page either way; the operator sees the failure
             log.error("mail to %s failed: %s", to, type(ex).__name__)
 
-    def mail_link(kind: str, email: str, token: str) -> None:
+    def mail_link(kind: str, email: str, token: str, name: str = "") -> None:
         if kind == "verify":
-            url = f"{p.base_url}/verify?token={token}"
-            send(email, "Activate your Ravnir account",
-                 f"Welcome to Ravnir.\n\nActivate your account (the link works once and expires in 24 hours):\n{url}\n\n"
-                 "If you did not create this account, ignore this email.",
-                 f'<p>Welcome to Ravnir.</p><p><a href="{url}">Activate your account</a></p>'
-                 "<p>The link works once and expires in 24 hours. If you did not create this account, ignore this email.</p>")
+            m = EM.verify(f"{p.base_url}/verify?token={token}", name)
         elif kind == "reset":
-            url = f"{p.base_url}/reset?token={token}"
-            send(email, "Reset your Ravnir password",
-                 f"Choose a new password (the link works once and expires in 1 hour):\n{url}\n\nIf you did not ask for this, ignore this email.",
-                 f'<p><a href="{url}">Choose a new password</a></p><p>The link works once and expires in 1 hour. '
-                 "If you did not ask for this, ignore this email.</p>")
+            m = EM.reset(f"{p.base_url}/reset?token={token}")
         elif kind == "exists":
-            send(email, "You already have a Ravnir account",
-                 f"Someone (probably you) tried to create a Ravnir account with this address, which already has one.\n"
-                 f"Sign in: {p.base_url}/login\nForgot your password? {p.base_url}/forgot",
-                 f'<p>Someone (probably you) tried to create a Ravnir account with this address, which already has one.</p>'
-                 f'<p><a href="{p.base_url}/login">Sign in</a> or <a href="{p.base_url}/forgot">reset your password</a>.</p>')
+            m = EM.exists(f"{p.base_url}/login", f"{p.base_url}/forgot")
+        else:
+            return
+        send(email, m["subject"], m["text"], m["html"])
 
     def start_session(account: dict, request: Request, to: str = "/portal") -> Response:
         tok, _ = S.create_session(account["id"], ADMIN_SESSION_TTL if account["role"] == "admin" else SESSION_TTL)
@@ -246,7 +237,7 @@ def create_app(p: Portal) -> Starlette:
                                    marketing=form["marketing"])
             S.audit(email, "sign_up", aid, f'{form["company"]}, {form["country"]}', _ip(request))
             tok = S.issue_email_token(aid, "verify", VERIFY_TTL)
-            await run_in_threadpool(mail_link, "verify", email, tok)
+            await run_in_threadpool(mail_link, "verify", email, tok, form["name"])
         return html(V.check_email(email), "Check your email", request)
 
     async def verify(request: Request):
@@ -428,9 +419,8 @@ def create_app(p: Portal) -> Starlette:
             S.add_trial(license_id=t["license_id"], account_id=a["id"], not_after=t["not_after"], issued_by="self-service",
                         reason="first trial", document=t["document"])
         S.audit(a["email"], "trial_issued", a["id"], t["license_id"], _ip(request))
-        await run_in_threadpool(send, a["email"], "Your Ravnir trial licence",
-                                f"Your 14-day trial licence {t['license_id']} is ready in your portal: {p.base_url}/portal",
-                                f'<p>Your 14-day trial licence <b>{t["license_id"]}</b> is ready in <a href="{p.base_url}/portal">your portal</a>.</p>')
+        m = EM.trial_ready(p.base_url, t["license_id"])
+        await run_in_threadpool(send, a["email"], m["subject"], m["text"], m["html"])
         return RedirectResponse("/portal?trial=1", status_code=303)
 
     async def licence_file(request: Request):
