@@ -182,3 +182,7 @@ The live checkout settings (price and discount ids, offer end 2027-02-01) are in
 ## Plans and downloads (portal pages)
 
 `/portal` shows the free trial, Individual, Professional, Team (per examiner) and Enterprise cards with the list prices from `site/site.json`, the signed-in customer's current plan or trial, and the launch offer only while it is valid. Subscribe buttons go to `/portal/buy` once the checkout settings exist; until then the card says "Ask us for a licence". `/portal/downloads` groups the release-manifest files by platform with each file's SHA-256 and a verify command. With no manifest it says the first public build is being prepared; it never invents a file.
+
+## My dashboard and the user menu
+`/portal` is the dashboard: "Welcome, <first name>", Profile details (username = email, name, company, country), Resources (downloads, support@ravnir.org, review), then plan, download and activation steps. The nav shows the signed-in name as a menu (`<details>`, no JavaScript): My dashboard, Free trial and downloads, Account and password, Log out. Even the free trial needs an account: the trial licence is issued only after the email is activated.
+Website images of console screens carry a caption taken from the same text as the live demo page (`caption()` in `scripts/build_site.py`), so a caption never claims more than the demo does.

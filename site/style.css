@@ -993,3 +993,7 @@ html.js .plans .plan:nth-child(5){animation-delay:.32s}
 .plan .price s{text-decoration-thickness:2px;text-decoration-color:rgba(255,107,53,.8)}
 @media (max-width:640px){.offer{flex-direction:column;text-align:center;padding:1.1rem}}
 @media (prefers-reduced-motion:reduce){.offer::after,.offer-pct,html.js .plans .plan{animation:none}}
+
+/* captions: what the screen above shows */
+.pshot figcaption,.story-shot figcaption{padding:.8rem 1.1rem;font-size:.9rem;line-height:1.5;color:var(--ink-2);background:rgba(5,8,22,.78);border-top:1px solid rgba(255,177,59,.18)}
+.pshot figcaption b,.story-shot figcaption b{color:#fff}

@@ -466,6 +466,9 @@ class PaidLicences(Base):
         self.assertIn("Your subscription", page)
         self.assertIn("Your current plan", page)
         self.assertIn("support@ravnir.org", page)
+        for needle in ("Profile details", "Username", "Resources", 'class="usermenu"', "My dashboard", "Free trial and downloads", "Log out"):
+            self.assertIn(needle, page, needle)
+        self.assertNotIn("<script", page)
         d = self.c.get("/portal/downloads")
         self.assertEqual(d.status_code, 200)
         for needle in ("Choose your download", "Linux x64", "ravnir-linux-x64.tar.gz", "0" * 64, "Download now", "sha256sum ravnir-linux-x64.tar.gz",

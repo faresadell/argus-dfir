@@ -92,3 +92,9 @@ h2.sec{margin:2.2rem 0 .8rem;font-size:1.25rem}
 pre.cmd{margin:0 0 .6rem;padding:.8rem 1rem;background:var(--night);border:1px solid var(--line2);border-radius:10px;overflow-x:auto}
 .tag{display:inline-block;padding:.15rem .6rem;border-radius:99px;font-size:.8rem;font-weight:600;border:1px solid var(--line2);margin:0}
 .tag.ok{color:var(--ok);border-color:rgba(63,191,134,.5)}
+
+.usermenu{position:relative}.usermenu summary{list-style:none;cursor:pointer;font-weight:700;color:#fff;padding:.35rem .7rem;border:1px solid var(--line2);border-radius:.5rem;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.usermenu summary::-webkit-details-marker{display:none}.usermenu summary::after{content:" \25BE"}
+.usermenu .menu{position:absolute;right:0;top:calc(100% + .4rem);min-width:15rem;background:var(--panel);border:1px solid var(--line2);border-radius:.6rem;padding:.4rem;display:flex;flex-direction:column;z-index:20}
+.usermenu .menu a,.usermenu .menu button.link{padding:.55rem .7rem;text-align:left;width:100%;border-radius:.4rem}
+.usermenu .menu a:hover,.usermenu .menu button.link:hover{background:rgba(255,255,255,.07)}

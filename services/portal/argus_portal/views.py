@@ -20,8 +20,12 @@ def page(title: str, body: str, *, user: dict | None = None, csrf: str = "", sit
     nav = ""
     if user:
         admin = '<a href="/admin">Admin</a>' if user["role"] == "admin" else ""
-        nav = (f'<nav class="top-nav"><a href="/portal">My portal</a>{admin}<a href="/account">Account</a>'
-               f'<form method="post" action="/logout">{csrf_field(csrf)}<button class="link" type="submit">Sign out</button></form></nav>')
+        who = e((user.get("name") or user["email"]).strip())
+        nav = (f'<nav class="top-nav"><a href="/portal/downloads">Downloads</a>{admin}'
+               f'<details class="usermenu"><summary>{who}</summary><div class="menu">'
+               f'<a href="/portal">My dashboard</a><a href="/portal/downloads">Free trial and downloads</a>'
+               f'<a href="/account">Account and password</a>'
+               f'<form method="post" action="/logout">{csrf_field(csrf)}<button class="link" type="submit">Log out</button></form></div></details></nav>')
     else:
         nav = '<nav class="top-nav"><a href="/start">Sign in</a><a class="btn small" href="/signup">Create account</a></nav>'
     home = e(site_url) if site_url else "/"
@@ -235,7 +239,12 @@ def portal(user: dict, csrf: str, trials: list, downloads: Iterable[dict], files
         dl = "<p>The first public build is being prepared. We will email you the day it is ready.</p>"
     name = user["name"].split()[0] if user["name"] else ""
     return f"""{notice(msg, "ok") if msg else ""}<h1>Welcome, {e(name)}</h1>
-<p class="lede">Choose a plan, download Ravnir, then load your licence in the app.</p>{status}
+<p class="lede">Your dashboard. Choose a plan, download Ravnir, then load your licence in the app.</p>{status}
+<div class="grid2"><section class="card"><h2>Profile details</h2><dl class="dl"><dt>Username</dt><dd>{e(user["email"])}</dd>
+<dt>Name</dt><dd>{e(user["name"])}</dd><dt>Company</dt><dd>{e(user["company"])}</dd><dt>Country</dt><dd>{e(user["country"])}</dd></dl>
+<a href="/account">Edit account and password</a></section>
+<section class="card"><h2>Resources</h2><ul class="ticks"><li><a href="/portal/downloads">Downloads and checksums</a></li>
+<li><a href="mailto:support@ravnir.org">Support: support@ravnir.org</a></li><li><a href="/portal/review">Write a review</a></li></ul></section></div>
 <h2 class="sec">1. Choose your plan</h2>{plans}
 <h2 class="sec">2. Download Ravnir</h2><section class="card">{dl}<a class="btn" href="/portal/downloads">Go to downloads</a></section>
 <h2 class="sec">3. Activate in the app</h2><section class="card"><p>Open Ravnir, sign in as the administrator, go to <b>Licence</b> and load

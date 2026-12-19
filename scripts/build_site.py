@@ -106,6 +106,15 @@ TOUR = [("01-dashboard.jpg", "Sign in", "Examiners land on a dashboard computed 
         ("08-report.jpg", "Signed report", "The report carries its own SHA-256 and lists how each result was produced."),
         ("09-hunting.jpg", "Threat hunting", "Run hunts across cases and keep the queries and results with the case."),
         ("10-incidents.jpg", "Incident response", "Playbooks with tasks that need a second person to approve and verify.")]
+CAP = {img: (t, d) for img, t, d in TOUR}
+
+
+def caption(img: str) -> str:
+    """Explains what the screen shows, from the same TOUR text the demo page uses, so a caption never says more than the demo does."""
+    t, d = CAP[img]
+    return f"<figcaption><b>{e(t)}.</b> {e(d)} Synthetic evidence.</figcaption>"
+
+
 STORIES = [("02-evidence.jpg", "Evidence that stays untouched",
             "Every item is hashed with SHA-256, SHA-1 and MD5 while it streams in, checked against the hash declared at collection and stored "
             "read-only. Re-hash it at any time and compare it with the hashes taken on intake.", "See how a case is protected", "security.html"),
@@ -697,7 +706,7 @@ class Site:
         stories = "".join(
             f'<article class="story{" flip" if i % 2 else ""}"><div class="story-copy"><span class="bar-accent" aria-hidden="true"></span><h3>{e(t)}</h3>'
             f'<p>{e(d)}</p><a class="btn outline" href="{h}">{e(b)}</a></div>'
-            f'<figure class="story-shot tilt"><img src="assets/media/tour/{img}" alt="{e(t)}: real screen from {p}, synthetic evidence" loading="lazy" width="1440" height="900"></figure></article>'
+            f'<figure class="story-shot tilt"><img src="assets/media/tour/{img}" alt="{e(t)}: real screen from {p}, synthetic evidence" loading="lazy" width="1440" height="900">{caption(img)}</figure></article>'
             for i, (img, t, d, b, h) in enumerate(STORIES))
         marquee = "".join(f"<li>{t}</li>" for t in TOOLS)
         teaser = "".join(self.plan_card(x, compact=True) for x in self.prices())
@@ -791,7 +800,7 @@ missing, and none of them is advertised anywhere else on this site.</p>
         d = PRODUCTS[key]
         sub = lambda s: e(s.replace("{p}", self.cfg["product"]))
         shot = lambda img, alt: (f'<figure class="pshot"><img src="assets/media/tour/{img}" alt="{sub(alt)}: real screen from {p}, synthetic evidence" '
-                                 'loading="lazy" width="1440" height="900"></figure>')
+                                 f'loading="lazy" width="1440" height="900">{caption(img)}</figure>')
         secs = "".join(f'<section class="psec" aria-labelledby="{sid}"><h2 id="{sid}">{sub(t)}</h2><p class="lede">{sub(x)}</p>{shot(img, t)}</section>'
                        for sid, t, x, img in d["sections"])
         feats = "".join(f'<article class="pfeat"><h3>{sub(t)}</h3><p class="pf-sub">{sub(s)}</p><p>{sub(x)}</p>{shot(img, t)}</article>'
@@ -1039,7 +1048,7 @@ from examiners, and response tasks need approval and verification by a second pe
 <section class="band" aria-labelledby="vr-h"><div class="wrap">
 <div class="story"><div class="story-copy"><span class="bar-accent" aria-hidden="true"></span><h2 id="vr-h">Reporting a vulnerability</h2>
 <p>{report} Please do not include real case evidence in reports.</p><a class="btn pill" href="limits.html">See what is still limited {icon("arrow", "arr")}</a></div>
-<figure class="story-shot tilt"><img src="assets/media/tour/03-integrity.jpg" alt="Integrity check: real screen from {p}, synthetic evidence" loading="lazy" width="1440" height="900"></figure></div>
+<figure class="story-shot tilt"><img src="assets/media/tour/03-integrity.jpg" alt="Integrity check: real screen from {p}, synthetic evidence" loading="lazy" width="1440" height="900">{caption("03-integrity.jpg")}</figure></div>
 </div></section>
 </div>"""
 
