@@ -147,11 +147,42 @@ def _date(iso: str | None) -> str:
     return e(iso[:16].replace("T", " ") + " UTC") if iso else "—"
 
 
+_IC = {
+    "down": '<path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/>',
+    "tag": '<path d="M3 12V3h9l9 9-9 9-9-9Z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
+    "help": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="m5.6 5.6 3.9 3.9m5 5 3.9 3.9m0-12.8-3.9 3.9m-5 5-3.9 3.9"/>',
+    "star": '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/>',
+    "key": '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 3 3"/>',
+    "user": '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>',
+    "gift": '<path d="M4 11h16v10H4zM3 7h18v4H3zM12 7v14M12 7c-2 0-4-1-4-3s3-2 4 3c1-5 4-5 4-3s-2 3-4 3Z"/>',
+    "one": '<circle cx="12" cy="8" r="4"/><path d="M5 21c0-4 3-6 7-6s7 2 7 6"/>',
+    "two": '<path d="M12 3 4 7v6c0 4 3 7 8 8 5-1 8-4 8-8V7l-8-4Z"/><path d="m9 12 2 2 4-4"/>',
+    "team": '<circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M2 20c0-3.5 3-6 7-6s7 2.500 7 6M17 14c3 0 5 2 5 5"/>',
+    "org": '<path d="M4 21V5l8-2v18M12 9l8 2v10M8 9h1m-1 4h1m-1 4h1m8-2h1m-1 4h1"/>',
+    "arrow": '<path d="M5 12h14m-5-5 5 5-5 5"/>',
+}
+
+
+def ic(name: str, cls: str = "ic") -> str:
+    return (f'<svg class="{cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
+            f'stroke-linejoin="round" aria-hidden="true">{_IC[name]}</svg>')
+
+
+def _initials(name: str, email: str) -> str:
+    parts = [w for w in (name or "").split() if w]
+    if len(parts) >= 2:
+        return (parts[0][0] + parts[-1][0]).upper()
+    return ((parts[0][:2] if parts else email[:2])).upper()
+
+
 PLAN_CARDS = [
     ("individual", "Individual", "One examiner", ["Cases, evidence, reports", "Malware triage and incident response", "Threat hunting"]),
     ("professional", "Professional", "One examiner, more modules", ["Everything in Individual", "Endpoint collection", "Cloud and SaaS logs", "API and your own branding"]),
     ("team", "Team", "Up to 10 examiners", ["Everything in Professional", "Shared cases for the whole team", "Price is per examiner"]),
 ]
+
+
+PLAN_ICON = {"individual": "one", "professional": "two", "team": "team"}
 
 
 def _plan_cards(csrf: str, has_trial: bool, trial_live: dict | None, ck_ready: bool, offer_text: str, contact_url: str, current: str) -> str:
@@ -162,7 +193,7 @@ def _plan_cards(csrf: str, has_trial: bool, trial_live: dict | None, ck_ready: b
     else:
         trial_btn = (f'<form method="post" action="/portal/trial">{csrf_field(csrf)}'
                      '<button class="btn" type="submit">Start my 14-day trial</button></form>')
-    cards = [f'<li class="card plan"><h3>Free trial</h3><p class="price"><b>Free</b> <span>for 14 days</span></p>'
+    cards = [f'<li class="card plan"><span class="pico">{ic("gift")}</span><h3>Free trial</h3><p class="price"><b>Free</b> <span>for 14 days</span></p>'
              '<p class="muted">Every feature. Up to 3 examiners and 10 cases. No credit card.</p>' + trial_btn + '</li>']
     for pid, name, who, bullets in PLAN_CARDS:
         price = LIST_PRICE[pid]
@@ -175,10 +206,10 @@ def _plan_cards(csrf: str, has_trial: bool, trial_live: dict | None, ck_ready: b
                    f'<a class="btn line" href="/portal/buy?plan={pid}&amp;cycle=monthly">Subscribe monthly</a>')
         else:
             act = f'<a class="btn line" href="{e(contact_url or "/portal")}">Ask us for a licence</a>'
-        cards.append(f'<li class="card plan{" current" if current == pid else ""}"><h3>{e(name)}</h3>'
+        cards.append(f'<li class="card plan{" current" if current == pid else ""}"><span class="pico">{ic(PLAN_ICON[pid])}</span><h3>{e(name)}</h3>'
                      f'<p class="price"><b>${price["annual"]}</b> <span>{unit}, billed yearly</span></p>'
                      f'<p class="muted">${price["monthly"]} {unit} if billed monthly. {e(who)}.</p><ul class="ticks">{li}</ul>{act}</li>')
-    cards.append('<li class="card plan"><h3>Enterprise</h3><p class="price"><b>Custom</b> <span>seats and terms as licensed</span></p>'
+    cards.append(f'<li class="card plan"><span class="pico">{ic("org")}</span><h3>Enterprise</h3><p class="price"><b>Custom</b> <span>seats and terms as licensed</span></p>'
                  '<p class="muted">Larger teams, single sign-on and your own terms.</p>'
                  f'<a class="btn line" href="{e(contact_url or "/portal")}">Talk to sales</a></li>')
     note = f'<p class="notice ok" role="status">{e(offer_text)}</p>' if offer_text else ""
@@ -234,22 +265,31 @@ def portal(user: dict, csrf: str, trials: list, downloads: Iterable[dict], files
     current = live[0]["plan"] if live else ""
     plans = _plan_cards(csrf, bool(trials), active[0] if active else None, ck_ready, offer_text if not live else "", contact_url, current)
     if files:
-        dl = f'<p>{len(files)} file{"s" if len(files) != 1 else ""} for {e(", ".join(sorted({f["platform"] for f in files if f["platform"]})))}.</p>'
+        dl = f'{len(files)} file{"s" if len(files) != 1 else ""} for {e(", ".join(sorted({f["platform"] for f in files if f["platform"]})))}.'
     else:
-        dl = "<p>The first public build is being prepared. We will email you the day it is ready.</p>"
+        dl = "The first public build is being prepared. We email you the day it is ready."
     name = user["name"].split()[0] if user["name"] else ""
-    return f"""{notice(msg, "ok") if msg else ""}<h1>Welcome, {e(name)}</h1>
-<p class="lede">Your dashboard. Choose a plan, download Ravnir, then load your licence in the app.</p>{status}
-<div class="grid2"><section class="card"><h2>Profile details</h2><dl class="dl"><dt>Username</dt><dd>{e(user["email"])}</dd>
+    badge = ("Subscriber" if live else "Free trial active" if active else "No plan yet")
+    tile = lambda href, img, title, text, icon: (
+        f'<a class="dtile" href="{href}"><img class="t3d" src="/static/3d/{img}.jpg" alt="" width="320" height="320" loading="lazy">'
+        f'<span class="dt-body"><span class="dt-ico">{ic(icon)}</span><b>{title}</b><span>{text}</span></span><span class="dt-go">{ic("arrow")}</span></a>')
+    tiles = "".join([
+        tile("/portal/downloads", "server", "Free trial and downloads", "Download Ravnir for Linux, Windows or macOS, and check the SHA-256.", "down"),
+        tile("#plans", "vault", "Plans and subscription", "Compare plans. The launch offer is applied at checkout.", "tag"),
+        tile("mailto:support@ravnir.org", "shield", "Support", "Write to support@ravnir.org. We answer on working days.", "help"),
+        tile("/portal/review", "chain", "Write a review", "Used Ravnir? We publish your review after we check it.", "star"),
+    ])
+    return f"""{notice(msg, "ok") if msg else ""}
+<section class="welcome"><span class="avatar" aria-hidden="true">{e(_initials(user["name"], user["email"]))}</span>
+<div><h1>Welcome, {e(name)}</h1><p class="lede">{e(user["email"])} <span class="tag{' ok' if (live or active) else ''}">{badge}</span></p></div></section>
+{status}
+<div class="dtiles">{tiles}</div>
+<div class="grid2"><section class="card"><h2>{ic("user")} Profile details</h2><dl class="dl"><dt>Username</dt><dd>{e(user["email"])}</dd>
 <dt>Name</dt><dd>{e(user["name"])}</dd><dt>Company</dt><dd>{e(user["company"])}</dd><dt>Country</dt><dd>{e(user["country"])}</dd></dl>
-<a href="/account">Edit account and password</a></section>
-<section class="card"><h2>Resources</h2><ul class="ticks"><li><a href="/portal/downloads">Downloads and checksums</a></li>
-<li><a href="mailto:support@ravnir.org">Support: support@ravnir.org</a></li><li><a href="/portal/review">Write a review</a></li></ul></section></div>
-<h2 class="sec">1. Choose your plan</h2>{plans}
-<h2 class="sec">2. Download Ravnir</h2><section class="card">{dl}<a class="btn" href="/portal/downloads">Go to downloads</a></section>
-<h2 class="sec">3. Activate in the app</h2><section class="card"><p>Open Ravnir, sign in as the administrator, go to <b>Licence</b> and load
-the licence file. Activation works offline: nothing is sent back to us.</p></section>
-<p class="muted">Used Ravnir? <a href="/portal/review">Write a review</a>. We publish it on our website once we have checked it.</p>"""
+<a class="btn line small" href="/account">Edit account and password</a></section>
+<section class="card"><h2>{ic("key")} Get started</h2><ol class="track"><li><b>Choose a plan</b><span>Start the free trial or subscribe.</span></li>
+<li><b>Download Ravnir</b><span>{dl}</span></li><li><b>Activate in the app</b><span>Open Ravnir, sign in as administrator, go to Licence and load your licence file. Activation works offline.</span></li></ol></section></div>
+<h2 class="sec" id="plans">Choose your plan</h2>{plans}"""
 
 
 def account_page(user: dict, csrf: str, error: str = "", info: str = "") -> str:

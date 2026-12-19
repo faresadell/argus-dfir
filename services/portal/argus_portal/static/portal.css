@@ -98,3 +98,40 @@ pre.cmd{margin:0 0 .6rem;padding:.8rem 1rem;background:var(--night);border:1px s
 .usermenu .menu{position:absolute;right:0;top:calc(100% + .4rem);min-width:15rem;background:var(--panel);border:1px solid var(--line2);border-radius:.6rem;padding:.4rem;display:flex;flex-direction:column;z-index:20}
 .usermenu .menu a,.usermenu .menu button.link{padding:.55rem .7rem;text-align:left;width:100%;border-radius:.4rem}
 .usermenu .menu a:hover,.usermenu .menu button.link:hover{background:rgba(255,255,255,.07)}
+
+/* ---- no sideways scroll on phones: every grid child may shrink, long values wrap ---- */
+html,body{overflow-x:hidden}
+.grid2{grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))}
+.grid2>*,.dtiles>*,.plans>*{min-width:0}
+dl.dl dd{overflow-wrap:anywhere}
+@media (max-width:600px){dl.dl{grid-template-columns:1fr;gap:.1rem}dl.dl dd{margin-bottom:.6rem}
+  .bar{gap:.6rem}.top-nav{gap:.6rem}main{padding-top:1.5rem}h1{font-size:1.6rem}}
+
+/* ---- dashboard ---- */
+.ic{width:1.15em;height:1.15em;vertical-align:-.2em;flex:none}
+h2 .ic{color:var(--amber);margin-right:.35rem}
+.welcome{display:flex;align-items:center;gap:1rem;margin:0 0 1.4rem}
+.welcome h1{margin:0}.welcome .lede{margin:.2rem 0 0;overflow-wrap:anywhere}
+.avatar{flex:none;display:grid;place-items:center;width:3.6rem;height:3.6rem;border-radius:50%;background:var(--flare);color:#1a0b05;font-weight:800;font-size:1.2rem;
+  box-shadow:0 0 0 4px rgba(255,107,53,.18),0 12px 30px -10px rgba(255,107,53,.7)}
+.tag{display:inline-block;margin-left:.4rem;padding:.12rem .6rem;border-radius:99px;border:1px solid var(--line2);font-size:.78rem;font-weight:700;color:var(--muted);vertical-align:.1em}
+.tag.ok{color:var(--ok);border-color:rgba(63,191,134,.5);background:rgba(63,191,134,.08)}
+.dtiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem;margin:0 0 1.4rem}
+.dtile{position:relative;display:flex;flex-direction:column;overflow:hidden;min-height:13rem;padding:1.2rem;border:1px solid var(--line);border-radius:16px;text-decoration:none;color:var(--text);
+  background:linear-gradient(180deg,rgba(17,26,68,.9),rgba(10,16,48,.9));transition:transform .25s,border-color .25s,box-shadow .25s}
+.dtile:hover{transform:translateY(-4px);border-color:var(--flame);box-shadow:0 24px 50px -24px rgba(255,107,53,.6);color:var(--text)}
+.t3d{position:absolute;right:-1.6rem;top:-1.6rem;width:8.5rem;height:8.5rem;mix-blend-mode:lighten;opacity:.95;border-radius:50%;pointer-events:none}
+.dt-body{position:relative;display:grid;gap:.4rem;margin-top:auto}
+.dt-body b{font-size:1.05rem}.dt-body>span:last-child{color:var(--muted);font-size:.9rem}
+.dt-ico{display:grid;place-items:center;width:2.4rem;height:2.4rem;border-radius:10px;background:rgba(255,107,53,.14);border:1px solid rgba(255,107,53,.4);color:var(--amber)}
+.dt-go{position:absolute;right:1rem;bottom:1rem;color:var(--faint);transition:transform .25s,color .25s}.dtile:hover .dt-go{transform:translateX(4px);color:var(--amber)}
+.track{list-style:none;margin:0;padding:0;display:grid;gap:1rem;counter-reset:t}
+.track li{position:relative;display:grid;gap:.1rem;padding-left:2.8rem;counter-increment:t}
+.track li::before{content:counter(t);position:absolute;left:0;top:0;display:grid;place-items:center;width:2rem;height:2rem;border-radius:50%;background:var(--flare);color:#1a0b05;font-weight:800}
+.track li::after{content:"";position:absolute;left:1rem;top:2.1rem;bottom:-.9rem;width:2px;background:var(--line2)}.track li:last-child::after{display:none}
+.track span{color:var(--muted);font-size:.92rem}
+.pico{display:grid;place-items:center;width:2.6rem;height:2.6rem;margin-bottom:.6rem;border-radius:12px;background:rgba(255,107,53,.14);border:1px solid rgba(255,107,53,.4);color:var(--amber)}
+.pico .ic{width:1.4rem;height:1.4rem}
+.plan{transition:transform .25s,border-color .25s}.plan:hover{transform:translateY(-3px);border-color:var(--line2)}
+@media (prefers-reduced-motion:no-preference){.t3d{animation:t3f 6s ease-in-out infinite}@keyframes t3f{50%{transform:translateY(-6px) rotate(3deg)}}}
+@media (prefers-reduced-motion:reduce){.dtile,.plan,.dt-go{transition:none}}

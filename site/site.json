@@ -51,7 +51,7 @@
   "legal_reviewed": true,
   "trial_days": 14,
   "launch_discount_percent": 40,
-  "portal_url": "",
+  "portal_url": "https://portal.ravnir.org",
   "ask_remote": true,
   "launch_offer_ends": "2027-02-01",
   "online_checkout": false
