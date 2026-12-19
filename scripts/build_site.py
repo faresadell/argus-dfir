@@ -447,7 +447,7 @@ class Site:
         p, c = self.cfg["product"], self.cfg
         offer = self.offer()
         legal = "".join(f'<li><a href="{up}legal/{k}.html">{e(v)}</a></li>' for k, v in LEGAL.items())
-        signin = f'<a class="signin" href="{e(self.portal())}/login">Sign in</a>' if self.portal() else ""
+        signin = f'<a class="signin" href="{e(self.portal())}/start">Sign in</a>' if self.portal() else ""
         return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1087,11 +1087,12 @@ collection, integrations and teamwork. The free trial includes all of it.</p></d
         if self.portal():
             pu = e(self.portal())
             steps = f"""<ol class="steps">
-<li><span class="sn">1</span><h3>Create your account</h3><p>Your name, work email and a password. We email you a link to activate it.</p>
-<a class="btn flare small" href="{pu}/signup">Create account</a></li>
-<li><span class="sn">2</span><h3>Download and get your licence</h3><p>Your portal has the installers and your {days}-day trial licence, signed by us
-the moment you ask for it. No credit card.</p><a class="btn line small" href="{pu}/login">Sign in to your portal</a></li>
-<li><span class="sn">3</span><h3>Load it and start a case</h3><p>An administrator loads the licence in the console. It is verified offline, so {p} never contacts us.</p></li>
+<li><span class="sn">1</span><h3>Enter your work email</h3><p>Start with your email. You sign in if you already have an account, or create one in a minute.
+No credit card.</p><a class="btn flare small" href="{pu}/start">Start my free trial</a></li>
+<li><span class="sn">2</span><h3>Activate your account</h3><p>We email you a link. One click confirms your address and opens your portal.</p></li>
+<li><span class="sn">3</span><h3>Choose a plan, download, load the licence</h3><p>Your portal has the installers and your {days}-day trial licence, signed by us the moment
+you ask for it. An administrator loads it in the console; it is verified offline, so {p} never contacts us.</p>
+<a class="btn line small" href="{pu}/start">Sign in to your portal</a></li>
 </ol>"""
         else:
             steps = f"""<ol class="steps">
@@ -1153,7 +1154,7 @@ before it has passed our release gate.</p></div></section>
     def contact(self) -> str:
         sales, support = self.mail_link("contact_email"), self.mail_link("support_email")
         later = "<p>Our sales and support addresses are published with the first release.</p>"
-        portal = (f'<p class="muted">You can already <a href="{e(self.portal())}/signup">create an account</a> and start a free trial '
+        portal = (f'<p class="muted">You can already <a href="{e(self.portal())}/start">create an account</a> and start a free trial '
                   "without writing to us.</p>") if self.portal() else ""
         return self.head("Talk to us", "Purchases, free trials, quotes and support.") + f"""
 <div class="page">
