@@ -1,0 +1,4 @@
+.env
+portal.env
+billing.env
+secrets/

@@ -1,0 +1,58 @@
+# Ravnir vendor stack on one small Linux server: HTTPS (Caddy, automatic certificates) + customer portal + billing webhook.
+# Only Caddy publishes ports. Setup steps: deploy/vendor/README.md. No secret is stored in this file.
+name: ravnir-vendor
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      RAVNIR_DOMAIN: ${RAVNIR_DOMAIN:?set RAVNIR_DOMAIN in .env, for example ravnir.org}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      edge: {ipv4_address: 172.30.0.2}
+    depends_on: [portal, billing]
+
+  portal:
+    build: {context: ../.., dockerfile: deploy/docker/Dockerfile.portal}
+    restart: unless-stopped
+    env_file: [portal.env]
+    environment:
+      ARGUS_PORTAL_TRUSTED_PROXIES: 172.30.0.2
+    volumes:
+      - portal-data:/var/lib/portal
+      - ./secrets/portal:/run/secrets:ro
+      - ../paddle/checkout.live.json:/etc/ravnir/checkout.json:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [edge]
+
+  billing:
+    build: {context: ../.., dockerfile: deploy/docker/Dockerfile.billing}
+    restart: unless-stopped
+    env_file: [billing.env]
+    volumes:
+      - billing-data:/var/lib/billing
+      - ./secrets/billing:/run/secrets:ro
+      - ../paddle/price-map.live.json:/etc/ravnir/price-map.json:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [edge]
+
+networks:
+  edge:
+    # Automatic addresses start at .128, so Caddy's fixed 172.30.0.2 can never be taken by another container (it was, on the first start).
+    ipam: {config: [{subnet: 172.30.0.0/24, ip_range: 172.30.0.128/25}]}
+
+volumes:
+  portal-data:
+  billing-data:
+  caddy-data:
+  caddy-config:

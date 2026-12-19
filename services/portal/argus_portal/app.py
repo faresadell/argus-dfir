@@ -33,6 +33,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from . import views as V
+from . import emails as EM
 from .mail import build_message
 from . import checkout as CK
 from .store import Store, iso
@@ -41,7 +42,7 @@ log = logging.getLogger("argus.portal")
 STATIC = Path(__file__).with_name("static")
 EMAIL = re.compile(r"^[^@\s<>\"']{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")
 # After signing in, only the buy page may be the destination: a fixed path and a plain query, never an arbitrary URL (no open redirect).
-NEXT_OK = re.compile(r"^/portal/buy\?plan=[a-z]{1,16}&cycle=[a-z]{1,16}$")
+NEXT_OK = re.compile(r"^(/portal/buy\?plan=[a-z]{1,16}&cycle=[a-z]{1,16}|/portal/downloads)$")
 MAX_FORM = 16 * 1024
 VERIFY_TTL, RESET_TTL = timedelta(hours=24), timedelta(hours=1)
 # Only the buy page loads anything from Paddle, and only what Paddle.js needs. Every other page keeps the strict policy above.
@@ -151,26 +152,16 @@ def create_app(p: Portal) -> Starlette:
         except Exception as ex:  # noqa: BLE001 - the user sees a neutral page either way; the operator sees the failure
             log.error("mail to %s failed: %s", to, type(ex).__name__)
 
-    def mail_link(kind: str, email: str, token: str) -> None:
+    def mail_link(kind: str, email: str, token: str, name: str = "") -> None:
         if kind == "verify":
-            url = f"{p.base_url}/verify?token={token}"
-            send(email, "Activate your Ravnir account",
-                 f"Welcome to Ravnir.\n\nActivate your account (the link works once and expires in 24 hours):\n{url}\n\n"
-                 "If you did not create this account, ignore this email.",
-                 f'<p>Welcome to Ravnir.</p><p><a href="{url}">Activate your account</a></p>'
-                 "<p>The link works once and expires in 24 hours. If you did not create this account, ignore this email.</p>")
+            m = EM.verify(f"{p.base_url}/verify?token={token}", name)
         elif kind == "reset":
-            url = f"{p.base_url}/reset?token={token}"
-            send(email, "Reset your Ravnir password",
-                 f"Choose a new password (the link works once and expires in 1 hour):\n{url}\n\nIf you did not ask for this, ignore this email.",
-                 f'<p><a href="{url}">Choose a new password</a></p><p>The link works once and expires in 1 hour. '
-                 "If you did not ask for this, ignore this email.</p>")
+            m = EM.reset(f"{p.base_url}/reset?token={token}")
         elif kind == "exists":
-            send(email, "You already have a Ravnir account",
-                 f"Someone (probably you) tried to create a Ravnir account with this address, which already has one.\n"
-                 f"Sign in: {p.base_url}/login\nForgot your password? {p.base_url}/forgot",
-                 f'<p>Someone (probably you) tried to create a Ravnir account with this address, which already has one.</p>'
-                 f'<p><a href="{p.base_url}/login">Sign in</a> or <a href="{p.base_url}/forgot">reset your password</a>.</p>')
+            m = EM.exists(f"{p.base_url}/login", f"{p.base_url}/forgot")
+        else:
+            return
+        send(email, m["subject"], m["text"], m["html"])
 
     def start_session(account: dict, request: Request, to: str = "/portal") -> Response:
         tok, _ = S.create_session(account["id"], ADMIN_SESSION_TTL if account["role"] == "admin" else SESSION_TTL)
@@ -183,12 +174,30 @@ def create_app(p: Portal) -> Starlette:
 
     # ---- public --------------------------------------------------------------------------------------------------------------------
     async def home(request: Request):
-        return RedirectResponse("/portal" if current(request) else "/login", status_code=303)
+        return RedirectResponse("/portal" if current(request) else "/start", status_code=303)
+
+    async def start(request: Request):
+        """Email first, like the big vendors, but the second step is the same page for every address: no account enumeration."""
+        if request.method != "POST":
+            nx = request.query_params.get("next", "")
+            return html(V.start(nxt=nx if NEXT_OK.match(nx) else ""), "Sign in", request)
+        if not same_origin(request):
+            return Response("cross-origin form refused", status_code=403)
+        f = await _form(request)
+        nxt = f.get("next", "") if NEXT_OK.match(f.get("next", "")) else ""
+        email = _norm_email(f.get("email", ""))
+        if not p.limiter.hit("start", _ip(request), 60, 900):
+            return html(V.start(email, "Too many attempts. Wait 15 minutes and try again.", nxt), "Sign in", request, status=429)
+        if not EMAIL.match(email) or len(email) > 254:
+            return html(V.start(email, "Enter a valid email address.", nxt), "Sign in", request, status=400)
+        return html(V.login(email=email, nxt=nxt, locked=True), "Enter your password", request)
 
     async def signup(request: Request):
         terms, privacy = p.site("legal/terms.html"), p.site("legal/privacy.html")
         if request.method != "POST":
-            return html(V.signup({}, terms_url=terms, privacy_url=privacy), "Create your account", request, wide=True)
+            pre = _norm_email(request.query_params.get("email", ""))
+            pre = pre if EMAIL.match(pre) and len(pre) <= 254 else ""
+            return html(V.signup({"email": pre}, terms_url=terms, privacy_url=privacy), "Create your account", request, wide=True)
         if not same_origin(request):
             return Response("cross-origin form refused", status_code=403)
         f = await _form(request)
@@ -228,7 +237,7 @@ def create_app(p: Portal) -> Starlette:
                                    marketing=form["marketing"])
             S.audit(email, "sign_up", aid, f'{form["company"]}, {form["country"]}', _ip(request))
             tok = S.issue_email_token(aid, "verify", VERIFY_TTL)
-            await run_in_threadpool(mail_link, "verify", email, tok)
+            await run_in_threadpool(mail_link, "verify", email, tok, form["name"])
         return html(V.check_email(email), "Check your email", request)
 
     async def verify(request: Request):
@@ -247,6 +256,9 @@ def create_app(p: Portal) -> Starlette:
             return html(V.link_invalid("activation"), "Link not valid", request, status=400)
         S.mark_verified(aid)
         S.audit(acc["email"], "activated", aid, "", _ip(request))
+        if acc["role"] != "admin":
+            m = EM.welcome(p.base_url, acc.get("name") or "")
+            await run_in_threadpool(send, acc["email"], m["subject"], m["text"], m["html"])
         if acc["role"] == "admin":
             return RedirectResponse("/login?activated=1", status_code=303)   # admins still need their second factor
         return start_session(S.account(aid), request, "/portal?welcome=1")
@@ -270,7 +282,10 @@ def create_app(p: Portal) -> Starlette:
             info = ("Your password is changed. Sign in with the new one." if q.get("reset") else
                     "Your account is active. Sign in." if q.get("activated") else "")
             nx = q.get("next", "")
-            return html(V.login(info=info, nxt=nx if NEXT_OK.match(nx) else ""), "Sign in", request)
+            nx = nx if NEXT_OK.match(nx) else ""
+            if not info:
+                return html(V.start(nxt=nx), "Sign in", request)       # email first; /login keeps the full form for errors and notices
+            return html(V.login(info=info, nxt=nx), "Sign in", request)
         if not same_origin(request):
             return Response("cross-origin form refused", status_code=403)
         f = await _form(request)
@@ -354,6 +369,8 @@ def create_app(p: Portal) -> Starlette:
         S.mark_verified(aid)                 # the reset link proves the mailbox, like activation does
         S.end_all_sessions(aid)
         S.audit(acc["email"], "password_reset", aid, "all sessions ended", _ip(request))
+        m = EM.password_changed(f"{p.base_url}/login")
+        await run_in_threadpool(send, acc["email"], m["subject"], m["text"], m["html"])
         return RedirectResponse("/login?reset=1", status_code=303)
 
     # ---- signed in ------------------------------------------------------------------------------------------------------------------
@@ -367,9 +384,26 @@ def create_app(p: Portal) -> Starlette:
         a = sess["account"]
         msg = {"trial": "Your 14-day trial licence is ready. Download it below.", "welcome": "Your account is active. Welcome to Ravnir."}
         m = next((v for k, v in msg.items() if request.query_params.get(k)), "")
+        ck, offer = p.checkout, ""
+        if ck is not None and ck.offer_ends is not None:
+            today = datetime.fromtimestamp(p.wall(), timezone.utc).date()
+            if ck.discount_id("annual", today):
+                offer = (f"40% off your first year on every plan, applied at checkout. Ends {ck.offer_ends.day} "
+                         f"{ck.offer_ends.strftime('%B %Y')}.")
         body = V.portal(a, sess["csrf"], S.trials(a["id"]), S.downloads(a["id"]), p.files, iso(S.clock()), m, p.site("contact.html"),
-                        paid=S.paid(a["id"]))
+                        paid=S.paid(a["id"]), ck_ready=ck is not None, offer_text=offer)
         return html(body, "My portal", request, user=a, csrf=sess["csrf"], wide=True)
+
+    async def downloads_view(request: Request):
+        sess = need_user(request)
+        if not sess:
+            return RedirectResponse("/login", status_code=303)
+        a = sess["account"]
+        now = iso(S.clock())
+        trials, paid = S.trials(a["id"]), S.paid(a["id"])
+        has_lic = any(t["not_after"] > now for t in trials) or any(x["not_after"] > now for x in paid)
+        body = V.downloads_page(p.files, has_lic, sess["csrf"], V.licence_card(trials, paid, now))
+        return html(body, "Downloads", request, user=a, csrf=sess["csrf"], wide=True)
 
     async def buy(request: Request):
         """The purchase page: signed in, so the Paddle checkout carries this account's id and the licence can come back to it."""
@@ -407,9 +441,8 @@ def create_app(p: Portal) -> Starlette:
             S.add_trial(license_id=t["license_id"], account_id=a["id"], not_after=t["not_after"], issued_by="self-service",
                         reason="first trial", document=t["document"])
         S.audit(a["email"], "trial_issued", a["id"], t["license_id"], _ip(request))
-        await run_in_threadpool(send, a["email"], "Your Ravnir trial licence",
-                                f"Your 14-day trial licence {t['license_id']} is ready in your portal: {p.base_url}/portal",
-                                f'<p>Your 14-day trial licence <b>{t["license_id"]}</b> is ready in <a href="{p.base_url}/portal">your portal</a>.</p>')
+        m = EM.trial_ready(p.base_url, t["license_id"])
+        await run_in_threadpool(send, a["email"], m["subject"], m["text"], m["html"])
         return RedirectResponse("/portal?trial=1", status_code=303)
 
     async def licence_file(request: Request):
@@ -468,6 +501,8 @@ def create_app(p: Portal) -> Starlette:
         S.set_password(a["id"], await run_in_threadpool(p.hasher.hash, pw))
         S.end_all_sessions(a["id"])
         S.audit(a["email"], "password_changed", a["id"], "all sessions ended", _ip(request))
+        m = EM.password_changed(f"{p.base_url}/login")
+        await run_in_threadpool(send, a["email"], m["subject"], m["text"], m["html"])
         return start_session(S.account(a["id"]), request, "/account")
 
     # ---- admin ----------------------------------------------------------------------------------------------------------------------
@@ -621,12 +656,12 @@ def create_app(p: Portal) -> Starlette:
         return Response('{"status":"ok"}', media_type="application/json")
 
     routes = [
-        Route("/", home), Route("/healthz", health),
+        Route("/", home), Route("/healthz", health), Route("/start", start, methods=["GET", "POST"]),
         Route("/signup", signup, methods=["GET", "POST"]), Route("/verify", verify, methods=["GET", "POST"]),
         Route("/resend", resend, methods=["GET", "POST"]), Route("/login", login, methods=["GET", "POST"]),
         Route("/logout", logout, methods=["POST"]), Route("/forgot", forgot, methods=["GET", "POST"]),
         Route("/reset", reset, methods=["GET", "POST"]),
-        Route("/portal", portal), Route("/portal/buy", buy), Route("/portal/trial", start_trial, methods=["POST"]),
+        Route("/portal", portal), Route("/portal/buy", buy), Route("/portal/downloads", downloads_view), Route("/portal/trial", start_trial, methods=["POST"]),
         Route("/portal/licence/{license_id}", licence_file), Route("/portal/download/{name}", download),
         Route("/account", account), Route("/account/password", change_password, methods=["POST"]),
         Route("/admin", admin_home), Route("/admin/accounts", admin_accounts), Route("/admin/accounts/{account_id}", admin_account),

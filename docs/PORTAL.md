@@ -10,6 +10,7 @@ There is no third-party auth or database service, so no customer data leaves the
 
 ## What a customer does
 
+0. **Email first** at `/start` (also what `/login` shows): the visitor enters the email, then sees a password step for *every* address, with a "Create your account" button that carries the email to `/signup`. The page is identical whether or not an account exists, so there is no account enumeration (tested).
 1. **Create an account** at `/signup` with name, work email, company, country, a password (12+ characters) and acceptance of the terms.
    An optional box asks for product news.
 2. **Activate it.** The portal emails a link that works once and expires in 24 hours. Opening it shows an *Activate my account* button;
@@ -73,8 +74,9 @@ keeps a SQLite database.
    `packages/core/argus_core/license_keys.txt` of the release build; `python -m argus_portal trial-public-key` prints it. Until a
    release carries that line, installed copies reject the portal's trial licences.
 2. **MFA key**: `python3 -c "import os; print(os.urandom(32).hex())" > mfa.key && chmod 600 mfa.key`.
-3. **Email**: an SMTP account at a sending provider (Resend, Postmark, Amazon SES, Mailgun and others). Put the password or API key
-   in a 0600 file. The sending domain needs SPF, DKIM and DMARC records, or the activation emails will land in spam.
+3. **Email**: **Resend** over its HTTPS API (`ARGUS_PORTAL_MAIL=resend`, key in a 0600 file named by `ARGUS_PORTAL_RESEND_KEY_FILE`), or any SMTP
+   provider (Postmark, Amazon SES, Mailgun...) with `ARGUS_PORTAL_MAIL=smtp`. Messages use one branded template (`emails.py`) with a plain-text
+   twin, no remote images and no tracking. The sending domain needs SPF, DKIM and DMARC records, or the activation emails will land in spam.
 4. **Configuration**, all in the environment (full list in `config.py`):
 
    ```sh
@@ -172,3 +174,29 @@ with the end date and a day count; after the date the page hides it and shows li
 discount is two **Discounts** (Catalog): monthly, restricted to the three monthly prices, recurring for 12 billing periods; annual, restricted to
 the three annual prices, recurring for 1 billing period; both with the same expiry date. List prices must be 60/50, 120/100 and 110/90 so that
 40% is exact to the cent and the site shows exactly what Paddle charges.
+
+
+The live checkout settings (price and discount ids, offer end 2027-02-01) are in `deploy/paddle/checkout.live.json`, including the public `live_` client-side token.
+
+
+## Plans and downloads (portal pages)
+
+`/portal` shows the free trial, Individual, Professional, Team (per examiner) and Enterprise cards with the list prices from `site/site.json`, the signed-in customer's current plan or trial, and the launch offer only while it is valid. Subscribe buttons go to `/portal/buy` once the checkout settings exist; until then the card says "Ask us for a licence". `/portal/downloads` groups the release-manifest files by platform with each file's SHA-256 and a verify command. With no manifest it says the first public build is being prepared; it never invents a file.
+
+## My dashboard and the user menu
+`/portal` is the dashboard: "Welcome, <first name>", Profile details (username = email, name, company, country), Resources (downloads, support@ravnir.org, review), then plan, download and activation steps. The nav shows the signed-in name as a menu (`<details>`, no JavaScript): My dashboard, Free trial and downloads, Account and password, Log out. Even the free trial needs an account: the trial licence is issued only after the email is activated.
+Website images of console screens carry a caption taken from the same text as the live demo page (`caption()` in `scripts/build_site.py`), so a caption never claims more than the demo does.
+
+## Emails
+
+Same palette and logo as the website (night background, panel card, flare button; plain-text twin; the logo is a static file on ravnir.org, no tracking, no scripts). Messages: activation, welcome (sent after activation), password reset, password changed (sent after a change or a reset), account-exists notice, trial licence ready. Receipts and invoices for paid plans are sent by Paddle (the merchant of record), not by the portal.
+
+## Downloads, plans and buying (Splunk-style flow)
+
+- Downloads: a "Get started" band, the licence card (or a "Start my 14-day trial" button), then one tab per operating system (Windows,
+  macOS, Linux) listing every package with its platform and SHA-256. The tabs are radio inputs and CSS, so the page keeps its no-script CSP.
+  The website's download page sends visitors to `/start?next=/portal/downloads` ("Sign in to download").
+- Plan cards use the same wording as the website pricing page; while the launch offer runs they show the struck list price and the
+  offer price (40% off the first year), and the list price only once it ends.
+- Buy page: an order summary (plan, billing, list price, launch offer, what is paid today, price from the second year) next to the payment
+  card. If Paddle cannot start, the customer sees one calm notice after pressing the button and the reason goes to the browser console.

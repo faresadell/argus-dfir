@@ -1,0 +1,15 @@
+# portal.<domain>: the customer portal. hooks.<domain>: ONLY the Paddle webhook path is forwarded to billing; everything else is 404.
+portal.{$RAVNIR_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy portal:8095
+}
+
+hooks.{$RAVNIR_DOMAIN} {
+	@paddle path /webhooks/paddle
+	handle @paddle {
+		reverse_proxy billing:8090
+	}
+	handle {
+		respond "Not found" 404
+	}
+}

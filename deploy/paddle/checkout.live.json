@@ -1,0 +1,14 @@
+{
+  "environment": "production",
+  "client_token": "live_bfaac4e9ac0ccd0809cb7694cf8",
+  "prices": {
+    "individual": {"monthly": "pri_01ma704d0f1kvz21aj6knbqycj", "annual": "pri_01ma706sk4fft9mgmfc1hce1k5"},
+    "professional": {"monthly": "pri_01ma70ak3bv23phpdyk4j072p5", "annual": "pri_01ma70bgn0vg23587t3jw51mzg"},
+    "team": {"monthly": "pri_01ma70ejvtqpmmhvsbqrwpaz4n", "annual": "pri_01ma70fa6918zs9rvzwq1j8rje"}
+  },
+  "discounts": {
+    "monthly": "dsc_01ma72054qw781thrknbjdn4jb",
+    "annual": "dsc_01ma7266k2qke1z3gatvyvnat2"
+  },
+  "offer_ends": "2027-02-01"
+}

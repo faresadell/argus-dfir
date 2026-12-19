@@ -7,7 +7,8 @@
   ARGUS_PORTAL_TRIAL_KEY_PASSPHRASE_FILE  its passphrase
   ARGUS_PORTAL_TRIAL_KEY_ID               must start with "trial-"; its public key goes into license_keys.txt of a release build
   ARGUS_PORTAL_MFA_KEY_FILE               64 hex characters: encrypts admins' authenticator secrets
-  ARGUS_PORTAL_MAIL                       "smtp" or "outbox:<directory>"
+  ARGUS_PORTAL_MAIL                       "resend", "smtp" or "outbox:<directory>"
+  ARGUS_PORTAL_RESEND_KEY_FILE            Resend API key (re_...), owner-only file, used when ARGUS_PORTAL_MAIL=resend
   ARGUS_PORTAL_MAIL_FROM                  sender address, e.g. no-reply@ravnir.org
   ARGUS_PORTAL_SMTP_HOST / _PORT / _USER  SMTP server (port 587 STARTTLS, or 465 implicit TLS)
   ARGUS_PORTAL_SMTP_PASSWORD_FILE         SMTP password or API key
@@ -74,7 +75,7 @@ def build(env=os.environ):
 
     from .app import Portal
     from .checkout import CheckoutConfigError, load as load_checkout
-    from .mail import OutboxMailer, SmtpMailer
+    from .mail import OutboxMailer, ResendMailer, SmtpMailer
     from .store import Store
     from .trials import TrialIssuer
 
@@ -100,13 +101,18 @@ def build(env=os.environ):
     mode = _req(env, "ARGUS_PORTAL_MAIL")
     if mode.startswith("outbox:"):
         mailer = OutboxMailer(mode.split(":", 1)[1])
+    elif mode == "resend":
+        try:
+            mailer = ResendMailer(read_secret_file(_req(env, "ARGUS_PORTAL_RESEND_KEY_FILE"), "Resend key file").decode().strip())
+        except ValueError as ex:
+            raise PortalConfigError(str(ex)) from ex
     elif mode == "smtp":
         mailer = SmtpMailer(_req(env, "ARGUS_PORTAL_SMTP_HOST"), int(env.get("ARGUS_PORTAL_SMTP_PORT", "587")),
                             env.get("ARGUS_PORTAL_SMTP_USER", ""),
                             read_secret_file(_req(env, "ARGUS_PORTAL_SMTP_PASSWORD_FILE"), "SMTP password file").decode().strip(),
                             implicit_tls=env.get("ARGUS_PORTAL_SMTP_PORT") == "465")
     else:
-        raise PortalConfigError('ARGUS_PORTAL_MAIL must be "smtp" or "outbox:<directory>"')
+        raise PortalConfigError('ARGUS_PORTAL_MAIL must be "resend", "smtp" or "outbox:<directory>"')
     box = SecretBox.from_file(env["ARGUS_PORTAL_MFA_KEY_FILE"]) if env.get("ARGUS_PORTAL_MFA_KEY_FILE") else None
     files = load_manifest(env["ARGUS_PORTAL_RELEASE_MANIFEST"]) if env.get("ARGUS_PORTAL_RELEASE_MANIFEST") else []
     try:

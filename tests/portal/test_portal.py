@@ -135,6 +135,22 @@ class SignUp(Base):
         self.assertIn("already have", msgs[1]["Subject"])
         self.assertEqual(len(self.store.accounts()), 1)
 
+    def test_email_first_start_is_the_same_for_every_address(self):
+        self.signup()           # ana@example.com has an account
+        a = self.c.post("/start", data={"email": "ana@example.com"}, headers=ORIGIN)
+        b = self.c.post("/start", data={"email": "nobody@example.com"}, headers=ORIGIN)
+        self.assertEqual((a.status_code, b.status_code), (200, 200))
+        norm = lambda r, m: r.text.replace(m, "X")
+        self.assertEqual(norm(a, "ana@example.com"), norm(b, "nobody@example.com"))     # no account enumeration
+        self.assertIn("Enter your password", a.text)
+        self.assertIn("/signup?email=ana@example.com", a.text)
+        bad = self.c.post("/start", data={"email": "nope"}, headers=ORIGIN)
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.c.post("/start", data={"email": "a@example.com"}).status_code, 403)   # needs same-origin
+        self.assertIn("Work email", self.c.get("/start").text)
+        self.assertIn('value="new@example.com"', self.c.get("/signup?email=new@example.com").text)
+        self.assertNotIn("evil", self.c.get("/signup?email=%22%3E%3Cscript%3Eevil").text)
+
     def test_validation(self):
         for over, needle in (({"email": "nope"}, "valid email"), ({"password2": "different-Password-1"}, "do not match"),
                              ({"terms": ""}, "terms"), ({"country": "Atlantis"}, "country"), ({"password": "short", "password2": "short"},
@@ -443,6 +459,26 @@ class PaidLicences(Base):
         return {"license_id": lid, "subscription_id": "sub_1", "plan": plan, "not_after": payload["not_after"], "issued_at": payload["issued_at"],
                 "document": json.dumps(doc), "body": body}
 
+    def test_portal_shows_the_current_plan_and_the_downloads_page_lists_files(self):
+        from argus_portal.paid import import_paid
+        import_paid(self.store, [self.row()], self.keys, lambda *_: True)
+        page = self.c.get("/portal").text
+        self.assertIn("Your subscription", page)
+        self.assertIn("Your current plan", page)
+        self.assertIn("support@ravnir.org", page)
+        for needle in ("Profile details", "Username", "Get started", "dtile", "/static/3d/server.jpg", "Plans and subscription", 'class="usermenu"', "My dashboard", "Free trial and downloads", "Log out"):
+            self.assertIn(needle, page, needle)
+        self.assertNotIn("<script", page)
+        d = self.c.get("/portal/downloads")
+        self.assertEqual(d.status_code, 200)
+        for needle in ("Choose your download", "Linux x64", "ravnir-linux-x64.tar.gz", "0" * 64, "Download now", "sha256sum ravnir-linux-x64.tar.gz",
+                       "/portal/download/ravnir-linux-x64.tar.gz"):
+            self.assertIn(needle, d.text, needle)
+        self.assertNotIn("You do not have a licence yet", d.text)
+        self.assertEqual(self.client().get("/portal/downloads").headers["location"], "/login")
+        self.p.files = []
+        self.assertIn("first public build is being prepared", self.c.get("/portal/downloads").text)
+
     def test_import_matches_stores_once_and_serves_only_to_the_owner(self):
         from argus_portal.paid import import_paid
         sent = []
@@ -528,6 +564,18 @@ class Checkout(Base):
         self.assertNotIn("paddle", self.c.get("/portal").headers["content-security-policy"])
         self.assertNotIn('id="qty"', r.text)
         self.assertIn('id="qty"', self.c.get("/portal/buy?plan=team&cycle=monthly").text)       # examiners only for Team
+
+    def test_plan_cards_show_real_prices_the_offer_and_subscribe_links(self):
+        page = self.c.get("/portal").text
+        for needle in ("Free trial", "Individual", "Professional", "Team", "Enterprise", "$50", "$100", "$90", "$60", "$120", "$110",
+                       "per examiner per month", "/portal/buy?plan=team&amp;cycle=annual", "/portal/buy?plan=individual&amp;cycle=monthly",
+                       "Launch offer", "40% off your first year", "1 February 2027", "Start my 14-day trial",
+                       "<s>$50</s> <b>$30</b>", "<s>$100</s> <b>$60</b>", "<s>$90</s> <b>$54</b>", "Contact sales"):
+            self.assertIn(needle, page, needle)
+        self.wall[0] = datetime(2027, 2, 2, tzinfo=timezone.utc).timestamp()      # after the offer: it is not advertised
+        after = self.c.get("/portal").text
+        self.assertNotIn("Launch offer", after)
+        self.assertNotIn("<s>$50</s>", after)                                   # list prices only once the offer is over
 
     def test_offer_over_means_no_discount_is_sent(self):
         self.wall[0] = datetime(2027, 2, 2, 12, tzinfo=timezone.utc).timestamp()

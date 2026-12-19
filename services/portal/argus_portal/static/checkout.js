@@ -8,13 +8,17 @@
   var err = document.getElementById("pay-error");
   if (!box || !btn) return;
   var d = box.dataset;
-  function fail() { if (err) err.hidden = false; btn.disabled = false; }
+  var ready = false, why = "";
+  // The reason stays in the browser console for support; the customer sees one calm notice, only after pressing the button.
+  function fail(reason) { if (reason) why = reason; if (window.console) console.error("Ravnir checkout: " + why); if (err) err.hidden = false; btn.disabled = false; }
   try {
     if (!window.Paddle) throw new Error("paddle.js did not load");
     if (d.env === "sandbox") window.Paddle.Environment.set("sandbox");
     window.Paddle.Initialize({ token: d.token });
-  } catch (e) { fail(); return; }
+    ready = true;
+  } catch (e) { why = String(e && e.message || e); }
   btn.addEventListener("click", function () {
+    if (!ready) { fail(); return; }
     btn.disabled = true;
     var qtyEl = document.getElementById("qty");
     var qty = 1;
@@ -26,10 +30,10 @@
       items: [{ priceId: d.price, quantity: qty }],
       customer: { email: d.email },
       customData: { portal_account: d.account, argus_customer: d.company },
-      settings: { displayMode: "overlay", successUrl: d.success, theme: "light" }
+      settings: { displayMode: "overlay", successUrl: d.success, theme: "dark" }
     };
     if (d.discount) opts.discountId = d.discount;
-    try { window.Paddle.Checkout.open(opts); } catch (e) { fail(); return; }
+    try { window.Paddle.Checkout.open(opts); } catch (e) { fail(String(e && e.message || e)); return; }
     btn.disabled = false;
   });
 })();

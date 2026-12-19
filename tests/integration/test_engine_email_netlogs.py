@@ -76,6 +76,7 @@ class EmailAndNetworkLogs(_td.Documents):
             self.assertEqual(rules(rep), ["netlog_ids_alert"])
             self.assertIn("1:123:2", rep["findings"][0]["title"])
             self.assertNotIn("SECRET-PACKET", str(rep))
+            self.stop_worker()  # _go starts a new worker for each format. Stop this one before the next call.
 
     def test_ids_fast_alerts(self):
         def a(i, sid, msg, src, dst, pri):

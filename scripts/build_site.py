@@ -106,6 +106,15 @@ TOUR = [("01-dashboard.jpg", "Sign in", "Examiners land on a dashboard computed 
         ("08-report.jpg", "Signed report", "The report carries its own SHA-256 and lists how each result was produced."),
         ("09-hunting.jpg", "Threat hunting", "Run hunts across cases and keep the queries and results with the case."),
         ("10-incidents.jpg", "Incident response", "Playbooks with tasks that need a second person to approve and verify.")]
+CAP = {img: (t, d) for img, t, d in TOUR}
+
+
+def caption(img: str) -> str:
+    """Explains what the screen shows, from the same TOUR text the demo page uses, so a caption never says more than the demo does."""
+    t, d = CAP[img]
+    return f"<figcaption><b>{e(t)}.</b> {e(d)} Synthetic evidence.</figcaption>"
+
+
 STORIES = [("02-evidence.jpg", "Evidence that stays untouched",
             "Every item is hashed with SHA-256, SHA-1 and MD5 while it streams in, checked against the hash declared at collection and stored "
             "read-only. Re-hash it at any time and compare it with the hashes taken on intake.", "See how a case is protected", "security.html"),
@@ -449,7 +458,7 @@ class Site:
         p, c = self.cfg["product"], self.cfg
         offer = self.offer()
         legal = "".join(f'<li><a href="{up}legal/{k}.html">{e(v)}</a></li>' for k, v in LEGAL.items())
-        signin = f'<a class="signin" href="{e(self.portal())}/login">Sign in</a>' if self.portal() else ""
+        signin = f'<a class="signin" href="{e(self.portal())}/start">Sign in</a>' if self.portal() else ""
         return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -703,7 +712,7 @@ class Site:
         stories = "".join(
             f'<article class="story{" flip" if i % 2 else ""}"><div class="story-copy"><span class="bar-accent" aria-hidden="true"></span><h3>{e(t)}</h3>'
             f'<p>{e(d)}</p><a class="btn outline" href="{h}">{e(b)}</a></div>'
-            f'<figure class="story-shot tilt"><img src="assets/media/tour/{img}" alt="{e(t)}: real screen from {p}, synthetic evidence" loading="lazy" width="1440" height="900"></figure></article>'
+            f'<figure class="story-shot tilt"><img src="assets/media/tour/{img}" alt="{e(t)}: real screen from {p}, synthetic evidence" loading="lazy" width="1440" height="900">{caption(img)}</figure></article>'
             for i, (img, t, d, b, h) in enumerate(STORIES))
         marquee = "".join(f"<li>{t}</li>" for t in TOOLS)
         teaser = "".join(self.plan_card(x, compact=True) for x in self.prices())
@@ -797,7 +806,7 @@ missing, and none of them is advertised anywhere else on this site.</p>
         d = PRODUCTS[key]
         sub = lambda s: e(s.replace("{p}", self.cfg["product"]))
         shot = lambda img, alt: (f'<figure class="pshot"><img src="assets/media/tour/{img}" alt="{sub(alt)}: real screen from {p}, synthetic evidence" '
-                                 'loading="lazy" width="1440" height="900"></figure>')
+                                 f'loading="lazy" width="1440" height="900">{caption(img)}</figure>')
         secs = "".join(f'<section class="psec" aria-labelledby="{sid}"><h2 id="{sid}">{sub(t)}</h2><p class="lede">{sub(x)}</p>{shot(img, t)}</section>'
                        for sid, t, x, img in d["sections"])
         feats = "".join(f'<article class="pfeat"><h3>{sub(t)}</h3><p class="pf-sub">{sub(s)}</p><p>{sub(x)}</p>{shot(img, t)}</article>'
@@ -1045,7 +1054,7 @@ from examiners, and response tasks need approval and verification by a second pe
 <section class="band" aria-labelledby="vr-h"><div class="wrap">
 <div class="story"><div class="story-copy"><span class="bar-accent" aria-hidden="true"></span><h2 id="vr-h">Reporting a vulnerability</h2>
 <p>{report} Please do not include real case evidence in reports.</p><a class="btn pill" href="limits.html">See what is still limited {icon("arrow", "arr")}</a></div>
-<figure class="story-shot tilt"><img src="assets/media/tour/03-integrity.jpg" alt="Integrity check: real screen from {p}, synthetic evidence" loading="lazy" width="1440" height="900"></figure></div>
+<figure class="story-shot tilt"><img src="assets/media/tour/03-integrity.jpg" alt="Integrity check: real screen from {p}, synthetic evidence" loading="lazy" width="1440" height="900">{caption("03-integrity.jpg")}</figure></div>
 </div></section>
 </div>"""
 
@@ -1093,11 +1102,12 @@ collection, integrations and teamwork. The free trial includes all of it.</p></d
         if self.portal():
             pu = e(self.portal())
             steps = f"""<ol class="steps">
-<li><span class="sn">1</span><h3>Create your account</h3><p>Your name, work email and a password. We email you a link to activate it.</p>
-<a class="btn flare small" href="{pu}/signup">Create account</a></li>
-<li><span class="sn">2</span><h3>Download and get your licence</h3><p>Your portal has the installers and your {days}-day trial licence, signed by us
-the moment you ask for it. No credit card.</p><a class="btn line small" href="{pu}/login">Sign in to your portal</a></li>
-<li><span class="sn">3</span><h3>Load it and start a case</h3><p>An administrator loads the licence in the console. It is verified offline, so {p} never contacts us.</p></li>
+<li><span class="sn">1</span><h3>Enter your work email</h3><p>Start with your email. You sign in if you already have an account, or create one in a minute.
+No credit card.</p><a class="btn flare small" href="{pu}/start">Start my free trial</a></li>
+<li><span class="sn">2</span><h3>Activate your account</h3><p>We email you a link. One click confirms your address and opens your portal.</p></li>
+<li><span class="sn">3</span><h3>Choose a plan, download, load the licence</h3><p>Your portal has the installers and your {days}-day trial licence, signed by us the moment
+you ask for it. An administrator loads it in the console; it is verified offline, so {p} never contacts us.</p>
+<a class="btn line small" href="{pu}/start">Sign in to your portal</a></li>
 </ol>"""
         else:
             steps = f"""<ol class="steps">
@@ -1135,8 +1145,16 @@ exportable, and nothing is deleted.</p><div class="actions"><a class="btn line" 
 </div></div></section>"""
         if not m:
             cards = "".join(f'<div><span class="ico">{art("download")}</span><h3>{name}</h3><p class="none">Not published yet.</p></div>' for name, _ in PLATFORMS)
-            return self.head("Download", "There is no public release yet. Evaluation builds are provided on request.",
-                             f'<a class="btn flare" href="contact.html">Request an evaluation {icon("arrow", "arr")}</a>') + f"""
+            portal = (self.cfg.get("portal_url") or "").rstrip("/")
+            if portal:
+                lede = ("Downloads live in your Ravnir account, next to your licence. There is no public release yet: sign in or start your "
+                        "trial now, and we email you the day the first build is ready.")
+                cta = (f'<a class="btn flare" href="{e(portal)}/start?next=/portal/downloads">Sign in to download {icon("arrow", "arr")}</a>'
+                       f'<a class="btn line" href="{e(portal)}/start">Start your free trial</a>')
+            else:
+                lede = "There is no public release yet. Evaluation builds are provided on request."
+                cta = f'<a class="btn flare" href="contact.html">Request an evaluation {icon("arrow", "arr")}</a>'
+            return self.head("Download", lede, cta) + f"""
 <div class="page">
 <section class="band" aria-label="Installers"><div class="wrap"><div class="dl">{cards}</div>
 <p class="muted">Every published file will be listed here with its SHA-256 and signature instructions. Nothing is offered for download
@@ -1159,7 +1177,7 @@ before it has passed our release gate.</p></div></section>
     def contact(self) -> str:
         sales, support = self.mail_link("contact_email"), self.mail_link("support_email")
         later = "<p>Our sales and support addresses are published with the first release.</p>"
-        portal = (f'<p class="muted">You can already <a href="{e(self.portal())}/signup">create an account</a> and start a free trial '
+        portal = (f'<p class="muted">You can already <a href="{e(self.portal())}/start">create an account</a> and start a free trial '
                   "without writing to us.</p>") if self.portal() else ""
         return self.head("Talk to us", "Purchases, free trials, quotes and support.") + f"""
 <div class="page">

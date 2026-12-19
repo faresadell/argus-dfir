@@ -127,5 +127,7 @@ have different ids, so keep one file for each). Team is billed per examiner: the
 }
 ```
 
+The live ids are committed in `deploy/paddle/price-map.live.json` (public ids only, checked by `tests/billing/test_paddle_catalog.py`).
+
 Catalog as configured on 2026-12-19 (USD, tax excluded): Individual 60 monthly / 600 annual; Professional 120 / 1200; Team 110 / 1080
 per examiner, quantity 1 to 10. Each launch discount (40%) is applied by Paddle at checkout; licences do not depend on it.

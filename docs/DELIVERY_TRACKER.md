@@ -32,6 +32,8 @@ Keep private keys outside the repository. Owner-controlled items in CODEX_HANDOF
 
 ## Integration checks
 
+- Integration with 569a29b retained the portal configuration, vendor services and checkout work. The combined local regression run passed 348 tests and 555 subtests. It skipped 17 checks requiring external tools, isolation or IDS samples. The isolated email/network rerun after test worker cleanup passed 19 with four dependency skips. The runner restart test passed separately after a timeout in the informational CI suite.
+
 - The consolidated console passed 49 Chromium steps. These cover server-side triage, team navigation, a narrow viewport, reduced motion, context-loss fallback, verifier, proposals, capture slices, intake and local TOTP QR. A synthetic loopback provider received exactly three calls for one approved review, returning two cited hypotheses. No quality claim for live inference.
 - Focused assistant, Director, verifier and access checks passed 96 tests and 551 subtests. Two real runner tests exercised synthetic Suricata and forwarded Wazuh records and existing fast-log inputs. The portal, billing, website and platform regression run passed 79 tests. Node ran six interop tests.
 - Windows x64, macOS Intel and Apple Silicon, and Linux x64 passed launcher and compatibility checks in [the eb4ad43 build](https://github.com/faresadell/Ravnir/actions/runs/50482295852). Confirm the artifact commit before use. That revision predates the model review batch and merged portal changes.

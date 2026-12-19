@@ -1,0 +1,8 @@
+{
+  "pri_01ma704d0f1kvz21aj6knbqycj": {"plan": "individual", "seats": 1},
+  "pri_01ma706sk4fft9mgmfc1hce1k5": {"plan": "individual", "seats": 1},
+  "pri_01ma70ak3bv23phpdyk4j072p5": {"plan": "professional", "seats": 1},
+  "pri_01ma70bgn0vg23587t3jw51mzg": {"plan": "professional", "seats": 1},
+  "pri_01ma70ejvtqpmmhvsbqrwpaz4n": {"plan": "team", "seats_per_unit": 1},
+  "pri_01ma70fa6918zs9rvzwq1j8rje": {"plan": "team", "seats_per_unit": 1}
+}
