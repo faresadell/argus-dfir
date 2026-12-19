@@ -32,7 +32,7 @@ def page(title: str, body: str, *, user: dict | None = None, csrf: str = "", sit
 </head><body>
 <header class="bar"><a class="brand" href="{home}">{LOGO}<span>Ravnir</span></a>{nav}</header>
 <main class="{'wide' if wide else 'narrow'}">{body}</main>
-<footer class="foot">Ravnir customer portal. Questions: reply to any email from us.</footer>
+<footer class="foot">Ravnir customer portal. Questions: <a href="mailto:support@ravnir.org">support@ravnir.org</a></footer>
 </body></html>"""
 
 
