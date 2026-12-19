@@ -78,7 +78,8 @@ class TemplateTests(unittest.TestCase):
                   EM.password_changed("https://portal.ravnir.org/login")):
             self.assertTrue(m["subject"] and m["text"] and m["html"])
             self.assertIn("https://", m["text"])
-            self.assertNotRegex(m["html"], r"<img|<script|<link|src=|url\(http")
+            self.assertNotRegex(m["html"], r"<script|<link|url\(http")
+            self.assertEqual(re.findall(r'src="([^"]+)"', m["html"]), ["https://ravnir.org/assets/mark.png"])   # only our own logo
             self.assertEqual(m["html"].count("<html"), 1)
         v = EM.verify(self.URL, "Ana Silva")
         self.assertIn(f'href="{self.URL}"', v["html"])

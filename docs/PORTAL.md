@@ -189,4 +189,4 @@ Website images of console screens carry a caption taken from the same text as th
 
 ## Emails
 
-Light layout (wordmark bar, one heading, short text, one button, plain-text twin, no images, no tracking). Messages: activation, welcome (sent after activation), password reset, password changed (sent after a change or a reset), account-exists notice, trial licence ready. Receipts and invoices for paid plans are sent by Paddle (the merchant of record), not by the portal.
+Same palette and logo as the website (night background, panel card, flare button; plain-text twin; the logo is a static file on ravnir.org, no tracking, no scripts). Messages: activation, welcome (sent after activation), password reset, password changed (sent after a change or a reset), account-exists notice, trial licence ready. Receipts and invoices for paid plans are sent by Paddle (the merchant of record), not by the portal.

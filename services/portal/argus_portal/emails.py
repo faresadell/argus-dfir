@@ -6,34 +6,41 @@ from __future__ import annotations
 
 from html import escape as e
 
-BG, CARD, LINE, TEXT, MUTED, FLAME, INK = "#f3f4f8", "#ffffff", "#e3e6ef", "#1b2140", "#6b7390", "#ff6b35", "#050816"
+# the website's own palette (site/style.css): night #050816, panel #0d1434, line #1f2a5c, flare amber -> flame -> rose
+NAVY, PANEL, LINE, TEXT, MUTED, FLAME = "#050816", "#0d1434", "#1f2a5c", "#eceefa", "#a3aacb", "#ff6b35"
+LOGO_URL = "https://ravnir.org/assets/mark.png"        # our own static file; if images are blocked the wordmark still reads
 
 
 def _button(url: str, label: str) -> str:
-    return (f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px 0 8px"><tr><td style="border-radius:8px;'
-            f'background:{FLAME}"><a href="{e(url, quote=True)}" style="display:inline-block;padding:14px 30px;'
-            f'font:700 16px/1 Arial,Helvetica,sans-serif;color:#ffffff;text-decoration:none;border-radius:8px">{e(label)}</a></td></tr></table>')
+    return (f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px 0 8px"><tr><td style="border-radius:10px;'
+            f'background:{FLAME};background-image:linear-gradient(90deg,#ffb13b,#ff6b35,#e5265c)">'
+            f'<a href="{e(url, quote=True)}" style="display:inline-block;padding:15px 30px;font:700 16px/1 Arial,Helvetica,sans-serif;'
+            f'color:#1a0b05;text-decoration:none;border-radius:10px">{e(label)}</a></td></tr></table>')
 
 
 def layout(preheader: str, heading: str, paragraphs: list[str], *, button: tuple[str, str] | None = None, footer: str = "") -> str:
-    """Light, plain layout in the style of the big vendors' account emails: wordmark bar, one heading, short text, one button."""
+    """Same palette and logo as the website: night background, panel card, flare button. Table layout with inline styles (email clients
+    ignore external CSS). The only remote content is the logo, a static file on our own domain; there are no tracking pixels or scripts."""
     body = "".join(f'<p style="margin:0 0 16px;font:16px/1.65 Arial,Helvetica,sans-serif;color:{TEXT}">{p}</p>' for p in paragraphs)
     btn = _button(*button) if button else ""
     link = (f'<p style="margin:18px 0 0;font:13px/1.55 Arial,Helvetica,sans-serif;color:{MUTED}">If the button does not work, copy this '
             f'address into your browser:<br><span style="word-break:break-all;color:{TEXT}">{e(button[0])}</span></p>') if button else ""
     return f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
 <title>{e(heading)}</title></head>
-<body style="margin:0;padding:0;background:{BG}">
+<body style="margin:0;padding:0;background:{NAVY}">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">{e(preheader)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{BG}"><tr><td align="center" style="padding:28px 12px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:{CARD};border:1px solid {LINE};border-radius:10px">
-<tr><td style="background:{INK};border-radius:10px 10px 0 0;padding:20px 32px;font:800 22px Arial,Helvetica,sans-serif;color:#ffffff">Ravnir<span style="color:{FLAME}">.</span></td></tr>
-<tr><td style="padding:34px 32px 30px">
-<h1 style="margin:0 0 20px;font:700 26px/1.25 Arial,Helvetica,sans-serif;color:{INK}">{e(heading)}</h1>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{NAVY}"><tr><td align="center" style="padding:30px 12px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px">
+<tr><td style="padding:0 4px 22px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="padding-right:10px"><img src="{LOGO_URL}" width="36" height="36" alt="" style="display:block;border:0"></td>
+<td style="font:800 24px Arial,Helvetica,sans-serif;color:#ffffff">Ravnir</td></tr></table></td></tr>
+<tr><td style="height:3px;background:#ff6b35;background-image:linear-gradient(90deg,#ffb13b,#ff6b35,#e5265c);border-radius:3px 3px 0 0;font-size:0;line-height:0">&nbsp;</td></tr>
+<tr><td style="background:{PANEL};border:1px solid {LINE};border-top:0;border-radius:0 0 16px 16px;padding:34px 30px 30px">
+<h1 style="margin:0 0 20px;font:800 27px/1.2 Arial,Helvetica,sans-serif;color:#ffffff">{e(heading)}</h1>
 {body}{btn}{link}
 </td></tr>
-<tr><td style="padding:18px 32px 24px;border-top:1px solid {LINE};font:12px/1.65 Arial,Helvetica,sans-serif;color:{MUTED}">{footer or "You are receiving this because of activity on your Ravnir account."}<br>Questions? Write to support@ravnir.org<br>Ravnir &middot; digital forensics and incident response</td></tr>
+<tr><td style="padding:20px 4px 0;font:12px/1.7 Arial,Helvetica,sans-serif;color:{MUTED}">{footer or "You are receiving this because of activity on your Ravnir account."}<br>Questions? Write to support@ravnir.org<br>Ravnir &middot; digital forensics and incident response</td></tr>
 </table></td></tr></table></body></html>"""
 
 
