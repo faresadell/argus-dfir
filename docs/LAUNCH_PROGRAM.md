@@ -198,7 +198,7 @@ Ravnir is **not launch-ready** until every row in sections 1–12 is V, D, or B 
 |---|---|---|
 | Release gate, attestation, owner-key trust | V (gate refuses without the owner key) | Signing happens once at the end (owner's own machine) |
 | Hash-pinned build environment | V | — |
-| SBOM (CycloneDX 1.5 from the built images, docs/SBOM.md) | V | L7b |
+| SBOM (CycloneDX 1.5 from the built images, docs/SBOM.md) | V | L7b. See docs/SBOM.md for CI provenance scope. |
 | Vulnerability gate on the SBOM (offline OSV matching, waivers, docs/SBOM.md) | I | L8d; real-data run on this host, a product-image run is part of each release |
 | Signed container images | M | L7 (signing at the end) |
 

@@ -98,3 +98,7 @@ The fixtures are synthetic.
   release step, with the owner's key.
 - The sandboxed worker's tools (Sleuth Kit, ExifTool, qpdf) on the dedicated worker VM: they are not in these images. Their versions are
   recorded by the tool registry (`docs/TOOL_ECOSYSTEM.md`).
+
+## Preview integrity
+
+On master the Preview integrity workflow builds both images and inventories them by commit. A separate pinned Ubuntu runner checks committed evidence before regenerating it, compares stable outputs and runs release-check. Download receipt, inventory and preview-provenance from the same successful run. Verify each subject with `gh attestation verify FILE --repo faresadell/Ravnir`. This GitHub provenance covers the image SBOM and evidence records only. Desktop binaries remain unsigned. Commercial release still requires owner attestation on the owner's machine and the vulnerability gate below the release procedure.
