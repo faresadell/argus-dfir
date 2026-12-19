@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from html import escape as e
+from urllib.parse import quote
 
 LOGO = ('<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1">'
         '<stop offset="0" stop-color="#FFB13B"/><stop offset=".5" stop-color="#FF6B35"/><stop offset="1" stop-color="#E5265C"/></linearGradient>'
@@ -22,7 +23,7 @@ def page(title: str, body: str, *, user: dict | None = None, csrf: str = "", sit
         nav = (f'<nav class="top-nav"><a href="/portal">My portal</a>{admin}<a href="/account">Account</a>'
                f'<form method="post" action="/logout">{csrf_field(csrf)}<button class="link" type="submit">Sign out</button></form></nav>')
     else:
-        nav = '<nav class="top-nav"><a href="/login">Sign in</a><a class="btn small" href="/signup">Create account</a></nav>'
+        nav = '<nav class="top-nav"><a href="/start">Sign in</a><a class="btn small" href="/signup">Create account</a></nav>'
     home = e(site_url) if site_url else "/"
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -89,15 +90,33 @@ def check_email(email: str) -> str:
 <p class="muted">Nothing after a few minutes? Check spam, or <a href="/resend">send the link again</a>.</p></section>"""
 
 
-def login(error: str = "", info: str = "", email: str = "", otp: bool = False, csrf: str = "", nxt: str = "") -> str:
+def start(email: str = "", error: str = "", nxt: str = "") -> str:
+    """Step 1 of sign-in: the email only. The answer never depends on whether the address has an account (no enumeration)."""
+    hidden = f'<input type="hidden" name="next" value="{e(nxt)}">' if nxt else ""
+    return f"""<form class="card start" method="post" action="/start" novalidate><h1>Sign in to Ravnir</h1>
+<p class="lede">Enter your work email. You will sign in, or create your account, in the next step.</p>
+{notice(error, "error") if error else ""}{hidden}{field("email", "Work email", type_="email", value=email, auto="email")}
+<button class="btn" type="submit">Continue</button>
+<p class="alt">14-day free trial. No credit card.</p></form>"""
+
+
+def login(error: str = "", info: str = "", email: str = "", otp: bool = False, csrf: str = "", nxt: str = "", locked: bool = False) -> str:
     msg = (notice(error, "error") if error else "") + (notice(info, "ok") if info else "")
     otp_field = field("otp", "Authenticator code", auto="one-time-code", extra=' inputmode="numeric" maxlength="6"',
                       hint="Admins: the 6-digit code from your authenticator app.") if otp else ""
-    return f"""<form class="card" method="post" action="/login" novalidate>{csrf_field(csrf)}{f'<input type="hidden" name="next" value="{e(nxt)}">' if nxt else ""}<h1>Sign in</h1>{msg}
-{field("email", "Email", type_="email", value=email, auto="email")}
+    if locked:
+        who = (f'<p class="who"><b>{e(email)}</b> <a href="/start">Not you?</a></p><input type="hidden" name="email" value="{e(email)}">')
+        title, intro = "Enter your password", "Welcome back. Enter your password to open your portal and your downloads."
+        newhere = (f'<p class="newhere"><b>New to Ravnir?</b> <a class="btn line small" href="/signup?email={quote(email, safe="@")}">'
+                   "Create your account</a></p>")
+    else:
+        who = field("email", "Email", type_="email", value=email, auto="email")
+        title, intro, newhere = "Sign in", "", '<p class="alt">New here? <a href="/signup">Create an account</a></p>'
+    return f"""<form class="card" method="post" action="/login" novalidate>{csrf_field(csrf)}{f'<input type="hidden" name="next" value="{e(nxt)}">' if nxt else ""}<h1>{title}</h1>{f"<p class='lede'>{intro}</p>" if intro else ""}{msg}
+{who}
 {field("password", "Password", type_="password", auto="current-password")}{otp_field}
 <button class="btn" type="submit">Sign in</button>
-<p class="alt"><a href="/forgot">Forgot your password?</a> · New here? <a href="/signup">Create an account</a></p></form>"""
+<p class="alt"><a href="/forgot">Forgot your password?</a></p>{newhere}</form>"""
 
 
 def simple_email_form(title: str, action: str, intro: str, button: str, info: str = "") -> str:

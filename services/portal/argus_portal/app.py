@@ -183,12 +183,30 @@ def create_app(p: Portal) -> Starlette:
 
     # ---- public --------------------------------------------------------------------------------------------------------------------
     async def home(request: Request):
-        return RedirectResponse("/portal" if current(request) else "/login", status_code=303)
+        return RedirectResponse("/portal" if current(request) else "/start", status_code=303)
+
+    async def start(request: Request):
+        """Email first, like the big vendors, but the second step is the same page for every address: no account enumeration."""
+        if request.method != "POST":
+            nx = request.query_params.get("next", "")
+            return html(V.start(nxt=nx if NEXT_OK.match(nx) else ""), "Sign in", request)
+        if not same_origin(request):
+            return Response("cross-origin form refused", status_code=403)
+        f = await _form(request)
+        nxt = f.get("next", "") if NEXT_OK.match(f.get("next", "")) else ""
+        email = _norm_email(f.get("email", ""))
+        if not p.limiter.hit("start", _ip(request), 60, 900):
+            return html(V.start(email, "Too many attempts. Wait 15 minutes and try again.", nxt), "Sign in", request, status=429)
+        if not EMAIL.match(email) or len(email) > 254:
+            return html(V.start(email, "Enter a valid email address.", nxt), "Sign in", request, status=400)
+        return html(V.login(email=email, nxt=nxt, locked=True), "Enter your password", request)
 
     async def signup(request: Request):
         terms, privacy = p.site("legal/terms.html"), p.site("legal/privacy.html")
         if request.method != "POST":
-            return html(V.signup({}, terms_url=terms, privacy_url=privacy), "Create your account", request, wide=True)
+            pre = _norm_email(request.query_params.get("email", ""))
+            pre = pre if EMAIL.match(pre) and len(pre) <= 254 else ""
+            return html(V.signup({"email": pre}, terms_url=terms, privacy_url=privacy), "Create your account", request, wide=True)
         if not same_origin(request):
             return Response("cross-origin form refused", status_code=403)
         f = await _form(request)
@@ -270,7 +288,10 @@ def create_app(p: Portal) -> Starlette:
             info = ("Your password is changed. Sign in with the new one." if q.get("reset") else
                     "Your account is active. Sign in." if q.get("activated") else "")
             nx = q.get("next", "")
-            return html(V.login(info=info, nxt=nx if NEXT_OK.match(nx) else ""), "Sign in", request)
+            nx = nx if NEXT_OK.match(nx) else ""
+            if not info:
+                return html(V.start(nxt=nx), "Sign in", request)       # email first; /login keeps the full form for errors and notices
+            return html(V.login(info=info, nxt=nx), "Sign in", request)
         if not same_origin(request):
             return Response("cross-origin form refused", status_code=403)
         f = await _form(request)
@@ -621,7 +642,7 @@ def create_app(p: Portal) -> Starlette:
         return Response('{"status":"ok"}', media_type="application/json")
 
     routes = [
-        Route("/", home), Route("/healthz", health),
+        Route("/", home), Route("/healthz", health), Route("/start", start, methods=["GET", "POST"]),
         Route("/signup", signup, methods=["GET", "POST"]), Route("/verify", verify, methods=["GET", "POST"]),
         Route("/resend", resend, methods=["GET", "POST"]), Route("/login", login, methods=["GET", "POST"]),
         Route("/logout", logout, methods=["POST"]), Route("/forgot", forgot, methods=["GET", "POST"]),

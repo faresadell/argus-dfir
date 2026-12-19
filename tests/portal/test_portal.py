@@ -135,6 +135,22 @@ class SignUp(Base):
         self.assertIn("already have", msgs[1]["Subject"])
         self.assertEqual(len(self.store.accounts()), 1)
 
+    def test_email_first_start_is_the_same_for_every_address(self):
+        self.signup()           # ana@example.com has an account
+        a = self.c.post("/start", data={"email": "ana@example.com"}, headers=ORIGIN)
+        b = self.c.post("/start", data={"email": "nobody@example.com"}, headers=ORIGIN)
+        self.assertEqual((a.status_code, b.status_code), (200, 200))
+        norm = lambda r, m: r.text.replace(m, "X")
+        self.assertEqual(norm(a, "ana@example.com"), norm(b, "nobody@example.com"))     # no account enumeration
+        self.assertIn("Enter your password", a.text)
+        self.assertIn("/signup?email=ana@example.com", a.text)
+        bad = self.c.post("/start", data={"email": "nope"}, headers=ORIGIN)
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.c.post("/start", data={"email": "a@example.com"}).status_code, 403)   # needs same-origin
+        self.assertIn("Work email", self.c.get("/start").text)
+        self.assertIn('value="new@example.com"', self.c.get("/signup?email=new@example.com").text)
+        self.assertNotIn("evil", self.c.get("/signup?email=%22%3E%3Cscript%3Eevil").text)
+
     def test_validation(self):
         for over, needle in (({"email": "nope"}, "valid email"), ({"password2": "different-Password-1"}, "do not match"),
                              ({"terms": ""}, "terms"), ({"country": "Atlantis"}, "country"), ({"password": "short", "password2": "short"},

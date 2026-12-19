@@ -72,3 +72,8 @@ fieldset.stars{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.5rem
 .star{display:flex;gap:.35rem;align-items:center;border:1px solid var(--line2);border-radius:99px;padding:.35rem .8rem;font-size:.9rem;cursor:pointer}
 .star input{width:auto;margin:0}.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line2);box-shadow:none}
 td.acts{display:flex;gap:.4rem;flex-wrap:wrap}
+
+.who{margin:0;padding:.7rem .9rem;border:1px solid var(--line2);border-radius:10px;background:rgba(255,255,255,.03);display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.who a{font-size:.9rem}
+.newhere{margin:0;padding-top:1rem;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+.card.start{padding:2rem}

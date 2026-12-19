@@ -10,6 +10,7 @@ There is no third-party auth or database service, so no customer data leaves the
 
 ## What a customer does
 
+0. **Email first** at `/start` (also what `/login` shows): the visitor enters the email, then sees a password step for *every* address, with a "Create your account" button that carries the email to `/signup`. The page is identical whether or not an account exists, so there is no account enumeration (tested).
 1. **Create an account** at `/signup` with name, work email, company, country, a password (12+ characters) and acceptance of the terms.
    An optional box asks for product news.
 2. **Activate it.** The portal emails a link that works once and expires in 24 hours. Opening it shows an *Activate my account* button;
