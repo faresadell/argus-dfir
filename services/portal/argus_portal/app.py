@@ -256,6 +256,9 @@ def create_app(p: Portal) -> Starlette:
             return html(V.link_invalid("activation"), "Link not valid", request, status=400)
         S.mark_verified(aid)
         S.audit(acc["email"], "activated", aid, "", _ip(request))
+        if acc["role"] != "admin":
+            m = EM.welcome(p.base_url, acc.get("name") or "")
+            await run_in_threadpool(send, acc["email"], m["subject"], m["text"], m["html"])
         if acc["role"] == "admin":
             return RedirectResponse("/login?activated=1", status_code=303)   # admins still need their second factor
         return start_session(S.account(aid), request, "/portal?welcome=1")
@@ -366,6 +369,8 @@ def create_app(p: Portal) -> Starlette:
         S.mark_verified(aid)                 # the reset link proves the mailbox, like activation does
         S.end_all_sessions(aid)
         S.audit(acc["email"], "password_reset", aid, "all sessions ended", _ip(request))
+        m = EM.password_changed(f"{p.base_url}/login")
+        await run_in_threadpool(send, acc["email"], m["subject"], m["text"], m["html"])
         return RedirectResponse("/login?reset=1", status_code=303)
 
     # ---- signed in ------------------------------------------------------------------------------------------------------------------
@@ -493,6 +498,8 @@ def create_app(p: Portal) -> Starlette:
         S.set_password(a["id"], await run_in_threadpool(p.hasher.hash, pw))
         S.end_all_sessions(a["id"])
         S.audit(a["email"], "password_changed", a["id"], "all sessions ended", _ip(request))
+        m = EM.password_changed(f"{p.base_url}/login")
+        await run_in_threadpool(send, a["email"], m["subject"], m["text"], m["html"])
         return start_session(S.account(a["id"]), request, "/account")
 
     # ---- admin ----------------------------------------------------------------------------------------------------------------------

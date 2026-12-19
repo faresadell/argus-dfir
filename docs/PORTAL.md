@@ -186,3 +186,7 @@ The live checkout settings (price and discount ids, offer end 2027-02-01) are in
 ## My dashboard and the user menu
 `/portal` is the dashboard: "Welcome, <first name>", Profile details (username = email, name, company, country), Resources (downloads, support@ravnir.org, review), then plan, download and activation steps. The nav shows the signed-in name as a menu (`<details>`, no JavaScript): My dashboard, Free trial and downloads, Account and password, Log out. Even the free trial needs an account: the trial licence is issued only after the email is activated.
 Website images of console screens carry a caption taken from the same text as the live demo page (`caption()` in `scripts/build_site.py`), so a caption never claims more than the demo does.
+
+## Emails
+
+Light layout (wordmark bar, one heading, short text, one button, plain-text twin, no images, no tracking). Messages: activation, welcome (sent after activation), password reset, password changed (sent after a change or a reset), account-exists notice, trial licence ready. Receipts and invoices for paid plans are sent by Paddle (the merchant of record), not by the portal.

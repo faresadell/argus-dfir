@@ -74,7 +74,8 @@ class TemplateTests(unittest.TestCase):
 
     def test_every_template_has_text_html_link_and_no_remote_content(self):
         for m in (EM.verify(self.URL, "Ana Silva"), EM.reset(self.URL), EM.exists("https://p/login", "https://p/forgot"),
-                  EM.trial_ready("https://portal.ravnir.org", "TRIAL-1")):
+                  EM.trial_ready("https://portal.ravnir.org", "TRIAL-1"), EM.welcome("https://portal.ravnir.org", "Ana Silva"),
+                  EM.password_changed("https://portal.ravnir.org/login")):
             self.assertTrue(m["subject"] and m["text"] and m["html"])
             self.assertIn("https://", m["text"])
             self.assertNotRegex(m["html"], r"<img|<script|<link|src=|url\(http")
