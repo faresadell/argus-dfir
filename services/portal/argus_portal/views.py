@@ -143,38 +143,103 @@ def _date(iso: str | None) -> str:
     return e(iso[:16].replace("T", " ") + " UTC") if iso else "—"
 
 
+PLAN_CARDS = [
+    ("individual", "Individual", "One examiner", ["Cases, evidence, reports", "Malware triage and incident response", "Threat hunting"]),
+    ("professional", "Professional", "One examiner, more modules", ["Everything in Individual", "Endpoint collection", "Cloud and SaaS logs", "API and your own branding"]),
+    ("team", "Team", "Up to 10 examiners", ["Everything in Professional", "Shared cases for the whole team", "Price is per examiner"]),
+]
+
+
+def _plan_cards(csrf: str, has_trial: bool, trial_live: dict | None, ck_ready: bool, offer_text: str, contact_url: str, current: str) -> str:
+    if trial_live:
+        trial_btn = f'<p class="muted">Active until <b>{_date(trial_live["not_after"])}</b>.</p>'
+    elif has_trial:
+        trial_btn = '<p class="muted">Your trial has ended. Choose a plan to keep working.</p>'
+    else:
+        trial_btn = (f'<form method="post" action="/portal/trial">{csrf_field(csrf)}'
+                     '<button class="btn" type="submit">Start my 14-day trial</button></form>')
+    cards = [f'<li class="card plan"><h3>Free trial</h3><p class="price"><b>Free</b> <span>for 14 days</span></p>'
+             '<p class="muted">Every feature. Up to 3 examiners and 10 cases. No credit card.</p>' + trial_btn + '</li>']
+    for pid, name, who, bullets in PLAN_CARDS:
+        price = LIST_PRICE[pid]
+        unit = "per examiner per month" if pid == "team" else "per month"
+        li = "".join(f"<li>{e(b)}</li>" for b in bullets)
+        if current == pid:
+            act = '<p class="tag ok">Your current plan</p>'
+        elif ck_ready:
+            act = (f'<a class="btn" href="/portal/buy?plan={pid}&amp;cycle=annual">Subscribe yearly</a>'
+                   f'<a class="btn line" href="/portal/buy?plan={pid}&amp;cycle=monthly">Subscribe monthly</a>')
+        else:
+            act = f'<a class="btn line" href="{e(contact_url or "/portal")}">Ask us for a licence</a>'
+        cards.append(f'<li class="card plan{" current" if current == pid else ""}"><h3>{e(name)}</h3>'
+                     f'<p class="price"><b>${price["annual"]}</b> <span>{unit}, billed yearly</span></p>'
+                     f'<p class="muted">${price["monthly"]} {unit} if billed monthly. {e(who)}.</p><ul class="ticks">{li}</ul>{act}</li>')
+    cards.append('<li class="card plan"><h3>Enterprise</h3><p class="price"><b>Custom</b> <span>seats and terms as licensed</span></p>'
+                 '<p class="muted">Larger teams, single sign-on and your own terms.</p>'
+                 f'<a class="btn line" href="{e(contact_url or "/portal")}">Talk to sales</a></li>')
+    note = f'<p class="notice ok" role="status">{e(offer_text)}</p>' if offer_text else ""
+    return f'{note}<ul class="plans">{"".join(cards)}</ul>'
+
+
+def _file_rows(files: list) -> str:
+    groups: dict[str, list] = {}
+    for f in files:
+        groups.setdefault(f["platform"] or "Other", []).append(f)
+    out = []
+    for plat, items in groups.items():
+        rows = "".join(
+            f'<li class="file"><div><b>{e(f["name"])}</b><code title="SHA-256">{e(f["sha256"])}</code></div>'
+            f'<a class="btn small" href="/portal/download/{e(f["name"])}">Download now</a></li>' for f in items)
+        out.append(f'<section class="card"><h2>{e(plat)}</h2><ul class="files">{rows}</ul></section>')
+    return "".join(out)
+
+
+def downloads_page(files: list, has_licence: bool) -> str:
+    if files:
+        body = _file_rows(files)
+        first = files[0]["name"]
+        verify = (f'<section class="card"><h2>Check the file you downloaded</h2><p>Every file lists its SHA-256. Compare it with the file you '
+                  f'received before you install:</p><pre class="cmd">sha256sum {e(first)}</pre>'
+                  '<p class="muted">On Windows: <code>Get-FileHash &lt;file&gt; -Algorithm SHA256</code>. The two values must be identical.</p></section>')
+    else:
+        body = ('<section class="card"><h2>The first public build is being prepared</h2><p>We will email you the day it is ready to download. '
+                'Your account and your licence are already waiting for you here.</p></section>')
+        verify = ""
+    lic = ("" if has_licence else '<p class="notice">You do not have a licence yet. <a href="/portal">Start your free trial or choose a plan</a>; '
+           "you need the licence file to activate the app.</p>")
+    return f"""<h1>Choose your download</h1><p class="lede">Ravnir runs on your own server or workstation. Your evidence stays there.</p>{lic}
+{body}{verify}<p class="alt"><a href="/portal">Back to my portal</a></p>"""
+
+
 def portal(user: dict, csrf: str, trials: list, downloads: Iterable[dict], files: list, now_iso: str, msg: str = "",
-           contact_url: str = "", paid: list | None = None) -> str:
+           contact_url: str = "", paid: list | None = None, ck_ready: bool = False, offer_text: str = "") -> str:
     active = [t for t in trials if t["not_after"] > now_iso]
     live = [x for x in (paid or []) if x["not_after"] > now_iso]
-    if files:
-        dl = "".join(f'<li><a class="dlink" href="/portal/download/{e(f["name"])}"><b>{e(f["platform"])}</b><span>{e(f["name"])}</span>'
-                     f'<code title="SHA-256">{e(f["sha256"][:16])}…</code></a></li>' for f in files)
-        dl = f'<ul class="downloads">{dl}</ul><p class="muted">Check the SHA-256 shown on each file after downloading.</p>'
-    else:
-        dl = '<p class="muted">The first public build is being prepared. We will email you when it is ready to download.</p>'
     if live:
         x = live[0]
-        lic = (f'<p>Your <b>{e(x["plan"]).capitalize()}</b> licence <code>{e(x["license_id"])}</code> is valid until <b>{_date(x["not_after"])}</b>. '
-               'After each renewal your newest licence appears here, and we email it to you. Load the newest file in the app.</p>'
-               f'<a class="btn" href="/portal/licence/{e(x["license_id"])}">Download licence file</a>')
+        status = (f'<section class="card status"><h2>Your subscription</h2><p><b>{e(x["plan"]).capitalize()}</b>, licence <code>{e(x["license_id"])}</code>, '
+                  f'valid until <b>{_date(x["not_after"])}</b>.</p><p class="muted">Each renewal brings a new licence file here and by email. '
+                  'Receipts come from Paddle, who process the payment. To change or cancel, write to support@ravnir.org.</p>'
+                  f'<a class="btn" href="/portal/licence/{e(x["license_id"])}">Download licence file</a></section>')
     elif active:
         t = active[0]
-        lic = (f'<p>Your trial licence <code>{e(t["license_id"])}</code> is valid until <b>{_date(t["not_after"])}</b>.</p>'
-               f'<a class="btn" href="/portal/licence/{e(t["license_id"])}">Download licence file</a>')
-    elif trials:
-        lic = (f'<p>Your trial has ended. <a href="{e(contact_url or "/")}">Talk to us</a> about a licence; '
-               'your cases stay readable meanwhile.</p>')
+        status = (f'<section class="card status"><h2>Your trial</h2><p>Licence <code>{e(t["license_id"])}</code> is valid until '
+                  f'<b>{_date(t["not_after"])}</b>.</p><a class="btn" href="/portal/licence/{e(t["license_id"])}">Download licence file</a></section>')
     else:
-        lic = (f'<p>One trial per account: 14 days, up to 3 examiners and 10 cases, every feature.</p>'
-               f'<form method="post" action="/portal/trial">{csrf_field(csrf)}<button class="btn" type="submit">Start my 14-day trial</button></form>')
-    return f"""{notice(msg, "ok") if msg else ""}<h1>Welcome, {e(user["name"].split()[0] if user["name"] else "")}</h1>
-<p class="lede">Three steps to your first case.</p>
-<ol class="cards">
-<li class="card"><span class="num">1</span><h2>Download Ravnir</h2>{dl}</li>
-<li class="card"><span class="num">2</span><h2>Your licence</h2>{lic}</li>
-<li class="card"><span class="num">3</span><h2>Activate in the app</h2><p>Open Ravnir, sign in as the administrator, go to
-<b>Licence</b> and load the licence file. Activation works offline: nothing is sent back to us.</p></li></ol>
+        status = ""
+    current = live[0]["plan"] if live else ""
+    plans = _plan_cards(csrf, bool(trials), active[0] if active else None, ck_ready, offer_text if not live else "", contact_url, current)
+    if files:
+        dl = f'<p>{len(files)} file{"s" if len(files) != 1 else ""} for {e(", ".join(sorted({f["platform"] for f in files if f["platform"]})))}.</p>'
+    else:
+        dl = "<p>The first public build is being prepared. We will email you the day it is ready.</p>"
+    name = user["name"].split()[0] if user["name"] else ""
+    return f"""{notice(msg, "ok") if msg else ""}<h1>Welcome, {e(name)}</h1>
+<p class="lede">Choose a plan, download Ravnir, then load your licence in the app.</p>{status}
+<h2 class="sec">1. Choose your plan</h2>{plans}
+<h2 class="sec">2. Download Ravnir</h2><section class="card">{dl}<a class="btn" href="/portal/downloads">Go to downloads</a></section>
+<h2 class="sec">3. Activate in the app</h2><section class="card"><p>Open Ravnir, sign in as the administrator, go to <b>Licence</b> and load
+the licence file. Activation works offline: nothing is sent back to us.</p></section>
 <p class="muted">Used Ravnir? <a href="/portal/review">Write a review</a>. We publish it on our website once we have checked it.</p>"""
 
 

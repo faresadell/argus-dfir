@@ -177,3 +177,8 @@ the three annual prices, recurring for 1 billing period; both with the same expi
 
 
 The live checkout settings (price and discount ids, offer end 2027-02-01) are in `deploy/paddle/checkout.live.json`, including the public `live_` client-side token.
+
+
+## Plans and downloads (portal pages)
+
+`/portal` shows the free trial, Individual, Professional, Team (per examiner) and Enterprise cards with the list prices from `site/site.json`, the signed-in customer's current plan or trial, and the launch offer only while it is valid. Subscribe buttons go to `/portal/buy` once the checkout settings exist; until then the card says "Ask us for a licence". `/portal/downloads` groups the release-manifest files by platform with each file's SHA-256 and a verify command. With no manifest it says the first public build is being prepared; it never invents a file.

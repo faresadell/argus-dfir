@@ -379,9 +379,23 @@ def create_app(p: Portal) -> Starlette:
         a = sess["account"]
         msg = {"trial": "Your 14-day trial licence is ready. Download it below.", "welcome": "Your account is active. Welcome to Ravnir."}
         m = next((v for k, v in msg.items() if request.query_params.get(k)), "")
+        ck, offer = p.checkout, ""
+        if ck is not None and ck.offer_ends is not None:
+            today = datetime.fromtimestamp(p.wall(), timezone.utc).date()
+            if ck.discount_id("annual", today):
+                offer = f"Launch offer: 40% off, applied at checkout until {ck.offer_ends.day} {ck.offer_ends.strftime('%B %Y')}."
         body = V.portal(a, sess["csrf"], S.trials(a["id"]), S.downloads(a["id"]), p.files, iso(S.clock()), m, p.site("contact.html"),
-                        paid=S.paid(a["id"]))
+                        paid=S.paid(a["id"]), ck_ready=ck is not None, offer_text=offer)
         return html(body, "My portal", request, user=a, csrf=sess["csrf"], wide=True)
+
+    async def downloads_view(request: Request):
+        sess = need_user(request)
+        if not sess:
+            return RedirectResponse("/login", status_code=303)
+        a = sess["account"]
+        now = iso(S.clock())
+        has_lic = any(t["not_after"] > now for t in S.trials(a["id"])) or any(x["not_after"] > now for x in S.paid(a["id"]))
+        return html(V.downloads_page(p.files, has_lic), "Downloads", request, user=a, csrf=sess["csrf"], wide=True)
 
     async def buy(request: Request):
         """The purchase page: signed in, so the Paddle checkout carries this account's id and the licence can come back to it."""
@@ -637,7 +651,7 @@ def create_app(p: Portal) -> Starlette:
         Route("/resend", resend, methods=["GET", "POST"]), Route("/login", login, methods=["GET", "POST"]),
         Route("/logout", logout, methods=["POST"]), Route("/forgot", forgot, methods=["GET", "POST"]),
         Route("/reset", reset, methods=["GET", "POST"]),
-        Route("/portal", portal), Route("/portal/buy", buy), Route("/portal/trial", start_trial, methods=["POST"]),
+        Route("/portal", portal), Route("/portal/buy", buy), Route("/portal/downloads", downloads_view), Route("/portal/trial", start_trial, methods=["POST"]),
         Route("/portal/licence/{license_id}", licence_file), Route("/portal/download/{name}", download),
         Route("/account", account), Route("/account/password", change_password, methods=["POST"]),
         Route("/admin", admin_home), Route("/admin/accounts", admin_accounts), Route("/admin/accounts/{account_id}", admin_account),

@@ -459,6 +459,23 @@ class PaidLicences(Base):
         return {"license_id": lid, "subscription_id": "sub_1", "plan": plan, "not_after": payload["not_after"], "issued_at": payload["issued_at"],
                 "document": json.dumps(doc), "body": body}
 
+    def test_portal_shows_the_current_plan_and_the_downloads_page_lists_files(self):
+        from argus_portal.paid import import_paid
+        import_paid(self.store, [self.row()], self.keys, lambda *_: True)
+        page = self.c.get("/portal").text
+        self.assertIn("Your subscription", page)
+        self.assertIn("Your current plan", page)
+        self.assertIn("support@ravnir.org", page)
+        d = self.c.get("/portal/downloads")
+        self.assertEqual(d.status_code, 200)
+        for needle in ("Choose your download", "Linux x64", "ravnir-linux-x64.tar.gz", "0" * 64, "Download now", "sha256sum ravnir-linux-x64.tar.gz",
+                       "/portal/download/ravnir-linux-x64.tar.gz"):
+            self.assertIn(needle, d.text, needle)
+        self.assertNotIn("You do not have a licence yet", d.text)
+        self.assertEqual(self.client().get("/portal/downloads").headers["location"], "/login")
+        self.p.files = []
+        self.assertIn("first public build is being prepared", self.c.get("/portal/downloads").text)
+
     def test_import_matches_stores_once_and_serves_only_to_the_owner(self):
         from argus_portal.paid import import_paid
         sent = []
@@ -544,6 +561,15 @@ class Checkout(Base):
         self.assertNotIn("paddle", self.c.get("/portal").headers["content-security-policy"])
         self.assertNotIn('id="qty"', r.text)
         self.assertIn('id="qty"', self.c.get("/portal/buy?plan=team&cycle=monthly").text)       # examiners only for Team
+
+    def test_plan_cards_show_real_prices_the_offer_and_subscribe_links(self):
+        page = self.c.get("/portal").text
+        for needle in ("Free trial", "Individual", "Professional", "Team", "Enterprise", "$50", "$100", "$90", "$60", "$120", "$110",
+                       "per examiner per month", "/portal/buy?plan=team&amp;cycle=annual", "/portal/buy?plan=individual&amp;cycle=monthly",
+                       "Launch offer: 40% off", "1 February 2027", "Start my 14-day trial"):
+            self.assertIn(needle, page, needle)
+        self.wall[0] = datetime(2027, 2, 2, tzinfo=timezone.utc).timestamp()      # after the offer: it is not advertised
+        self.assertNotIn("Launch offer", self.c.get("/portal").text)
 
     def test_offer_over_means_no_discount_is_sent(self):
         self.wall[0] = datetime(2027, 2, 2, 12, tzinfo=timezone.utc).timestamp()

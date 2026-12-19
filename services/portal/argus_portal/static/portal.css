@@ -77,3 +77,18 @@ td.acts{display:flex;gap:.4rem;flex-wrap:wrap}
 .who a{font-size:.9rem}
 .newhere{margin:0;padding-top:1rem;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
 .card.start{padding:2rem}
+
+h2.sec{margin:2.2rem 0 .8rem;font-size:1.25rem}
+.status{margin-bottom:1rem;display:grid;gap:.6rem;justify-items:start}.status p{margin:0}
+.plans{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:1.1rem}
+.plan{display:flex;flex-direction:column;gap:.7rem}.plan h3{margin:0;font-size:1.15rem}.plan .btn{width:100%;white-space:normal;text-align:center}
+.plan.current{border-color:var(--flame)}
+.price{margin:0}.price b{font-size:2rem}.price span{color:var(--muted);font-size:.85rem}
+.plan p{margin:0}.ticks{list-style:none;padding:0;margin:0;display:grid;gap:.35rem;flex:1;color:var(--muted)}
+.ticks li::before{content:"\2713";color:var(--ok);margin-right:.5rem;font-weight:700}
+.files{list-style:none;padding:0;margin:0;display:grid;gap:.8rem}
+.file{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;padding:.8rem 0;border-top:1px solid var(--line)}
+.file:first-child{border-top:0}.file b{display:block}.file code{display:block;color:var(--faint);word-break:break-all;max-width:36rem}
+pre.cmd{margin:0 0 .6rem;padding:.8rem 1rem;background:var(--night);border:1px solid var(--line2);border-radius:10px;overflow-x:auto}
+.tag{display:inline-block;padding:.15rem .6rem;border-radius:99px;font-size:.8rem;font-weight:600;border:1px solid var(--line2);margin:0}
+.tag.ok{color:var(--ok);border-color:rgba(63,191,134,.5)}
