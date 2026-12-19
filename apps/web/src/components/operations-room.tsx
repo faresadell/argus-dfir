@@ -55,6 +55,7 @@ function station(tasks: TaskSummary[], index: number) {
   return {
     name,
     jobs,
+    completed: jobs.filter((t) => t.state === "completed").length,
     chosen,
     running: state === "running",
     color: state ? palette[state] : "--text-faint",
@@ -79,11 +80,44 @@ export function OperationsRoom({
   const live = groups.findIndex((s) => s.running);
   const focus = selection ?? Math.max(0, live);
   const current = groups[focus]!;
+  const owners = new Map(
+    groups.flatMap((g, i) => g.jobs.map((t) => [t.node, i] as const)),
+  );
+  const routes = tasks.flatMap((to) =>
+    to.depends_on.flatMap((node) => {
+      const source = owners.get(node),
+        target = owners.get(to.node);
+      if (
+        source === undefined ||
+        target === undefined ||
+        source === target ||
+        (source !== focus && target !== focus)
+      )
+        return [];
+      return [{ source, target, node, to }];
+    }),
+  );
   const models = groups.map(({ name, color, running }, i) => ({
     name,
     color,
     running,
     selected: i === focus,
+    returning: groups[0]!.jobs.some(
+      (t) =>
+        t.state === "running" &&
+        t.depends_on.some(
+          (key) =>
+            owners.get(key) === i &&
+            groups[i]!.jobs.some(
+              (j) => j.node === key && j.state === "completed",
+            ),
+        ),
+    ),
+    receiving: groups[i]!.jobs.some(
+      (t) =>
+        t.state === "running" &&
+        t.depends_on.some((key) => owners.get(key) === 0),
+    ),
   }));
   useEffect(() => {
     const el = canvas.current;
@@ -154,6 +188,13 @@ export function OperationsRoom({
             <span style={{ background: `var(${s.color})` }} />
             {s.name}
             <small>{s.status}</small>
+            {!!s.jobs.length && (
+              <progress
+                aria-label={s.name + " completed tasks"}
+                value={s.completed}
+                max={s.jobs.length}
+              />
+            )}
           </button>
         ))}
       </div>
@@ -179,6 +220,21 @@ export function OperationsRoom({
           Follow active task
         </button>
       </div>
+      <nav className="ops-links" aria-label="Task hand-offs">
+        {routes.map(({ source, target, node, to }) => (
+          <button
+            key={node + "-" + to.id}
+            className="ops-control"
+            dir="ltr"
+            onClick={() => choose(source === focus ? target : source)}
+          >
+            {groups[source]!.name} → {groups[target]!.name}
+            <small>
+              {node} → {to.node} · {to.state}
+            </small>
+          </button>
+        ))}
+      </nav>
       <div className="ops-queue">
         {current.jobs.map((t) => (
           <button className="ops-task" key={t.id} onClick={() => onPick(t.id)}>

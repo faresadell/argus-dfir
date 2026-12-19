@@ -426,14 +426,18 @@ try {
         await room.getByLabel("Pause animation").click();
         await room.getByLabel("Resume animation").click();
       }
-      await room.getByRole("button",{name:/Hunting/}).click();
-      await room.getByText(/team.hunting/).waitFor();
+      const links=room.getByRole("navigation",{name:"Task hand-offs"});
+      expect(await room.locator("progress").count()===6,"missing agent progress");
+      await links.getByRole("button",{name:/Director → Hunting/}).click();
+      await room.locator(".ops-task").getByText(/team.hunting/).waitFor();
       await room.getByRole("button",{name:"Follow active task"}).click();
       if(SHOTS)await room.screenshot({path:path.join(SHOTS,"09-team.png")});
       await page.setViewportSize({width:390,height:844});
       await page.emulateMedia({reducedMotion:"reduce"});
-      await room.getByRole("button",{name:/Endpoint/}).click();
-      await room.getByText(/team.endpoint/).waitFor();
+      await links.getByRole("button",{name:/Director → Endpoint/}).click();
+      await links.getByRole("button",{name:/Endpoint → Director/}).click();
+      await room.locator(".ops-label").filter({hasText:"Endpoint"}).click();
+      await room.locator(".ops-task").getByText(/team.endpoint/).waitFor();
       expect(await room.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"team overflows narrow screen");
       if(SHOTS)await room.screenshot({path:path.join(SHOTS,"09-team-mobile.png")});
       await page.setViewportSize({width:1440,height:900});
@@ -441,8 +445,8 @@ try {
       if(await room.getAttribute("data-render")==="3d"){
         await room.locator("canvas").evaluate(el=>el.dispatchEvent(new Event("webglcontextlost")));
         await room.getByText(/3D unavailable/).waitFor();
-        await room.getByRole("button",{name:/Director/}).click();
-        await room.getByText(/team.dispatch/).waitFor();
+        await room.locator(".ops-label").filter({hasText:"Director"}).click();
+        await room.locator(".ops-task").getByText(/team.dispatch/).waitFor();
       }
       await page.getByRole("button", { name: /Executive summary/ }).click();
       await page.getByText("Recorded specialist output").waitFor();

@@ -509,3 +509,8 @@ time, code, .mono, .hash { unicode-bidi: isolate; direction: ltr; }
  .ops-label small {display:none}
  .ops-label span {width:5px;height:5px}
 }
+.ops-label progress { grid-column:1/-1; width:100%;height:4px;accent-color:var(--ok);min-width:0 }
+.ops-links {display:flex;gap:8px;overflow:auto;padding:10px 16px;background:var(--surface)}
+.ops-links:empty {display:none}
+.ops-links button {display:grid;text-align:left;white-space:nowrap;gap:4px}
+.ops-links button:hover,.ops-links button:focus-visible {border-color:var(--accent)}

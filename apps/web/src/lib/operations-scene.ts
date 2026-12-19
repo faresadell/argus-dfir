@@ -5,6 +5,8 @@ export type Station = {
   name: string;
   color: string;
   running: boolean;
+  returning: boolean;
+  receiving: boolean;
   selected: boolean;
 };
 const positions = [
@@ -194,10 +196,10 @@ export function createRoom(
         rotation + (active ? Math.sin(elapsed * 1.9 + i) * 0.26 : 0);
       hub.head.position.y =
         1.46 + (active ? Math.sin(elapsed * 2.5 + i) * 0.055 : 0);
-      hub.packet.visible = active && i > 0;
+      hub.packet.visible = (station.returning || station.receiving) && i > 0;
       hub.packet.position.lerpVectors(
-        hub.start,
-        hub.end,
+        station.returning ? hub.end : hub.start,
+        station.returning ? hub.start : hub.end,
         0.28 + ((elapsed * 0.52 + i * 0.21) % 1) * 0.44,
       );
       const point = hub.base.position.clone();
@@ -210,7 +212,7 @@ export function createRoom(
       }
     });
     renderer.render(scene, camera);
-    if (animate && data.some((s) => s.running) && !frame)
+    if (animate && data.some((s) => s.running || s.returning) && !frame)
       frame = requestAnimationFrame(tick);
   }
   function tick(now: number) {
