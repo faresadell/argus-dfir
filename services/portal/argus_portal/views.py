@@ -46,7 +46,11 @@ def csrf_field(token: str) -> str:
 
 def notice(text: str, kind: str = "info") -> str:
     role = "alert" if kind == "error" else "status"
-    return f'<p class="notice {kind}" role="{role}">{e(text)}</p>'
+    icon = {"ok": '<path d="M20 6 9 17l-5-5"/>', "error": '<path d="M12 8v5m0 3.5v.5"/><circle cx="12" cy="12" r="9"/>'}.get(
+        kind, '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8.5v.5"/>')
+    return (f'<p class="notice {kind}" role="{role}"><span class="n-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" '
+            f'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">{icon}</svg></span>'
+            f'<span class="n-tx">{e(text)}</span></p>')
 
 
 def field(name: str, label: str, *, type_: str = "text", value: str = "", auto: str = "", required: bool = True, hint: str = "",
@@ -89,7 +93,7 @@ def signup(form: dict, error: str = "", terms_url: str = "", privacy_url: str = 
 
 
 def check_email(email: str) -> str:
-    return f"""<section class="card center"><div class="big-icon" aria-hidden="true">✉</div><h1>Check your email</h1>
+    return f"""<section class="card center"><div class="big-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 7 8.5-7"/></svg></div><h1>Check your email</h1>
 <p>If <b>{e(email)}</b> can receive mail, an activation link is on its way. Open it on this device to activate your account.</p>
 <p class="muted">Nothing after a few minutes? Check spam, or <a href="/resend">send the link again</a>.</p></section>"""
 
@@ -109,8 +113,8 @@ def login(error: str = "", info: str = "", email: str = "", otp: bool = False, c
     otp_field = field("otp", "Authenticator code", auto="one-time-code", extra=' inputmode="numeric" maxlength="6"',
                       hint="Admins: the 6-digit code from your authenticator app.") if otp else ""
     if locked:
-        who = (f'<p class="who"><b>{e(email)}</b> <a href="/start">Not you?</a></p><input type="hidden" name="email" value="{e(email)}">')
-        title, intro = "Enter your password", "Welcome back. Enter your password to open your portal and your downloads."
+        who = (f'<p class="pwho"><b>{e(email)}</b> <a href="/start">Not you?</a></p><input type="hidden" name="email" value="{e(email)}">')
+        title, intro = "Enter your password", "If you have a Ravnir account, enter its password. New here? Create your account below; it takes a minute."
         newhere = (f'<p class="newhere"><b>New to Ravnir?</b> <a class="btn line small" href="/signup?email={quote(email, safe="@")}">'
                    "Create your account</a></p>")
     else:
@@ -175,14 +179,29 @@ def _initials(name: str, email: str) -> str:
     return ((parts[0][:2] if parts else email[:2])).upper()
 
 
+# the same wording as the website's pricing page (site/site.json and scripts/build_site.py), so a customer reads one offer
 PLAN_CARDS = [
-    ("individual", "Individual", "One examiner", ["Cases, evidence, reports", "Malware triage and incident response", "Threat hunting"]),
-    ("professional", "Professional", "One examiner, more modules", ["Everything in Individual", "Endpoint collection", "Cloud and SaaS logs", "API and your own branding"]),
-    ("team", "Team", "Up to 10 examiners", ["Everything in Professional", "Shared cases for the whole team", "Price is per examiner"]),
+    ("individual", "Individual", "One examiner on a workstation or a small server",
+     ["1 examiner, unlimited cases", "Evidence intake, chain of custody and signed export",
+      "Windows event logs with Sigma, disk images, executables and documents", "Signed reports", "Incident response playbooks", "Threat hunting"]),
+    ("professional", "Professional", "One examiner who also needs endpoint collection, cloud logs and the API",
+     ["Everything in Individual", "Governed endpoint collection", "Cloud, SaaS and identity logs (limited verification)", "API access",
+      "Your branding on reports"]),
+    ("team", "Team", "A DFIR team sharing cases, up to 10 examiners",
+     ["Everything in Professional", "Shared casework with per-case membership", "Up to 10 examiners, priced per examiner"]),
 ]
+OFFER_PCT = 40
 
 
 PLAN_ICON = {"individual": "one", "professional": "two", "team": "team"}
+
+
+def _money(v: float) -> str:
+    return f"${v:,.0f}" if float(v).is_integer() else f"${v:,.2f}"
+
+
+def offer_price(list_price: int) -> float:
+    return round(list_price * (100 - OFFER_PCT) / 100, 2)
 
 
 def _plan_cards(csrf: str, has_trial: bool, trial_live: dict | None, ck_ready: bool, offer_text: str, contact_url: str, current: str) -> str:
@@ -193,12 +212,21 @@ def _plan_cards(csrf: str, has_trial: bool, trial_live: dict | None, ck_ready: b
     else:
         trial_btn = (f'<form method="post" action="/portal/trial">{csrf_field(csrf)}'
                      '<button class="btn" type="submit">Start my 14-day trial</button></form>')
-    cards = [f'<li class="card plan"><span class="pico">{ic("gift")}</span><h3>Free trial</h3><p class="price"><b>Free</b> <span>for 14 days</span></p>'
-             '<p class="muted">Every feature. Up to 3 examiners and 10 cases. No credit card.</p>' + trial_btn + '</li>']
+    cards = [f'<li class="card plan"><span class="pico">{ic("gift")}</span><h3>Free trial</h3><p class="pwho">Try everything first, on your own evidence</p>'
+             '<p class="price"><b>Free</b> <span>for 14 days, no credit card</span></p>' + trial_btn +
+             '<ul class="ticks"><li>Every feature of every plan</li><li>Up to 3 examiners and 10 cases</li>'
+             '<li>Then read-only: your cases stay readable and exportable</li></ul></li>']
     for pid, name, who, bullets in PLAN_CARDS:
         price = LIST_PRICE[pid]
         unit = "per examiner per month" if pid == "team" else "per month"
         li = "".join(f"<li>{e(b)}</li>" for b in bullets)
+        if offer_text:
+            shown = (f'<p class="price"><s>${price["annual"]}</s> <b>{_money(offer_price(price["annual"]))}</b> <span>{unit}, billed yearly</span></p>'
+                     f'<p class="muted">Monthly: <s>${price["monthly"]}</s> {_money(offer_price(price["monthly"]))} {unit}. '
+                     f'Launch price for your first year; then ${price["annual"]} yearly or ${price["monthly"]} monthly.</p>')
+        else:
+            shown = (f'<p class="price"><b>${price["annual"]}</b> <span>{unit}, billed yearly</span></p>'
+                     f'<p class="muted">${price["monthly"]} {unit} if billed monthly.</p>')
         if current == pid:
             act = '<p class="tag ok">Your current plan</p>'
         elif ck_ready:
@@ -206,50 +234,72 @@ def _plan_cards(csrf: str, has_trial: bool, trial_live: dict | None, ck_ready: b
                    f'<a class="btn line" href="/portal/buy?plan={pid}&amp;cycle=monthly">Subscribe monthly</a>')
         else:
             act = f'<a class="btn line" href="{e(contact_url or "/portal")}">Ask us for a licence</a>'
-        cards.append(f'<li class="card plan{" current" if current == pid else ""}"><span class="pico">{ic(PLAN_ICON[pid])}</span><h3>{e(name)}</h3>'
-                     f'<p class="price"><b>${price["annual"]}</b> <span>{unit}, billed yearly</span></p>'
-                     f'<p class="muted">${price["monthly"]} {unit} if billed monthly. {e(who)}.</p><ul class="ticks">{li}</ul>{act}</li>')
-    cards.append(f'<li class="card plan"><span class="pico">{ic("org")}</span><h3>Enterprise</h3><p class="price"><b>Custom</b> <span>seats and terms as licensed</span></p>'
-                 '<p class="muted">Larger teams, single sign-on and your own terms.</p>'
-                 f'<a class="btn line" href="{e(contact_url or "/portal")}">Talk to sales</a></li>')
-    note = f'<p class="notice ok" role="status">{e(offer_text)}</p>' if offer_text else ""
+        badge = '<span class="pop">Most popular</span>' if pid == "professional" else ""
+        cards.append(f'<li class="card plan{" current" if current == pid else ""}{" featured" if pid == "professional" else ""}">{badge}'
+                     f'<span class="pico">{ic(PLAN_ICON[pid])}</span><h3>{e(name)}</h3><p class="pwho">{e(who)}</p>'
+                     f'{shown}{act}<ul class="ticks">{li}</ul></li>')
+    cards.append(f'<li class="card plan"><span class="pico">{ic("org")}</span><h3>Enterprise</h3><p class="pwho">Larger teams, with seats and terms as licensed</p>'
+                 '<p class="price"><b>Custom</b> <span>seats and terms as licensed</span></p>'
+                 f'<a class="btn line" href="{e(contact_url or "/portal")}">Contact sales</a>'
+                 '<ul class="ticks"><li>Everything in Team</li><li>Examiners as licensed</li><li>Single sign-on with OpenID Connect (preview)</li>'
+                 '<li>Terms agreed with you</li></ul></li>')
+    note = (f'<div class="offer" role="status"><span class="offer-pct">{OFFER_PCT}%</span><span><b>Launch offer</b>'
+            f'<span>{e(offer_text)}</span></span></div>') if offer_text else ""
     return f'{note}<ul class="plans">{"".join(cards)}</ul>'
 
 
-def _file_rows(files: list) -> str:
+PLATFORMS = ("Windows", "macOS", "Linux")
+
+
+def _platform_of(f: dict) -> str:
+    v = (f.get("platform") or "").lower()
+    return next((x for x in PLATFORMS if x.lower() in v), "Other")
+
+
+def downloads_page(files: list, has_licence: bool, csrf: str = "", licence_html: str = "") -> str:
+    """Splunk-style: the licence first, then one tab per operating system with every package, its size and SHA-256.
+    The tabs are plain radio inputs and CSS, so they work under the strict CSP with no script."""
     groups: dict[str, list] = {}
     for f in files:
-        groups.setdefault(f["platform"] or "Other", []).append(f)
-    out = []
-    for plat, items in groups.items():
-        rows = "".join(
-            f'<li class="file"><div><b>{e(f["name"])}</b><code title="SHA-256">{e(f["sha256"])}</code></div>'
-            f'<a class="btn small" href="/portal/download/{e(f["name"])}">Download now</a></li>' for f in items)
-        out.append(f'<section class="card"><h2>{e(plat)}</h2><ul class="files">{rows}</ul></section>')
-    return "".join(out)
-
-
-def downloads_page(files: list, has_licence: bool) -> str:
-    if files:
-        body = _file_rows(files)
-        first = files[0]["name"]
-        verify = (f'<section class="card"><h2>Check the file you downloaded</h2><p>Every file lists its SHA-256. Compare it with the file you '
-                  f'received before you install:</p><pre class="cmd">sha256sum {e(first)}</pre>'
-                  '<p class="muted">On Windows: <code>Get-FileHash &lt;file&gt; -Algorithm SHA256</code>. The two values must be identical.</p></section>')
+        groups.setdefault(_platform_of(f), []).append(f)
+    tabs, panels = [], []
+    plats = list(PLATFORMS) + (["Other"] if "Other" in groups else [])
+    first_open = next((x for x in plats if x in groups), plats[0])     # open the tab that has a package
+    for plat in plats:
+        key = plat.lower()
+        tabs.append(f'<input type="radio" name="os" id="os-{key}" class="os-in"{" checked" if plat == first_open else ""}>'
+                    f'<label for="os-{key}" class="os-tab">{e(plat)}</label>')
+        items = groups.get(plat, [])
+        if items:
+            rows = "".join(
+                f'<li class="pkg"><div class="pkg-name"><b>{e(x["name"])}</b><span class="muted">{e(x["platform"] or plat)}</span><code title="SHA-256">{e(x["sha256"])}</code></div>'
+                f'<a class="btn small" href="/portal/download/{e(x["name"])}">{ic("down")} Download now</a></li>' for x in items)
+        else:
+            rows = (f'<li class="pkg empty"><div class="pkg-name"><b>Ravnir for {e(plat)}</b><span class="muted">Not published yet.</span></div><span class="tag">Coming soon</span></li>')
+        panels.append(f'<ul class="pkgs os-{key}">{rows}</ul>')
+    if has_licence:
+        lic = licence_html
     else:
-        body = ('<section class="card"><h2>The first public build is being prepared</h2><p>We will email you the day it is ready to download. '
-                'Your account and your licence are already waiting for you here.</p></section>')
-        verify = ""
-    lic = ("" if has_licence else '<p class="notice">You do not have a licence yet. <a href="/portal">Start your free trial or choose a plan</a>; '
-           "you need the licence file to activate the app.</p>")
-    return f"""<h1>Choose your download</h1><p class="lede">Ravnir runs on your own server or workstation. Your evidence stays there.</p>{lic}
-{body}{verify}<p class="alt"><a href="/portal">Back to my portal</a></p>"""
+        lic = ('<section class="card lic"><h2>' + ic("key") + ' Your licence</h2><p>You need a licence file to activate the app. '
+               'Start your 14-day free trial now, or choose a plan.</p><div class="row">'
+               f'<form method="post" action="/portal/trial">{csrf_field(csrf)}<button class="btn" type="submit">Start my 14-day trial</button></form>'
+               '<a class="btn line" href="/portal#plans">See plans</a></div></section>')
+    first = files[0]["name"] if files else "<file>"
+    return f"""<section class="hero-band"><p class="kicker">Get started</p><h1>Choose your download</h1>
+<p class="lede">Ravnir runs on your own server or workstation. Your evidence stays there.</p></section>
+{lic}
+<section class="card dl"><h2>Choose your installation package</h2>{"" if files else '<p class="muted">The first public build is being prepared. We email you the day it is ready to download.</p>'}<div class="os">{"".join(tabs)}{"".join(panels)}</div>
+<p class="links"><a href="{"/portal/downloads#verify"}">Check the SHA-256</a> <a href="mailto:support@ravnir.org">Ask support</a></p></section>
+<section class="card" id="verify"><h2>Check the file you downloaded</h2><p>Every package lists its SHA-256. Compare it with the file you received
+before you install:</p><pre class="cmd">sha256sum {e(first)}</pre><p class="muted">On Windows: <code>Get-FileHash &lt;file&gt; -Algorithm SHA256</code>.
+On macOS: <code>shasum -a 256 &lt;file&gt;</code>. The two values must be identical.</p></section>
+<p class="alt"><a href="/portal">Back to my portal</a></p>"""
 
 
-def portal(user: dict, csrf: str, trials: list, downloads: Iterable[dict], files: list, now_iso: str, msg: str = "",
-           contact_url: str = "", paid: list | None = None, ck_ready: bool = False, offer_text: str = "") -> str:
+def licence_card(trials: list, paid: list, now_iso: str) -> str:
+    """The licence the account holds now (paid first, then trial), with its download button; empty when there is none."""
     active = [t for t in trials if t["not_after"] > now_iso]
-    live = [x for x in (paid or []) if x["not_after"] > now_iso]
+    live = [x for x in paid if x["not_after"] > now_iso]
     if live:
         x = live[0]
         status = (f'<section class="card status"><h2>Your subscription</h2><p><b>{e(x["plan"]).capitalize()}</b>, licence <code>{e(x["license_id"])}</code>, '
@@ -262,6 +312,14 @@ def portal(user: dict, csrf: str, trials: list, downloads: Iterable[dict], files
                   f'<b>{_date(t["not_after"])}</b>.</p><a class="btn" href="/portal/licence/{e(t["license_id"])}">Download licence file</a></section>')
     else:
         status = ""
+    return status
+
+
+def portal(user: dict, csrf: str, trials: list, downloads: Iterable[dict], files: list, now_iso: str, msg: str = "",
+           contact_url: str = "", paid: list | None = None, ck_ready: bool = False, offer_text: str = "") -> str:
+    active = [t for t in trials if t["not_after"] > now_iso]
+    live = [x for x in (paid or []) if x["not_after"] > now_iso]
+    status = licence_card(trials, paid or [], now_iso)
     current = live[0]["plan"] if live else ""
     plans = _plan_cards(csrf, bool(trials), active[0] if active else None, ck_ready, offer_text if not live else "", contact_url, current)
     if files:
@@ -274,7 +332,7 @@ def portal(user: dict, csrf: str, trials: list, downloads: Iterable[dict], files
         f'<a class="dtile" href="{href}"><img class="t3d" src="/static/3d/{img}.jpg" alt="" width="320" height="320" loading="lazy">'
         f'<span class="dt-body"><span class="dt-ico">{ic(icon)}</span><b>{title}</b><span>{text}</span></span><span class="dt-go">{ic("arrow")}</span></a>')
     tiles = "".join([
-        tile("/portal/downloads", "server", "Free trial and downloads", "Download Ravnir for Linux, Windows or macOS, and check the SHA-256.", "down"),
+        tile("/portal/downloads", "server", "Free trial and downloads", "Your trial licence and the installers for Windows, macOS and Linux, each with its SHA-256.", "down"),
         tile("#plans", "vault", "Plans and subscription", "Compare plans. The launch offer is applied at checkout.", "tag"),
         tile("mailto:support@ravnir.org", "shield", "Support", "Write to support@ravnir.org. We answer on working days.", "help"),
         tile("/portal/review", "chain", "Write a review", "Used Ravnir? We publish your review after we check it.", "star"),
@@ -451,16 +509,35 @@ def buy_page(user: dict, plan: str, cycle: str, price_id: str, discount_id: str 
              f'data-discount="{e(discount_id or "")}" data-account="{e(user["id"])}" data-email="{e(user["email"])}" '
              f'data-company="{e(user["company"])}" data-plan="{e(plan)}" data-cycle="{e(cycle)}" data-success="{e(base_url)}/portal?paid=1"')
     shown = LIST_PRICE[plan][cycle]
-    off = ('<p class="notice ok" role="status">The launch offer is applied at checkout.</p>' if discount_id else "")
-    return f"""<h1>Subscribe to Ravnir {e(PLAN_NAMES[plan])}</h1>
-<p class="lede">{e(cycle.capitalize())} billing. List price ${shown} {per}per month{', billed yearly' if cycle == 'annual' else ''}.</p>{off}
-<div id="checkout" class="card" {attrs}>
+    months = 12 if cycle == "annual" else 1
+    other = "monthly" if cycle == "annual" else "annual"
+    if discount_id:
+        now_txt = (f'<s>${shown}</s> <b>{_money(offer_price(shown))}</b>')
+        today = (f'<tr><th>Launch offer</th><td>{OFFER_PCT}% off for your first year</td></tr>'
+                 f'<tr class="total"><th>You pay {"today" if cycle == "annual" else "each month in the first year"}</th>'
+                 f'<td><b>{_money(offer_price(shown) * months)}</b> {per}<span class="muted">plus tax where it applies</span></td></tr>'
+                 f'<tr><th>From the second year</th><td>{_money(shown * months)} {per}{"per year" if cycle == "annual" else "per month"}</td></tr>')
+    else:
+        now_txt = f'<b>${shown}</b>'
+        today = (f'<tr class="total"><th>You pay {"today" if cycle == "annual" else "each month"}</th>'
+                 f'<td><b>{_money(shown * months)}</b> {per}<span class="muted">plus tax where it applies</span></td></tr>')
+    return f"""<section class="hero-band"><p class="kicker">Subscribe</p><h1>Ravnir {e(PLAN_NAMES[plan])}</h1>
+<p class="lede">{now_txt} {per}per month, {"billed yearly" if cycle == "annual" else "billed monthly"}.
+<a href="/portal/buy?plan={e(plan)}&amp;cycle={other}">Switch to {other} billing</a></p></section>
+<div class="grid2 buy">
+<section class="card"><h2>Order summary</h2><table class="sum"><tbody>
+<tr><th>Plan</th><td>{e(PLAN_NAMES[plan])}</td></tr><tr><th>Billing</th><td>{"Yearly" if cycle == "annual" else "Monthly"}</td></tr>
+<tr><th>List price</th><td>${shown} {per}per month</td></tr>{today}
+</tbody></table><p class="muted">Renews automatically. Cancel any time by writing to support@ravnir.org; the licence stays valid until the end of the
+period you paid for.</p></section>
+<div id="checkout" class="card" {attrs}><h2>Payment</h2>
 {qty}
-<p class="muted">You pay on Paddle's secure page. Paddle is the seller of record and sends your receipt. Your licence arrives in this portal
-and by email after the payment. Nothing about your cases is sent to us or to Paddle.</p>
-<button class="btn" id="pay" type="button">Continue to payment</button>
-<p class="alt"><a href="/portal">Back to my portal</a></p>
-<p class="notice error" id="pay-error" role="alert" hidden>Payment could not be opened. Reload the page, or contact us.</p>
-</div>
+<p class="muted">You pay on Paddle's secure page. Paddle is the seller of record and sends your receipt and invoices. Your licence arrives in
+this portal and by email after the payment. Nothing about your cases is sent to us or to Paddle.</p>
+<button class="btn wide" id="pay" type="button">Continue to payment</button>
+<p class="notice info" id="pay-error" role="status" hidden><span class="n-tx">Online payment could not start on this device. Reload the page; if it
+happens again, write to <a href="mailto:sales@ravnir.org">sales@ravnir.org</a> and we send you a payment link.</span></p>
+<p class="alt"><a href="/portal#plans">Back to plans</a></p>
+</div></div>
 <script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script>
 <script src="/static/checkout.js"></script>"""

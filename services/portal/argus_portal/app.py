@@ -42,7 +42,7 @@ log = logging.getLogger("argus.portal")
 STATIC = Path(__file__).with_name("static")
 EMAIL = re.compile(r"^[^@\s<>\"']{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")
 # After signing in, only the buy page may be the destination: a fixed path and a plain query, never an arbitrary URL (no open redirect).
-NEXT_OK = re.compile(r"^/portal/buy\?plan=[a-z]{1,16}&cycle=[a-z]{1,16}$")
+NEXT_OK = re.compile(r"^(/portal/buy\?plan=[a-z]{1,16}&cycle=[a-z]{1,16}|/portal/downloads)$")
 MAX_FORM = 16 * 1024
 VERIFY_TTL, RESET_TTL = timedelta(hours=24), timedelta(hours=1)
 # Only the buy page loads anything from Paddle, and only what Paddle.js needs. Every other page keeps the strict policy above.
@@ -388,7 +388,8 @@ def create_app(p: Portal) -> Starlette:
         if ck is not None and ck.offer_ends is not None:
             today = datetime.fromtimestamp(p.wall(), timezone.utc).date()
             if ck.discount_id("annual", today):
-                offer = f"Launch offer: 40% off, applied at checkout until {ck.offer_ends.day} {ck.offer_ends.strftime('%B %Y')}."
+                offer = (f"40% off your first year on every plan, applied at checkout. Ends {ck.offer_ends.day} "
+                         f"{ck.offer_ends.strftime('%B %Y')}.")
         body = V.portal(a, sess["csrf"], S.trials(a["id"]), S.downloads(a["id"]), p.files, iso(S.clock()), m, p.site("contact.html"),
                         paid=S.paid(a["id"]), ck_ready=ck is not None, offer_text=offer)
         return html(body, "My portal", request, user=a, csrf=sess["csrf"], wide=True)
@@ -399,8 +400,10 @@ def create_app(p: Portal) -> Starlette:
             return RedirectResponse("/login", status_code=303)
         a = sess["account"]
         now = iso(S.clock())
-        has_lic = any(t["not_after"] > now for t in S.trials(a["id"])) or any(x["not_after"] > now for x in S.paid(a["id"]))
-        return html(V.downloads_page(p.files, has_lic), "Downloads", request, user=a, csrf=sess["csrf"], wide=True)
+        trials, paid = S.trials(a["id"]), S.paid(a["id"])
+        has_lic = any(t["not_after"] > now for t in trials) or any(x["not_after"] > now for x in paid)
+        body = V.downloads_page(p.files, has_lic, sess["csrf"], V.licence_card(trials, paid, now))
+        return html(body, "Downloads", request, user=a, csrf=sess["csrf"], wide=True)
 
     async def buy(request: Request):
         """The purchase page: signed in, so the Paddle checkout carries this account's id and the licence can come back to it."""

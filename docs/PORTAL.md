@@ -190,3 +190,13 @@ Website images of console screens carry a caption taken from the same text as th
 ## Emails
 
 Same palette and logo as the website (night background, panel card, flare button; plain-text twin; the logo is a static file on ravnir.org, no tracking, no scripts). Messages: activation, welcome (sent after activation), password reset, password changed (sent after a change or a reset), account-exists notice, trial licence ready. Receipts and invoices for paid plans are sent by Paddle (the merchant of record), not by the portal.
+
+## Downloads, plans and buying (Splunk-style flow)
+
+- Downloads: a "Get started" band, the licence card (or a "Start my 14-day trial" button), then one tab per operating system (Windows,
+  macOS, Linux) listing every package with its platform and SHA-256. The tabs are radio inputs and CSS, so the page keeps its no-script CSP.
+  The website's download page sends visitors to `/start?next=/portal/downloads` ("Sign in to download").
+- Plan cards use the same wording as the website pricing page; while the launch offer runs they show the struck list price and the
+  offer price (40% off the first year), and the list price only once it ends.
+- Buy page: an order summary (plan, billing, list price, launch offer, what is paid today, price from the second year) next to the payment
+  card. If Paddle cannot start, the customer sees one calm notice after pressing the button and the reason goes to the browser console.

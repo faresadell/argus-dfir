@@ -569,10 +569,13 @@ class Checkout(Base):
         page = self.c.get("/portal").text
         for needle in ("Free trial", "Individual", "Professional", "Team", "Enterprise", "$50", "$100", "$90", "$60", "$120", "$110",
                        "per examiner per month", "/portal/buy?plan=team&amp;cycle=annual", "/portal/buy?plan=individual&amp;cycle=monthly",
-                       "Launch offer: 40% off", "1 February 2027", "Start my 14-day trial"):
+                       "Launch offer", "40% off your first year", "1 February 2027", "Start my 14-day trial",
+                       "<s>$50</s> <b>$30</b>", "<s>$100</s> <b>$60</b>", "<s>$90</s> <b>$54</b>", "Contact sales"):
             self.assertIn(needle, page, needle)
         self.wall[0] = datetime(2027, 2, 2, tzinfo=timezone.utc).timestamp()      # after the offer: it is not advertised
-        self.assertNotIn("Launch offer", self.c.get("/portal").text)
+        after = self.c.get("/portal").text
+        self.assertNotIn("Launch offer", after)
+        self.assertNotIn("<s>$50</s>", after)                                   # list prices only once the offer is over
 
     def test_offer_over_means_no_discount_is_sent(self):
         self.wall[0] = datetime(2027, 2, 2, 12, tzinfo=timezone.utc).timestamp()

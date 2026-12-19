@@ -1139,8 +1139,16 @@ exportable, and nothing is deleted.</p><div class="actions"><a class="btn line" 
 </div></div></section>"""
         if not m:
             cards = "".join(f'<div><span class="ico">{art("download")}</span><h3>{name}</h3><p class="none">Not published yet.</p></div>' for name, _ in PLATFORMS)
-            return self.head("Download", "There is no public release yet. Evaluation builds are provided on request.",
-                             f'<a class="btn flare" href="contact.html">Request an evaluation {icon("arrow", "arr")}</a>') + f"""
+            portal = (self.cfg.get("portal_url") or "").rstrip("/")
+            if portal:
+                lede = ("Downloads live in your Ravnir account, next to your licence. There is no public release yet: sign in or start your "
+                        "trial now, and we email you the day the first build is ready.")
+                cta = (f'<a class="btn flare" href="{e(portal)}/start?next=/portal/downloads">Sign in to download {icon("arrow", "arr")}</a>'
+                       f'<a class="btn line" href="{e(portal)}/start">Start your free trial</a>')
+            else:
+                lede = "There is no public release yet. Evaluation builds are provided on request."
+                cta = f'<a class="btn flare" href="contact.html">Request an evaluation {icon("arrow", "arr")}</a>'
+            return self.head("Download", lede, cta) + f"""
 <div class="page">
 <section class="band" aria-label="Installers"><div class="wrap"><div class="dl">{cards}</div>
 <p class="muted">Every published file will be listed here with its SHA-256 and signature instructions. Nothing is offered for download
