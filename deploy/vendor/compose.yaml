@@ -48,7 +48,8 @@ services:
 
 networks:
   edge:
-    ipam: {config: [{subnet: 172.30.0.0/24}]}
+    # Automatic addresses start at .128, so Caddy's fixed 172.30.0.2 can never be taken by another container (it was, on the first start).
+    ipam: {config: [{subnet: 172.30.0.0/24, ip_range: 172.30.0.128/25}]}
 
 volumes:
   portal-data:
